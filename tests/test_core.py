@@ -1587,12 +1587,13 @@ def test_email_corrections(tmp_path, monkeypatch):
         _mail("me@example.com", "Re: [顯示器情報週報]", "x.csv", csv_ok, auth="spf=fail dkim=fail"),  # 偽造
         _mail("me@example.com", "午餐", "menu.csv", csv_ok),                                    # 不是更正信
         _mail("me@example.com", "更正", "y.csv", csv_bad),
+        _mail("bot@gmail.com", "[顯示器情報週報] 2026-11-30｜新機 23", "display-intel.csv", csv_ok),  # 系統自己寄出的週報副本
     ])
     sent = []
     cfg = {"corrections_dir": str(tmp_path)}
     st = mailin.fetch_corrections(cfg, imap_factory=fake, send=lambda *a: sent.append(a))
     assert st["messages"] == 2 and st["rows"] == 1 and st["ignored"] == 2
-    assert fake.seen == {1, 2, 3, 5}  # 不是更正信的那封維持未讀
+    assert fake.seen == {1, 2, 3, 5}  # 不是更正信的那封、週報本身維持未讀
     assert any("解析度格式不對" in e for e in st["errors"])
     files = list(tmp_path.glob("email-*.csv"))
     assert len(files) == 1
