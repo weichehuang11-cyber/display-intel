@@ -191,54 +191,167 @@ def write_summary_sheet(ws, ctx: dict):
 
 # ---------- 交叉分析 ----------
 
-BIAS_NOTE = ("口徑：最近 4 季、可信度 C 以上的新機，每款取資料最完整的一個選配，只計算兩項規格都有標示的機型。"
-             "這是「被報導的新機」，不是出貨市佔：OLED、電競機比較常被報導，所以比例會偏高"
-             "（例：Omdia 估 2027 年筆電 OLED 面板滲透率才接近 9%）。少於 5 款的列用灰字，只供參考。")
+def _bias_note(n: int) -> str:
+    return (f"口徑：資料庫內可信度 C 以上的機型（{n} 款，每款取資料最完整的一個選配），每張表只計算兩項規格都有標示的機型。"
+            "這是「被報導的機型」，不是出貨市佔：OLED、電競機比較常被報導，所以比例會偏高"
+            "（例：Omdia 估 2027 年筆電 OLED 面板滲透率才接近 9%）。少於 5 款的列用灰字，只供參考。")
+
+
+def _v_word(v) -> str:
+    return "—" if v is None else "強" if v >= 0.4 else "中" if v >= 0.2 else "弱"
 
 
 def write_cross_sheet(ws, ctx: dict):
-    """交叉分析：每張表是「列分類 × 欄分類」的列占比 %，用色階當熱度圖；表上方一句話讀法。"""
-    tables = ctx.get("cross") or []
-    width = 2 + max([len(t["cols"]) for t in tables] + [5])
-    ws.column_dimensions["A"].width = 22
+    """交叉分析：全部分類兩兩交叉。最上面是關聯總覽（哪兩項規格關係最強）與最強 10 組的讀法，下面是每一組的占比表。"""
+    tables = [t for t in ctx.get("cross") or [] if not t.get("insufficient")]
+    assoc = ctx.get("assoc") or {"names": [], "cell": {}}
+    names = assoc["names"]
+    width = max(len(names) + 1, 2 + max([len(t["cols"]) for t in tables] + [5]))
+    ws.column_dimensions["A"].width = 20
     for j in range(2, width + 2):
-        ws.column_dimensions[get_column_letter(j)].width = 13
-    _title(ws, 1, "交叉分析：兩項規格放在一起看（數字＝該列的占比 %）", width, size=13)
-    _note(ws, 2, BIAS_NOTE, width)
+        ws.column_dimensions[get_column_letter(j)].width = 11
+    _title(ws, 1, f"交叉分析：全部 {len(names)} 種分類兩兩交叉（共 {len(tables)} 組）", width, size=13)
+    _note(ws, 2, _bias_note(ctx.get("cross_n") or 0), width)
     ws.row_dimensions[2].height = 46
+
+    # 1. 關聯總覽
     row = 4
-    if not tables:
-        _note(ws, row, "最近 4 季的新機還不夠多，暫時無法做交叉分析。", width)
+    _title(ws, row, "① 關聯總覽：數字越接近 1，兩項規格越常一起出現（偏誤修正的 Cramér's V；0.4 以上＝強、0.2–0.4＝中）", width, fill="2F5597", size=11)
+    row += 1
+    _header(ws, row, [""] + names)
+    top = row + 1
+    for a in names:
+        row += 1
+        ws.cell(row=row, column=1, value=a).font = Font(bold=True)
+        for j, b in enumerate(names, 2):
+            c = ws.cell(row=row, column=j)
+            if a == b:
+                c.fill = PatternFill("solid", fgColor="EDEDED")
+                continue
+            v = assoc["cell"].get((a, b))
+            if v:
+                c.value = v[0]
+                c.number_format = "0.00"
+                c.alignment = CENTER
+                if v[1] < 30:
+                    c.font = Font(color=GRAY, italic=True)
+    if names:
+        ws.conditional_formatting.add(f"B{top}:{get_column_letter(len(names) + 1)}{row}",
+                                      ColorScaleRule(start_type="num", start_value=0, start_color="FFFFFF", end_type="num",
+                                                     end_value=0.6, end_color="2F5597"))
+    row += 1
+    _note(ws, row, "灰色斜體＝兩項都有標示的機型少於 30 款。「關係強」只代表常一起出現，不代表因果（例如品牌 × 處理器平台強，是因為 Apple 只用自家晶片）。", width)
+
+    # 2. 最強 10 組
+    row += 2
+    _title(ws, row, "② 關係最強的 10 組（樣本 30 款以上）：一句話讀法", width, fill="2F5597", size=11)
+    strong = [t for t in tables if t["base"] >= 30][:10]
+    for k, t in enumerate(strong, 1):
+        row += 1
+        ws.cell(row=row, column=1, value=f"{k}. {t['title']}").font = Font(bold=True)
+        ws.cell(row=row, column=2, value=f"{t['v']:.2f}（{_v_word(t['v'])}）").alignment = CENTER
+        c = ws.cell(row=row, column=3, value=t["finding"] or "—")
+        c.alignment = Alignment(wrap_text=True, vertical="center")
+        ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=width)
+        ws.row_dimensions[row].height = 30
+
+    # 3. 每一組的占比表
+    row += 2
+    _title(ws, row, "③ 每一組的占比表（數字＝該列的占比 %；依關係由強到弱排，樣本少於 30 款的排在後面）", width, fill="2F5597", size=11)
+    row += 2
     for t in tables:
         ncol = len(t["cols"]) + 2
-        _title(ws, row, f"{t['title']}（{t['base']} 款）", ncol, fill="2F5597", size=11)
+        small_t = t["base"] < 30
+        _title(ws, row, f"{t['rname']} × {t['cname']}（{t['base']} 款；關聯 {t['v']:.2f} {_v_word(t['v'])}）" if t.get("v") is not None
+               else f"{t['rname']} × {t['cname']}（{t['base']} 款）", ncol, fill="8497B0" if small_t else "2F5597", size=11)
         row += 1
         if t["finding"]:
             c = ws.cell(row=row, column=1, value="讀法：" + t["finding"])
             c.font, c.alignment = Font(bold=True, color="1F3A5F"), Alignment(wrap_text=True, vertical="center")
-            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=ncol)
-            ws.row_dimensions[row].height = 36 if len(t["finding"]) > 30 else 18
+            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=max(ncol, 8))
+            ws.row_dimensions[row].height = 32 if len(t["finding"]) > 40 else 18
             row += 1
-        _header(ws, row, [t["title"].split(" × ")[0]] + [f"{c} %" for c in t["cols"]] + ["款數"])
+        _header(ws, row, [t["rname"]] + [f"{c} %" for c in t["cols"]] + ["款數"])
         first = row + 1
-        for r in t["rows"]:
+        for r in t["rows"] + [{"name": "整體", "n": t["base"], "pct": t["overall"], "_all": True}]:
             row += 1
             small = r["n"] < 5
-            ws.cell(row=row, column=1, value=r["name"]).font = Font(bold=not small, color=GRAY if small else "000000")
+            nc = ws.cell(row=row, column=1, value=r["name"])
+            nc.font = Font(bold=True, italic=r.get("_all", False), color=GRAY if small else "000000")
             for j, col in enumerate(t["cols"], 2):
                 c = ws.cell(row=row, column=j, value=r["pct"][col])
                 c.number_format, c.alignment = "0", CENTER
-                if small:
+                if small or r.get("_all"):
                     c.font = Font(color=GRAY, italic=True)
+                if r.get("_all"):
+                    c.border = Border(top=Side(style="thin", color="8EA9DB"))
             n = ws.cell(row=row, column=ncol, value=r["n"])
             n.alignment, n.font = CENTER, Font(color=GRAY)
-        ws.conditional_formatting.add(
-            f"B{first}:{get_column_letter(ncol - 1)}{row}",
-            ColorScaleRule(start_type="num", start_value=0, start_color="FFFFFF", end_type="num", end_value=100, end_color="5B9BD5"))
+        if row - 1 >= first:
+            ws.conditional_formatting.add(
+                f"B{first}:{get_column_letter(ncol - 1)}{row - 1}",
+                ColorScaleRule(start_type="num", start_value=0, start_color="FFFFFF", end_type="num", end_value=100, end_color="5B9BD5"))
         row += 2
+    ws.freeze_panes = "B4"
+    ws.sheet_view.showGridLines = False
+    return ws
+
+
+# ---------- 綜合比較 ----------
+
+def write_profile_sheet(ws, ctx: dict):
+    """綜合比較：每個分類的每個值一列，用同一組指標比較；每欄各自上色（深＝高）。第一列「全部新機」是比較基準。"""
+    prof = ctx.get("profile") or {"cols": [], "rows": []}
+    cols = prof["cols"]
+    width = len(cols) + 3
+    ws.column_dimensions["A"].width = 12
+    ws.column_dimensions["B"].width = 18
+    ws.column_dimensions["C"].width = 7
+    for j in range(4, width + 1):
+        ws.column_dimensions[get_column_letter(j)].width = 11
+    _title(ws, 1, "綜合比較：每一種規格分類的整體輪廓（同一組指標並排比較）", width, size=13)
+    _note(ws, 2, _bias_note(ctx.get("cross_n") or 0).replace("每張表只計算兩項規格都有標示的機型", "每個指標只計算有標示該規格的機型")
+          + " 第一列「全部新機」是比較基準；每一欄各自上色，越深越高。", width)
+    ws.row_dimensions[2].height = 46
+    row = 4
+    _header(ws, row, ["分類", "值", "款數"] + cols)
+    first = row + 1
+    last_dim = None
+    prev_dim = None
+    for r in prof["rows"]:
+        row += 1
+        small = r["n"] < 5
+        is_all = r["dim"] == "全部"
+        ws.cell(row=row, column=1, value=r["dim"] if r["dim"] != last_dim else "").font = Font(bold=True)
+        last_dim = r["dim"]
+        ws.cell(row=row, column=2, value=r["name"]).font = Font(bold=not small, color=GRAY if small else "000000")
+        ws.cell(row=row, column=3, value=r["n"]).alignment = CENTER
+        for j, col in enumerate(cols, 4):
+            c = ws.cell(row=row, column=j, value=r.get(col))
+            c.alignment = CENTER
+            c.number_format = '"$"#,##0' if "價" in col else "0"
+            if small or (r.get(col + "_n") is not None and r.get(col + "_n", 0) < 5):
+                c.font = Font(color=GRAY, italic=True)
+        top = Border(top=Side(style="thin", color="8EA9DB")) if r["dim"] != prev_dim else Border()
+        prev_dim = r["dim"]
+        for j in range(1, width + 1):
+            ws.cell(row=row, column=j).border = top
+            if is_all:
+                ws.cell(row=row, column=j).fill = PatternFill("solid", fgColor="FFF2CC")
+    for j, col in enumerate(cols, 4):
+        if row < first + 1:
+            break
+        L = get_column_letter(j)
+        end = "F4B183" if ("價" in col or "亮度" in col) else "5B9BD5"
+        ws.conditional_formatting.add(f"{L}{first + 1}:{L}{row}",
+                                      ColorScaleRule(start_type="min", start_color="FFFFFF", end_type="max", end_color=end))
+    row += 1
+    _note(ws, row, "灰色斜體＝這一列或這一格的樣本少於 5 款。空白＝這一組沒有機型標示該規格。百分比與中位數都只算有標示的機型，"
+                   "所以同一列各欄的樣本數可能不同。", width)
 
     meds = [m for m in ctx.get("medians") or [] if m["price"] or m["sdr"]]
     if meds:
+        row += 2
         _title(ws, row, "尺寸 × 面板技術：上市價與亮度中位數", 6, fill="2F5597", size=11)
         row += 1
         _header(ws, row, ["尺寸", "面板", "款數", "美元起價中位數", "（有標價款數）", "SDR 亮度中位數 nits"])
@@ -256,5 +369,6 @@ def write_cross_sheet(ws, ctx: dict):
         row += 1
         _note(ws, row, "同尺寸 OLED 和 LCD 的價差，會混到顯示卡等其他規格的差異（例如 16 吋 LCD 多是有獨立顯卡的電競機），"
                        "不能全部當成面板的價差。", 6)
+    ws.freeze_panes = "D5"
     ws.sheet_view.showGridLines = False
     return ws
