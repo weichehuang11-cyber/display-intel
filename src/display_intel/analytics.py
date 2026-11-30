@@ -573,52 +573,199 @@ def _sdr_bucket(r):
     return "<400 nits" if v < 400 else "400–599" if v < 600 else "600–999" if v < 1000 else "≥1000"
 
 
-CROSS_TABLES = [
-    # (標題, 列, 列順序, 欄, 欄順序, 一句話讀法用的欄)
-    ("尺寸 × 面板技術", _size_bucket, ["13 吋以下", "14 吋級", "15.6 吋級", "16 吋級", "17–18 吋", "AIO"], _tech_bucket, ["OLED", "Mini LED", "LCD"], "OLED"),
-    ("面板技術 × 刷新率", _tech_bucket, ["OLED", "Mini LED", "LCD"], _refresh_bucket, ["60Hz", "90–120Hz", "144–180Hz", "240Hz 以上"], "240Hz 以上"),
-    ("面板技術 × 解析度", _tech_bucket, ["OLED", "Mini LED", "LCD"], _res_bucket, ["FHD 級", "2K–2.5K", "2.8K–3.2K", "4K 級"], "2.8K–3.2K"),
-    ("面板技術 × SDR 亮度", _tech_bucket, ["OLED", "Mini LED", "LCD"], _sdr_bucket, ["<400 nits", "400–599", "600–999", "≥1000"], "600–999"),
-    ("價格帶 × 面板技術", _price_bucket, None, _tech_bucket, ["OLED", "Mini LED", "LCD"], "OLED"),
-    ("品牌 × 面板技術（款數最多的 8 個品牌）", _brand_bucket, None, _tech_bucket, ["OLED", "Mini LED", "LCD"], "OLED"),
-    ("尺寸 × 刷新率", _size_bucket, ["13 吋以下", "14 吋級", "15.6 吋級", "16 吋級", "17–18 吋", "AIO"], _refresh_bucket, ["60Hz", "90–120Hz", "144–180Hz", "240Hz 以上"], "240Hz 以上"),
+def _gamut_bucket(r):
+    p3, srgb = r.spec.dci_p3_pct, r.spec.srgb_pct
+    if p3:
+        return "P3 ≥95%" if p3 >= 95 else "P3 70–94%" if p3 >= 70 else "P3 <70%"
+    if srgb:
+        return "sRGB ≥100%" if srgb >= 100 else "sRGB <100%"
+    return None
+
+
+def _touch_bucket(r):
+    t = r.spec.touch
+    return None if t is None else ("觸控" if t else "非觸控")
+
+
+def _maker_bucket(r):
+    return r.maker or None
+
+
+def _cpu_bucket(r):
+    from .ihv import cpu_vendor
+    return cpu_vendor(r.spec)
+
+
+def _gpu_bucket(r):
+    from .ihv import gpu_vendor
+    if not r.spec.gpu:
+        return None
+    return gpu_vendor(r.spec) or "內顯"
+
+
+SIZE_ORDER = ["13 吋以下", "14 吋級", "15.6 吋級", "16 吋級", "17–18 吋", "AIO"]
+TECH_ORDER = ["OLED", "Mini LED", "LCD"]
+
+# 交叉分析的全部分類（11/30 使用者回饋：所有種類都要互相交叉）：(名稱, 分類函式, 固定順序；None＝依款數取前 8)
+DIMENSIONS = [
+    ("尺寸", _size_bucket, SIZE_ORDER),
+    ("面板技術", _tech_bucket, TECH_ORDER),
+    ("刷新率", _refresh_bucket, ["60Hz", "90–120Hz", "144–180Hz", "240Hz 以上"]),
+    ("解析度", _res_bucket, ["FHD 級", "2K–2.5K", "2.8K–3.2K", "4K 級"]),
+    ("長寬比", _aspect_bucket, ["16:10", "16:9", "3:2", "其他"]),
+    ("表面處理", _surface_bucket, None),
+    ("SDR 亮度", _sdr_bucket, ["<400 nits", "400–599", "600–999", "≥1000"]),
+    ("色域", _gamut_bucket, ["P3 ≥95%", "P3 70–94%", "P3 <70%", "sRGB ≥100%", "sRGB <100%"]),
+    ("觸控", _touch_bucket, ["觸控", "非觸控"]),
+    ("價格帶", _price_bucket, "price"),
+    ("品牌", _brand_bucket, None),
+    ("面板廠", _maker_bucket, None),
+    ("處理器平台", _cpu_bucket, None),
+    ("顯示卡", _gpu_bucket, None),
 ]
 
 
-def cross_tables(models: list[PanelRecord], min_row_n: int = 5) -> list[dict]:
-    """交叉表：每列是一個分類，數值是該列的占比 %（只算兩個規格都有標示的機型）。
-    回傳 [{title, cols, rows:[{name, n, pct:{col: %}, counts}], focus, finding, base}]。"""
-    out = []
-    for title, rfn, rorder, cfn, corder, focus in CROSS_TABLES:
-        pairs = [(rfn(r), cfn(r)) for r in models]
-        pairs = [(a, b) for a, b in pairs if a and b]
-        if len(pairs) < 10:
+def _order(name, fn, order, models):
+    if order == "price":
+        return band_labels()
+    if order is not None:
+        return order
+    c = Counter(v for v in (fn(r) for r in models) if v)
+    return [k for k, _ in c.most_common(8)]
+
+
+def cramers_v(rows: list[dict], cols: list[str]) -> float | None:
+    """兩個分類的關聯強度（偏誤修正的 Cramér's V，0＝沒關係、1＝完全相關）。
+    修正版會把小樣本「碰巧看起來很相關」的部分扣掉（Bergsma 2013）。"""
+    n = sum(r["n"] for r in rows)
+    col_tot = {c: sum(r["counts"].get(c, 0) for r in rows) for c in cols}
+    cols = [c for c in cols if col_tot[c]]
+    if n < 10 or len(rows) < 2 or len(cols) < 2:
+        return None
+    chi = 0.0
+    for r in rows:
+        for c in cols:
+            e = r["n"] * col_tot[c] / n
+            chi += (r["counts"].get(c, 0) - e) ** 2 / e
+    rr, kk = len(rows), len(cols)
+    phi2 = max(0.0, chi / n - (kk - 1) * (rr - 1) / (n - 1))
+    rc, kc = rr - (rr - 1) ** 2 / (n - 1), kk - (kk - 1) ** 2 / (n - 1)
+    d = min(kc - 1, rc - 1)
+    return round((phi2 / d) ** 0.5, 2) if d > 0 else None
+
+
+def cross_models(records: list[PanelRecord]) -> list[PanelRecord]:
+    """交叉分析與綜合比較的口徑：資料庫內可信度 C 以上的機型，每款取資料最完整的選配（不限季度，樣本比季度趨勢大）。"""
+    from .verify import _norm, model_norm
+    best: dict = {}
+    for r in records:
+        if r.confidence.rank < Confidence.C.rank:
             continue
-        rc = Counter(a for a, _ in pairs)
-        if rorder is None:
-            rorder = band_labels() if rfn is _price_bucket else [b for b, _ in rc.most_common(8)]
-        rows = []
-        for name in rorder:
-            cnt = Counter(b for a, b in pairs if a == name)
-            n = sum(cnt.values())
-            if not n:
-                continue
+        k = (_norm(r.spec.brand), model_norm(r.spec))
+        if k not in best or completeness(r)[0] > completeness(best[k])[0]:
+            best[k] = r
+    return list(best.values())
+
+
+def crosstab(models, rdim, cdim, min_row_n: int = 5) -> dict | None:
+    rname, rfn, rord = rdim
+    cname, cfn, cord = cdim
+    pairs = [(rfn(r), cfn(r)) for r in models]
+    pairs = [(a, b) for a, b in pairs if a and b]
+    if len(pairs) < 10:
+        return {"title": f"{rname} × {cname}", "base": len(pairs), "insufficient": True}
+    rorder = [x for x in _order(rname, rfn, rord, models) if any(a == x for a, _ in pairs)]
+    corder = [x for x in _order(cname, cfn, cord, models) if any(b == x for _, b in pairs)]
+    pairs = [(a, b) for a, b in pairs if a in rorder and b in corder]
+    rows = []
+    for name in rorder:
+        cnt = Counter(b for a, b in pairs if a == name)
+        n = sum(cnt.values())
+        if n:
             rows.append({"name": name, "n": n, "counts": cnt, "pct": {c: round(100 * cnt.get(c, 0) / n, 1) for c in corder}})
-        cols = [c for c in corder if any(r["counts"].get(c) for r in rows)]
-        if len(rows) < 2 or len(cols) < 2:
+    if len(rows) < 2 or len(corder) < 2:
+        return {"title": f"{rname} × {cname}", "base": len(pairs), "insufficient": True}
+    total = len(pairs)
+    overall = {c: round(100 * sum(1 for _, b in pairs if b == c) / total, 1) for c in corder}
+    # 讀法：和整體比，差最多的那一格（只看 ≥min_row_n 款的列）
+    best = None
+    for r in rows:
+        if r["n"] < min_row_n:
             continue
-        big = [r for r in rows if r["n"] >= min_row_n]
-        finding = ""
-        if focus in cols and len(big) >= 2:
-            hi = max(big, key=lambda r: r["pct"][focus])
-            lo = min(big, key=lambda r: r["pct"][focus])
-            if hi["pct"][focus] - lo["pct"][focus] >= 10:
-                finding = (f"「{focus}」占比最高的是 {hi['name']}（{hi['pct'][focus]:g}%，{hi['n']} 款），"
-                           f"最低的是 {lo['name']}（{lo['pct'][focus]:g}%，{lo['n']} 款）。")
-            else:
-                finding = f"各分類的「{focus}」占比差不多（{lo['pct'][focus]:g}%–{hi['pct'][focus]:g}%）。"
-        out.append({"title": title, "cols": cols, "rows": rows, "focus": focus, "finding": finding, "base": len(pairs)})
-    return out
+        for c in corder:
+            d = r["pct"][c] - overall[c]
+            if best is None or abs(d) > abs(best[0]):
+                best = (d, r, c)
+    finding = ""
+    if best and abs(best[0]) >= 10:
+        d, r, c = best
+        finding = (f"「{r['name']}」的「{c}」占 {r['pct'][c]:g}%（{r['n']} 款），"
+                   f"比整體的 {overall[c]:g}% {'高' if d > 0 else '低'} {abs(d):.0f} 個百分點。")
+    elif best:
+        finding = "各分類之間差異不大（和整體相差都在 10 個百分點以內）。"
+    return {"title": f"{rname} × {cname}", "rname": rname, "cname": cname, "cols": corder, "rows": rows,
+            "overall": overall, "base": total, "finding": finding, "v": cramers_v(rows, corder), "insufficient": False}
+
+
+def cross_tables(models: list[PanelRecord], min_row_n: int = 5) -> list[dict]:
+    """全部分類兩兩交叉（每對一次，列＝前面的分類）。依關聯強度由強到弱排；資料不足的排最後（insufficient=True）。"""
+    out = []
+    for i, a in enumerate(DIMENSIONS):
+        for b in DIMENSIONS[i + 1:]:
+            t = crosstab(models, a, b, min_row_n)
+            if t:
+                out.append(t)
+    # 樣本 30 款以上的先排（依關聯強度），少於 30 款的放後面，資料不足的最後
+    return sorted(out, key=lambda t: (t["insufficient"], t.get("base", 0) < 30, -(t.get("v") or 0)))
+
+
+def association_matrix(tables: list[dict]) -> dict:
+    """關聯總覽：分類 × 分類的 Cramér's V 與樣本數（對稱）。"""
+    names = [d[0] for d in DIMENSIONS]
+    cell = {}
+    for t in tables:
+        if not t["insufficient"] and t.get("v") is not None:
+            cell[(t["rname"], t["cname"])] = cell[(t["cname"], t["rname"])] = (t["v"], t["base"])
+    return {"names": names, "cell": cell}
+
+
+PROFILE_COLS = [
+    # (欄名, 分子條件, 分母條件)：百分比只算該規格有標示的機型
+    ("OLED %", lambda r: _tech_bucket(r) == "OLED", lambda r: _tech_bucket(r)),
+    ("Mini LED %", lambda r: _tech_bucket(r) == "Mini LED", lambda r: _tech_bucket(r)),
+    ("144Hz 以上 %", lambda r: (r.spec.refresh_hz or 0) >= 144, lambda r: r.spec.refresh_hz),
+    ("2.8K 以上 %", lambda r: (r.spec.res_w or 0) >= 2800, lambda r: r.spec.res_w),
+    ("16:10 %", lambda r: r.aspect_ratio == "16:10", lambda r: r.aspect_ratio),
+    ("觸控 %", lambda r: r.spec.touch is True, lambda r: r.spec.touch is not None),
+    ("P3 ≥95% %", lambda r: (r.spec.dci_p3_pct or 0) >= 95, lambda r: r.spec.dci_p3_pct or r.spec.srgb_pct),
+]
+
+
+def profile_table(models: list[PanelRecord], min_n: int = 1) -> dict:
+    """綜合比較：每個分類的每個值一列，用同一組指標比較（占比、亮度與價格中位數、資料完整度）。"""
+    from statistics import median
+
+    def summarize(ms):
+        row = {"n": len(ms)}
+        for name, num, den in PROFILE_COLS:
+            base = [r for r in ms if den(r)]
+            row[name] = round(100 * sum(1 for r in base if num(r)) / len(base)) if base else None
+            row[name + "_n"] = len(base)
+        b = [r.spec.sdr_nits for r in ms if r.spec.sdr_nits]
+        p = [x for x in (rec_price_usd(r) for r in ms) if x]
+        row["SDR 亮度中位數"], row["SDR 亮度中位數_n"] = (round(median(b)) if b else None), len(b)
+        row["美元起價中位數"], row["美元起價中位數_n"] = (round(median(p)) if p else None), len(p)
+        row["平均完整度 %"] = round(100 * sum(completeness(r)[0] / completeness(r)[1] for r in ms) / len(ms)) if ms else None
+        return row
+
+    cols = [c for c, _, _ in PROFILE_COLS] + ["SDR 亮度中位數", "美元起價中位數", "平均完整度 %"]
+    groups = [{"dim": "全部", "name": "全部新機", **summarize(models)}]
+    for name, fn, order in DIMENSIONS:
+        for v in _order(name, fn, order, models):
+            ms = [r for r in models if fn(r) == v]
+            if len(ms) >= min_n:
+                groups.append({"dim": name, "name": v, **summarize(ms)})
+    return {"cols": cols, "rows": groups}
 
 
 def median_table(models: list[PanelRecord]) -> list[dict]:

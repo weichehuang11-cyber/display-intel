@@ -364,8 +364,7 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
         "to_fill": analytics.to_fill(all_records, today),
         "platform_matrix": ihv.platform_matrix(all_records, today),
         "quarterly": trend_bars(analytics.quarterly_trends(all_records, eligible_keys=backfill_keys(db))),
-        "cross": analytics.cross_tables(analytics.trend_models(all_records, backfill_keys(db))),
-        "medians": analytics.median_table(analytics.trend_models(all_records, backfill_keys(db))),
+        **_cross_ctx(all_records),
         "price_matrix": analytics.price_spec_matrix(all_records),
         "backfill": backfill_status(db, cfg, backfilled),
         "watch": watch_rows(db, cfg, all_records, set(grouped)),
@@ -506,6 +505,14 @@ def render_html(ctx: dict) -> str:
 CHANGE_EXTRA_LABELS = {"display_marketing_name": "螢幕行銷名稱", "product_type": "產品類型", "regions": "地區"}
 
 
+def _cross_ctx(all_records) -> dict:
+    """交叉分析（全部分類兩兩交叉＋關聯總覽）與綜合比較（每個分類值的規格輪廓）。"""
+    ms = analytics.cross_models(all_records)
+    tables = analytics.cross_tables(ms)
+    return {"cross": tables, "assoc": analytics.association_matrix(tables), "profile": analytics.profile_table(ms),
+            "medians": analytics.median_table(ms), "cross_n": len(ms)}
+
+
 def change_rows(rec: PanelRecord, changes: dict | None) -> list[tuple]:
     """規格更新的逐欄明細（欄位, 原本, 現在, 新出處）。解析度寬高合成一列、價格與幣別合成一列。"""
     ch = dict(changes or {})
@@ -556,7 +563,7 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
         for col in ws.columns:
             ws.column_dimensions[col[0].column_letter].width = min(40, max(10, max(len(str(c.value or "")) for c in col) + 2))
 
-    from .xlsx_views import write_cross_sheet, write_summary_sheet
+    from .xlsx_views import write_cross_sheet, write_profile_sheet, write_summary_sheet
     write_summary_sheet(wb.active, ctx)  # 第一頁：本週摘要（11/30 使用者回饋：新增與更新要一目了然）
     write_compare_sheet(wb.create_sheet("比較表"), ctx)
     ws = wb.create_sheet(f"{ctx.get('period_label', '今日')}明細")
@@ -623,6 +630,8 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
         write_trend_charts(wb.create_sheet("季度趨勢圖"), qt)
     if ctx.get("cross"):
         write_cross_sheet(wb.create_sheet("交叉分析"), ctx)
+    if ctx.get("profile"):
+        write_profile_sheet(wb.create_sheet("綜合比較"), ctx)
     ws6 = wb.create_sheet("平台適配")
     names = [i["name"] for i in ihv.evaluate(PanelSpec())]
     sheet(ws6, ["品牌", "機型", "螢幕", "處理器", "處理器平台", "顯示卡", "獨顯廠商", "顯示切換"] + names + ["說明"],

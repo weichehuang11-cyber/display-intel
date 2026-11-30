@@ -24,7 +24,7 @@ enrich.py   規格補完（以機型為單位）：完整度未達 enrich_target
 backfill.py 歷史回溯：季度×查詢單位（backfill_state 表），Tavily start/end_date＋Google 新聞 after:/before:，ingest(tag="backfill")；報告中 backfill 事件不進本期卡片，只進季度趨勢；announced 取最早新聞日期
 corrections.py 人工更正：config.yaml corrections＋corrections/ 資料夾的 .xlsx／.csv（load_files／parse_rows，表頭 SHEET_COLUMNS，週報 Excel 第二頁「人工更正」由 write_template 預填本期機型）（brand/model/match/set/note）→ field_sources kind=manual、conf A；collect 結束與 report 前都套用（idempotent），有變更才產生 updated 事件（tag=manual）；null＝確認錯誤保持空白；merge_panel 對 manual 欄位一律跳過
 mailin.py   email 人工更正：IMAP 讀收件匣未讀信（同一組 SMTP_USER／SMTP_PASSWORD），寄件人須是 SMTP_USER 或 REPORT_RECIPIENTS 且 Authentication-Results 有 dkim／spf／dmarc=pass，主旨含「顯示器情報」或「更正」；附件解析後重寫成乾淨 CSV 存 corrections/email-日期.csv（不存原始 Excel：公開 repo）、標已讀、回信確認；collect 套用更正前與 report 前執行，失敗不影響流程；config `corrections_email.enabled=false` 關閉
-xlsx_views.py Excel「本週摘要」（第一頁：數字卡片、新機重點規格、規格更新逐欄原本→現在，report.change_rows 合併解析度與價格）與「交叉分析」（analytics.cross_tables／median_table，口徑＝analytics.trend_models，和季度趨勢相同；色階熱度圖、n<5 灰字、報導偏差說明）
+xlsx_views.py Excel「本週摘要」（第一頁：數字卡片、新機重點規格、規格更新逐欄原本→現在，report.change_rows 合併解析度與價格）、「交叉分析」（analytics.DIMENSIONS 14 種分類全部兩兩交叉＝91 組：① 關聯總覽矩陣（偏誤修正 Cramér's V，association_matrix）② 最強 10 組讀法 ③ 每組占比表含「整體」列，依關聯強度排、樣本 <30 排後）、「綜合比較」（analytics.profile_table：每個分類值一列 × 同一組指標，第一列全部新機為基準，median_table 在下方）；口徑＝analytics.cross_models（C 以上、每款一筆、不限季度），季度趨勢仍用 trend_models
 health.py   週報「系統健康與資料查核」：運作（排程、來源、AI／Tavily、資料量，讀 runs 表 stats）＋資料（原文依據、攔截率、多來源佐證 corroborated、來源不一致、跨欄位矛盾、重複機型、抽樣稽核）；全部程式計算，失敗不影響寄信
 ihv.py      平台適配性：cpu/gpu 廠商推算、五項評比（✓/✗/?/—，未知不等於不支援）、平台 × 面板對照表
 panel_decode.py 面板型號前綴 → 面板廠與尺寸（標示「推算」）、面板廠名稱統一

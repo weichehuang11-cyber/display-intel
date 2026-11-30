@@ -1519,7 +1519,16 @@ def test_cross_tables_and_brand_bucket():
     st = t["尺寸 × 面板技術"]
     assert [r["name"] for r in st["rows"]] == ["14 吋級", "16 吋級"]
     assert st["rows"][0]["pct"]["OLED"] == 100.0 and st["rows"][1]["pct"]["OLED"] == 33.3
-    assert "14 吋級" in st["finding"]
+    assert "吋級" in st["finding"] and "33" in st["finding"] and st["v"] is not None and st["overall"]["OLED"] == 66.7
+    # 全部分類兩兩交叉：14 種分類 → 91 組（資料不足的也列出，標 insufficient）
+    assert len(analytics.cross_tables(recs)) == len(analytics.DIMENSIONS) * (len(analytics.DIMENSIONS) - 1) // 2
+    m = analytics.association_matrix(analytics.cross_tables(recs))
+    assert m["cell"][("尺寸", "面板技術")] == m["cell"][("面板技術", "尺寸")]
+    prof = analytics.profile_table(recs)
+    allrow = prof["rows"][0]
+    assert allrow["name"] == "全部新機" and allrow["n"] == 12 and allrow["OLED %"] == 67
+    oled = next(r for r in prof["rows"] if r["dim"] == "面板技術" and r["name"] == "OLED")
+    assert oled["144Hz 以上 %"] == 25  # 8 款 OLED 中 2 款 240Hz
 
 
 def test_summary_and_cross_sheets_render():
@@ -1535,9 +1544,14 @@ def test_summary_and_cross_sheets_render():
     assert [c[0] for c in upd["changes_list"]] == ["解析度", report.FIELD_LABELS["refresh_hz"], report.FIELD_LABELS["sdr_nits"], "螢幕行銷名稱"]
     assert upd["changes_list"][0][1:3] == ("", "2880×1800")
     ctx = {"period_label": "本週", "date": "2026-11-30", "new_panels": [new], "updates": [upd], "confirmed": [], "rumor_panels": [],
-           "cross": [{"title": "尺寸 × 面板技術", "cols": ["OLED", "LCD"], "base": 10, "focus": "OLED", "finding": "測試",
-                      "rows": [{"name": "14 吋級", "n": 6, "pct": {"OLED": 100.0, "LCD": 0.0}, "counts": {}},
-                               {"name": "16 吋級", "n": 4, "pct": {"OLED": 50.0, "LCD": 50.0}, "counts": {}}]}],
+           "cross": [{"title": "尺寸 × 面板技術", "rname": "尺寸", "cname": "面板技術", "cols": ["OLED", "LCD"], "base": 40,
+                      "finding": "測試", "v": 0.5, "insufficient": False, "overall": {"OLED": 80.0, "LCD": 20.0},
+                      "rows": [{"name": "14 吋級", "n": 30, "pct": {"OLED": 100.0, "LCD": 0.0}, "counts": {}},
+                               {"name": "16 吋級", "n": 10, "pct": {"OLED": 50.0, "LCD": 50.0}, "counts": {}}]}],
+           "assoc": {"names": ["尺寸", "面板技術"], "cell": {("尺寸", "面板技術"): (0.5, 40), ("面板技術", "尺寸"): (0.5, 40)}},
+           "profile": {"cols": ["OLED %", "美元起價中位數"], "rows": [{"dim": "全部", "name": "全部新機", "n": 40, "OLED %": 80, "美元起價中位數": 1500},
+                                                                    {"dim": "尺寸", "name": "14 吋級", "n": 30, "OLED %": 100, "美元起價中位數": 1200}]},
+           "cross_n": 40,
            "medians": [{"size": "14 吋級", "tech": "OLED", "n": 6, "price": 1200, "price_n": 4, "sdr": 500, "sdr_n": 3}]}
     wb = Workbook()
     ws = xlsx_views.write_summary_sheet(wb.active, ctx)
@@ -1545,7 +1559,10 @@ def test_summary_and_cross_sheets_render():
     assert ws.title == "本週摘要" and 1 in vals and "Zenbook 14" in vals and "（原本沒有）" in vals and "→" in vals
     cs = xlsx_views.write_cross_sheet(wb.create_sheet("交叉分析"), ctx)
     vals = [c for row in cs.iter_rows(values_only=True) for c in row if c is not None]
-    assert "讀法：測試" in vals and 100.0 in vals and 1200 in vals
+    assert "讀法：測試" in vals and 100.0 in vals and 0.5 in vals and any("關係最強" in str(v) for v in vals)
+    ps = xlsx_views.write_profile_sheet(wb.create_sheet("綜合比較"), ctx)
+    vals = [c for row in ps.iter_rows(values_only=True) for c in row if c is not None]
+    assert "全部新機" in vals and 1500 in vals and 1200 in vals
 
 
 def _mail(sender, subject, attach_name, data, auth="dkim=pass header.d=gmail.com; spf=pass"):
