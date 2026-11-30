@@ -537,3 +537,102 @@ def quarterly_trends(records: list[PanelRecord], max_quarters: int = 4, min_mode
         dims.append({"name": name, "buckets": buckets, "rows": rows, "shift": shift})
     return {"quarters": quarters, "models": {q: len(by_q[q]) for q in quarters}, "usable": usable, "dims": dims,
             "comparable": len(usable) >= 2}
+
+
+# ---------- 交叉分析（11/30 使用者回饋：趨勢之外，把不同規格交叉看）----------
+
+def trend_models(records: list[PanelRecord], eligible_keys: set | None = None, max_quarters: int = 4) -> list[PanelRecord]:
+    """和季度趨勢同一個口徑的機型清單：最近 max_quarters 季、可信度 C 以上、每款取資料最完整的選配。"""
+    from .verify import _norm, model_norm
+    best: dict = {}
+    for r in records:
+        q = quarter_of(r)
+        if not q or r.confidence.rank < Confidence.C.rank:
+            continue
+        if eligible_keys is not None and r.key not in eligible_keys and not launch_quarter_precise(r):
+            continue
+        k = (_norm(r.spec.brand), model_norm(r.spec))
+        if k not in best or completeness(r)[0] > completeness(best[k])[0]:
+            best[k] = r
+    quarters = sorted({quarter_of(r) for r in best.values()})[-max_quarters:]
+    return [r for r in best.values() if quarter_of(r) in quarters]
+
+
+def _brand_bucket(r):
+    """品牌（第一個字是標準品牌時只取品牌，例如「Acer Swift Air 14」→ Acer）。"""
+    from .extract import BRAND_CANON
+    b = (r.spec.brand or "").strip()
+    first = b.split()[0].lower() if b else ""
+    return BRAND_CANON.get(first, b) or None
+
+
+def _sdr_bucket(r):
+    v = r.spec.sdr_nits
+    if not v:
+        return None
+    return "<400 nits" if v < 400 else "400–599" if v < 600 else "600–999" if v < 1000 else "≥1000"
+
+
+CROSS_TABLES = [
+    # (標題, 列, 列順序, 欄, 欄順序, 一句話讀法用的欄)
+    ("尺寸 × 面板技術", _size_bucket, ["13 吋以下", "14 吋級", "15.6 吋級", "16 吋級", "17–18 吋", "AIO"], _tech_bucket, ["OLED", "Mini LED", "LCD"], "OLED"),
+    ("面板技術 × 刷新率", _tech_bucket, ["OLED", "Mini LED", "LCD"], _refresh_bucket, ["60Hz", "90–120Hz", "144–180Hz", "240Hz 以上"], "240Hz 以上"),
+    ("面板技術 × 解析度", _tech_bucket, ["OLED", "Mini LED", "LCD"], _res_bucket, ["FHD 級", "2K–2.5K", "2.8K–3.2K", "4K 級"], "2.8K–3.2K"),
+    ("面板技術 × SDR 亮度", _tech_bucket, ["OLED", "Mini LED", "LCD"], _sdr_bucket, ["<400 nits", "400–599", "600–999", "≥1000"], "600–999"),
+    ("價格帶 × 面板技術", _price_bucket, None, _tech_bucket, ["OLED", "Mini LED", "LCD"], "OLED"),
+    ("品牌 × 面板技術（款數最多的 8 個品牌）", _brand_bucket, None, _tech_bucket, ["OLED", "Mini LED", "LCD"], "OLED"),
+    ("尺寸 × 刷新率", _size_bucket, ["13 吋以下", "14 吋級", "15.6 吋級", "16 吋級", "17–18 吋", "AIO"], _refresh_bucket, ["60Hz", "90–120Hz", "144–180Hz", "240Hz 以上"], "240Hz 以上"),
+]
+
+
+def cross_tables(models: list[PanelRecord], min_row_n: int = 5) -> list[dict]:
+    """交叉表：每列是一個分類，數值是該列的占比 %（只算兩個規格都有標示的機型）。
+    回傳 [{title, cols, rows:[{name, n, pct:{col: %}, counts}], focus, finding, base}]。"""
+    out = []
+    for title, rfn, rorder, cfn, corder, focus in CROSS_TABLES:
+        pairs = [(rfn(r), cfn(r)) for r in models]
+        pairs = [(a, b) for a, b in pairs if a and b]
+        if len(pairs) < 10:
+            continue
+        rc = Counter(a for a, _ in pairs)
+        if rorder is None:
+            rorder = band_labels() if rfn is _price_bucket else [b for b, _ in rc.most_common(8)]
+        rows = []
+        for name in rorder:
+            cnt = Counter(b for a, b in pairs if a == name)
+            n = sum(cnt.values())
+            if not n:
+                continue
+            rows.append({"name": name, "n": n, "counts": cnt, "pct": {c: round(100 * cnt.get(c, 0) / n, 1) for c in corder}})
+        cols = [c for c in corder if any(r["counts"].get(c) for r in rows)]
+        if len(rows) < 2 or len(cols) < 2:
+            continue
+        big = [r for r in rows if r["n"] >= min_row_n]
+        finding = ""
+        if focus in cols and len(big) >= 2:
+            hi = max(big, key=lambda r: r["pct"][focus])
+            lo = min(big, key=lambda r: r["pct"][focus])
+            if hi["pct"][focus] - lo["pct"][focus] >= 10:
+                finding = (f"「{focus}」占比最高的是 {hi['name']}（{hi['pct'][focus]:g}%，{hi['n']} 款），"
+                           f"最低的是 {lo['name']}（{lo['pct'][focus]:g}%，{lo['n']} 款）。")
+            else:
+                finding = f"各分類的「{focus}」占比差不多（{lo['pct'][focus]:g}%–{hi['pct'][focus]:g}%）。"
+        out.append({"title": title, "cols": cols, "rows": rows, "focus": focus, "finding": finding, "base": len(pairs)})
+    return out
+
+
+def median_table(models: list[PanelRecord]) -> list[dict]:
+    """面板技術 × 尺寸：美元上市價與 SDR 亮度的中位數（各自只算有標示的機型）。"""
+    from statistics import median
+    out = []
+    for size in ["13 吋以下", "14 吋級", "15.6 吋級", "16 吋級", "17–18 吋", "AIO"]:
+        for tech in ["OLED", "Mini LED", "LCD"]:
+            ms = [r for r in models if _size_bucket(r) == size and _tech_bucket(r) == tech]
+            if not ms:
+                continue
+            p = [x for x in (rec_price_usd(r) for r in ms) if x]
+            b = [r.spec.sdr_nits for r in ms if r.spec.sdr_nits]
+            out.append({"size": size, "tech": tech, "n": len(ms),
+                        "price": round(median(p)) if p else None, "price_n": len(p),
+                        "sdr": round(median(b)) if b else None, "sdr_n": len(b)})
+    return out

@@ -23,6 +23,8 @@ enrich.py   規格補完（以機型為單位）：完整度未達 enrich_target
             關注機型（watchlist）：watch_due 依 watch_state 表排程 → search_watch（中文機型用中文查詢）→ focus 萃取 → ingest(tag="watch")；報告中 watch 建檔的 new 事件不算新機
 backfill.py 歷史回溯：季度×查詢單位（backfill_state 表），Tavily start/end_date＋Google 新聞 after:/before:，ingest(tag="backfill")；報告中 backfill 事件不進本期卡片，只進季度趨勢；announced 取最早新聞日期
 corrections.py 人工更正：config.yaml corrections＋corrections/ 資料夾的 .xlsx／.csv（load_files／parse_rows，表頭 SHEET_COLUMNS，週報 Excel 第二頁「人工更正」由 write_template 預填本期機型）（brand/model/match/set/note）→ field_sources kind=manual、conf A；collect 結束與 report 前都套用（idempotent），有變更才產生 updated 事件（tag=manual）；null＝確認錯誤保持空白；merge_panel 對 manual 欄位一律跳過
+mailin.py   email 人工更正：IMAP 讀收件匣未讀信（同一組 SMTP_USER／SMTP_PASSWORD），寄件人須是 SMTP_USER 或 REPORT_RECIPIENTS 且 Authentication-Results 有 dkim／spf／dmarc=pass，主旨含「顯示器情報」或「更正」；附件解析後重寫成乾淨 CSV 存 corrections/email-日期.csv（不存原始 Excel：公開 repo）、標已讀、回信確認；collect 套用更正前與 report 前執行，失敗不影響流程；config `corrections_email.enabled=false` 關閉
+xlsx_views.py Excel「本週摘要」（第一頁：數字卡片、新機重點規格、規格更新逐欄原本→現在，report.change_rows 合併解析度與價格）與「交叉分析」（analytics.cross_tables／median_table，口徑＝analytics.trend_models，和季度趨勢相同；色階熱度圖、n<5 灰字、報導偏差說明）
 health.py   週報「系統健康與資料查核」：運作（排程、來源、AI／Tavily、資料量，讀 runs 表 stats）＋資料（原文依據、攔截率、多來源佐證 corroborated、來源不一致、跨欄位矛盾、重複機型、抽樣稽核）；全部程式計算，失敗不影響寄信
 ihv.py      平台適配性：cpu/gpu 廠商推算、五項評比（✓/✗/?/—，未知不等於不支援）、平台 × 面板對照表
 panel_decode.py 面板型號前綴 → 面板廠與尺寸（標示「推算」）、面板廠名稱統一
@@ -81,6 +83,13 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 規格補完／關注清單的 Tavily 結果排除網址帶前年以前年份的頁面（`enrich.old_page`）；關注機型比較優先顯示最新世代（`report._generation`）
 - 重複機型提醒略過只差平台版本字尾的機型（`health._variant_pair`：7／7i／7X、5a／5i）
 - 週報週日三個 cron（台灣 12:47、15:47、21:17）＋`report --ensure-full --skip-if-done`：已寄過跳過；距寄送超過 `report_window_hours`（5.5）就交給後面的排程；否則補跑完整蒐集、等到 `_send_at_for_slot` 寄出；job timeout 350 分
+
+## 11/30 使用者回饋後加入
+
+- Excel 第一頁改成「本週摘要」，原「本週新增與更新」改名「本週明細」，「變更」移到第三欄、本期全部空白的欄位不列
+- 季度趨勢圖：數值軸移到下方（`y_axis.crosses="max"`，標題不再重疊）、加「季變化（百分點）」列、n<20 灰字、報導偏差說明
+- 人工更正範本：空白格註解顯示目前數值與出處（`report.current_values`）；說明改成「回覆週報 email 附檔」
+- collect.yml 傳入 SMTP_USER／SMTP_PASSWORD／REPORT_RECIPIENTS；collect.yml、report.yml 會 commit corrections 資料夾
 
 ## 已知限制與待辦
 

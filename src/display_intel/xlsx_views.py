@@ -1,0 +1,260 @@
+"""週報 Excel 的「本週摘要」與「交叉分析」工作表（11/30 使用者回饋：本週新增與更新要一目了然、趨勢要能交叉看）。
+
+全部由程式計算，不經 AI。
+"""
+
+from __future__ import annotations
+
+from openpyxl.formatting.rule import ColorScaleRule, DataBarRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+NAVY = "1F3A5F"
+GRAY = "7F7F7F"
+THIN = Side(style="thin", color="D9D9D9")
+WRAP = Alignment(vertical="center", wrap_text=True)
+CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+# 摘要卡片：(標題, ctx 欄位, 底色, 字色)
+TILES = [
+    ("新機", "new_panels", "E2F0D9", "375623"),
+    ("規格更新", "updates", "FFF2CC", "7F6000"),
+    ("傳聞證實", "confirmed", "DDEBF7", "1F4E79"),
+    ("傳聞", "rumor_panels", "EDE7F6", "5B2C83"),
+    ("平台／產線", None, "EDEDED", "404040"),
+]
+
+
+def _fmt(v) -> str:
+    if v is None or v == "" or v == []:
+        return ""
+    if isinstance(v, float):
+        return f"{v:g}"
+    if isinstance(v, list):
+        return "、".join(map(str, v))
+    return str(v)
+
+
+def _title(ws, row: int, text: str, ncols: int, fill: str = NAVY, size: int = 12):
+    c = ws.cell(row=row, column=1, value=text)
+    c.font = Font(bold=True, size=size, color="FFFFFF")
+    for j in range(1, ncols + 1):
+        ws.cell(row=row, column=j).fill = PatternFill("solid", fgColor=fill)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=ncols)
+    ws.row_dimensions[row].height = 22
+
+
+def _note(ws, row: int, text: str, ncols: int, italic: bool = True, color: str = GRAY):
+    c = ws.cell(row=row, column=1, value=text)
+    c.font, c.alignment = Font(italic=italic, color=color), Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=ncols)
+    ws.row_dimensions[row].height = 30 if len(text) > 90 else 18
+
+
+def _header(ws, row: int, names: list[str], fill: str = "D9E1F2"):
+    for j, n in enumerate(names, 1):
+        c = ws.cell(row=row, column=j, value=n)
+        c.font, c.fill, c.alignment = Font(bold=True), PatternFill("solid", fgColor=fill), CENTER
+        c.border = Border(bottom=Side(style="medium", color="8EA9DB"))
+    ws.row_dimensions[row].height = 30
+
+
+def _link(cell, url: str, text: str):
+    cell.value = text or "來源"
+    if url:
+        cell.hyperlink, cell.font = url, Font(color="0563C1", underline="single")
+
+
+# ---------- 本週摘要 ----------
+
+MODEL_COLS = [("品牌", 10), ("機型", 30), ("尺寸", 7), ("面板", 10), ("解析度", 12), ("刷新率", 8), ("SDR 亮度", 9),
+              ("色域", 12), ("面板廠", 12), ("起價", 14), ("完整度", 9), ("可信度", 10), ("來源", 22)]
+
+
+def _model_row(card: dict) -> list:
+    s, rec = card["spec"], card["rec"]
+    gamut = (f"P3 {s['dci_p3_pct']:g}%" if s.get("dci_p3_pct") else f"sRGB {s['srgb_pct']:g}%" if s.get("srgb_pct") else "")
+    return [card["brand"], card["model"], _fmt(rec.size_corrected or s.get("size_inch")), s.get("panel_tech") or "",
+            card.get("res") or "", f"{s['refresh_hz']:g}Hz" if s.get("refresh_hz") else "",
+            f"{s['sdr_nits']:g}" if s.get("sdr_nits") else "", gamut,
+            rec.maker or "", card.get("price") or "", card["score_pct"] / 100, card["confidence"]]
+
+
+def _model_table(ws, row: int, cards: list[dict], stripe: str) -> int:
+    _header(ws, row, [n for n, _ in MODEL_COLS])
+    first = row + 1
+    for i, card in enumerate(cards):
+        row += 1
+        for j, v in enumerate(_model_row(card), 1):
+            c = ws.cell(row=row, column=j, value=v)
+            c.alignment, c.border = WRAP, Border(bottom=THIN)
+            if i % 2:
+                c.fill = PatternFill("solid", fgColor=stripe)
+        ws.cell(row=row, column=2).font = Font(bold=True)
+        ws.cell(row=row, column=11).number_format = "0%"
+        _link(ws.cell(row=row, column=13), card.get("source_url"), card.get("source_name"))
+    if cards:
+        ws.conditional_formatting.add(f"K{first}:K{row}", DataBarRule(start_type="num", start_value=0, end_type="num",
+                                                                       end_value=1, color="70AD47", showValue=True))
+    return row
+
+
+def write_summary_sheet(ws, ctx: dict):
+    """本週摘要：上方數字卡片；新機一列一款（重點規格）；規格更新一列一個欄位（原本 → 現在）。"""
+    period = ctx.get("period_label", "本週")
+    ws.title = f"{period}摘要"
+    ncols = len(MODEL_COLS)
+    for j, (_, w) in enumerate(MODEL_COLS, 1):
+        ws.column_dimensions[get_column_letter(j)].width = w
+    _title(ws, 1, f"顯示器情報週報｜{period}摘要（{ctx.get('date', '')}）", ncols, size=14)
+    _note(ws, 2, f"這一頁只列{period}有變化的機型。全部欄位在「{period}明細」，所有機型在「全部面板紀錄」，"
+                 "規格比較在「比較表」。發現錯誤：填「人工更正」頁，直接回覆週報 email 附上這個檔案即可。", ncols)
+
+    # 數字卡片：每張占 2 欄、2 列
+    counts = {k: len(ctx.get(k) or []) for _, k, _, _ in TILES if k}
+    other = len(ctx.get("platform") or []) + len(ctx.get("fabs") or [])
+    n_changes = sum(len(c.get("changes_list") or []) for c in ctx.get("updates") or [])
+    for i, (label, key, bg, fg) in enumerate(TILES):
+        col = 1 + i * 2
+        val = counts.get(key, other) if key else other
+        sub = f"{label}（{n_changes} 項變更）" if key == "updates" and n_changes else label
+        for r in (4, 5):
+            for cc in (col, col + 1):
+                ws.cell(row=r, column=cc).fill = PatternFill("solid", fgColor=bg)
+        top = ws.cell(row=4, column=col, value=val)
+        top.font, top.alignment = Font(bold=True, size=22, color=fg), CENTER
+        bottom = ws.cell(row=5, column=col, value=sub)
+        bottom.font, bottom.alignment = Font(bold=True, color=fg), CENTER
+        ws.merge_cells(start_row=4, start_column=col, end_row=4, end_column=col + 1)
+        ws.merge_cells(start_row=5, start_column=col, end_row=5, end_column=col + 1)
+    ws.row_dimensions[4].height = 34
+
+    row = 7
+    new = ctx.get("new_panels") or []
+    _title(ws, row, f"■ {period}新機（{len(new)} 款）", ncols, fill="548235")
+    if new:
+        row = _model_table(ws, row + 1, new, "F2F8EE")
+    else:
+        row += 1
+        _note(ws, row, f"{period}沒有新機。", ncols)
+
+    ups = ctx.get("updates") or []
+    row += 2
+    _title(ws, row, f"■ 規格更新（{len(ups)} 款、{n_changes} 項變更：原本 → 現在）", ncols, fill="BF8F00")
+    row += 1
+    _header(ws, row, ["品牌", "機型", "欄位", "", "原本", "", "→", "現在", "", "新出處", "", "可信度", "來源"])
+    for a, b in ((3, 4), (5, 6), (8, 9), (10, 11)):
+        ws.merge_cells(start_row=row, start_column=a, end_row=row, end_column=b)
+    if not ups:
+        row += 1
+        _note(ws, row, f"{period}沒有規格更新。", ncols)
+    for k, card in enumerate(ups):
+        changes = card.get("changes_list") or [("（無欄位明細）", "", "", "")]
+        for i, (label, old, new_v, src) in enumerate(changes):
+            row += 1
+            fill = PatternFill("solid", fgColor="FFFBEF" if k % 2 else "FFFFFF")
+            vals = {1: card["brand"] if i == 0 else "", 2: card["model"] if i == 0 else "", 3: label,
+                    5: old or "（原本沒有）", 7: "→", 8: new_v or "（清空）", 10: src,
+                    12: card["confidence"] if i == 0 else ""}
+            for j in range(1, ncols + 1):
+                c = ws.cell(row=row, column=j, value=vals.get(j))
+                c.fill, c.alignment = fill, WRAP
+                c.border = Border(top=THIN) if i == 0 else Border()
+            for a, b in ((3, 4), (5, 6), (8, 9), (10, 11)):
+                ws.merge_cells(start_row=row, start_column=a, end_row=row, end_column=b)
+            ws.cell(row=row, column=2).font = Font(bold=True)
+            ws.cell(row=row, column=5).font = Font(color=GRAY, italic=not old, strike=bool(old))
+            ws.cell(row=row, column=7).alignment = CENTER
+            ws.cell(row=row, column=8).font = Font(bold=True, color="006100")
+            if i == 0:
+                _link(ws.cell(row=row, column=13), card.get("source_url"), card.get("source_name"))
+
+    for key, label, fill, stripe in (("confirmed", "傳聞證實（之前是傳聞，這週有可靠來源證實）", "2E75B6", "EEF4FB"),
+                                     ("rumor_panels", "傳聞（還沒有官方或評測證實）", "7030A0", "F5F0FA")):
+        cards = ctx.get(key) or []
+        if not cards:
+            continue
+        row += 2
+        _title(ws, row, f"■ {label}（{len(cards)} 款）", ncols, fill=fill)
+        row = _model_table(ws, row + 1, cards, stripe)
+
+    row += 2
+    _note(ws, row, "完整度＝13 項重點規格已知幾成。空白＝文章沒寫（不是不支援）。規格更新的「原本」劃線＝被更可信或更新的來源取代；"
+                   "「原本沒有」＝這週補上的規格。", ncols)
+    ws.freeze_panes = "A7"
+    ws.sheet_view.showGridLines = False
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    return ws
+
+
+# ---------- 交叉分析 ----------
+
+BIAS_NOTE = ("口徑：最近 4 季、可信度 C 以上的新機，每款取資料最完整的一個選配，只計算兩項規格都有標示的機型。"
+             "這是「被報導的新機」，不是出貨市佔：OLED、電競機比較常被報導，所以比例會偏高"
+             "（例：Omdia 估 2027 年筆電 OLED 面板滲透率才接近 9%）。少於 5 款的列用灰字，只供參考。")
+
+
+def write_cross_sheet(ws, ctx: dict):
+    """交叉分析：每張表是「列分類 × 欄分類」的列占比 %，用色階當熱度圖；表上方一句話讀法。"""
+    tables = ctx.get("cross") or []
+    width = 2 + max([len(t["cols"]) for t in tables] + [5])
+    ws.column_dimensions["A"].width = 22
+    for j in range(2, width + 2):
+        ws.column_dimensions[get_column_letter(j)].width = 13
+    _title(ws, 1, "交叉分析：兩項規格放在一起看（數字＝該列的占比 %）", width, size=13)
+    _note(ws, 2, BIAS_NOTE, width)
+    ws.row_dimensions[2].height = 46
+    row = 4
+    if not tables:
+        _note(ws, row, "最近 4 季的新機還不夠多，暫時無法做交叉分析。", width)
+    for t in tables:
+        ncol = len(t["cols"]) + 2
+        _title(ws, row, f"{t['title']}（{t['base']} 款）", ncol, fill="2F5597", size=11)
+        row += 1
+        if t["finding"]:
+            c = ws.cell(row=row, column=1, value="讀法：" + t["finding"])
+            c.font, c.alignment = Font(bold=True, color="1F3A5F"), Alignment(wrap_text=True, vertical="center")
+            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=ncol)
+            ws.row_dimensions[row].height = 36 if len(t["finding"]) > 30 else 18
+            row += 1
+        _header(ws, row, [t["title"].split(" × ")[0]] + [f"{c} %" for c in t["cols"]] + ["款數"])
+        first = row + 1
+        for r in t["rows"]:
+            row += 1
+            small = r["n"] < 5
+            ws.cell(row=row, column=1, value=r["name"]).font = Font(bold=not small, color=GRAY if small else "000000")
+            for j, col in enumerate(t["cols"], 2):
+                c = ws.cell(row=row, column=j, value=r["pct"][col])
+                c.number_format, c.alignment = "0", CENTER
+                if small:
+                    c.font = Font(color=GRAY, italic=True)
+            n = ws.cell(row=row, column=ncol, value=r["n"])
+            n.alignment, n.font = CENTER, Font(color=GRAY)
+        ws.conditional_formatting.add(
+            f"B{first}:{get_column_letter(ncol - 1)}{row}",
+            ColorScaleRule(start_type="num", start_value=0, start_color="FFFFFF", end_type="num", end_value=100, end_color="5B9BD5"))
+        row += 2
+
+    meds = [m for m in ctx.get("medians") or [] if m["price"] or m["sdr"]]
+    if meds:
+        _title(ws, row, "尺寸 × 面板技術：上市價與亮度中位數", 6, fill="2F5597", size=11)
+        row += 1
+        _header(ws, row, ["尺寸", "面板", "款數", "美元起價中位數", "（有標價款數）", "SDR 亮度中位數 nits"])
+        for m in meds:
+            row += 1
+            small = m["n"] < 3
+            vals = [m["size"], m["tech"], m["n"], m["price"], m["price_n"] or None,
+                    f"{m['sdr']}（{m['sdr_n']} 款）" if m["sdr"] else None]
+            for j, v in enumerate(vals, 1):
+                c = ws.cell(row=row, column=j, value=v)
+                c.alignment = CENTER if j > 1 else WRAP
+                if small:
+                    c.font = Font(color=GRAY, italic=True)
+            ws.cell(row=row, column=4).number_format = '"$"#,##0'
+        row += 1
+        _note(ws, row, "同尺寸 OLED 和 LCD 的價差，會混到顯示卡等其他規格的差異（例如 16 吋 LCD 多是有獨立顯卡的電競機），"
+                       "不能全部當成面板的價差。", 6)
+    ws.sheet_view.showGridLines = False
+    return ws
