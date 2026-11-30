@@ -173,8 +173,9 @@ def cmd_collect(cfg: dict, args) -> int:
             except Exception as exc:
                 log.exception("規格補完失敗（不影響已完成的蒐集）")
                 stats["enrich"] = {"error": f"{type(exc).__name__}：{exc}"}
-        # 人工更正最後套用，確保蓋過本次新抓到的資料
-        from . import corrections
+        # 人工更正最後套用，確保蓋過本次新抓到的資料；先收 email 寄來的更正（回覆週報附 Excel）
+        from . import corrections, mailin
+        stats["corrections_email"] = mailin.run(cfg)
         try:
             stats["corrections"] = corrections.apply(db, cfg)
         except Exception as exc:
@@ -263,7 +264,8 @@ def cmd_report(cfg: dict, args) -> int:
         except Exception as exc:
             log.warning("AI 摘要不可用，改用規則摘要：%s", exc)
             llm = None
-        from . import corrections
+        from . import corrections, mailin
+        mailin.run(cfg)  # 回覆週報寄來的更正，這次週報就生效
         try:
             corrections.apply(db, cfg)  # 改了 config.yaml 的人工更正，這次週報就生效
         except Exception:

@@ -1047,7 +1047,7 @@ def test_trend_bars_and_excel_chart(tmp_path):
     assert d["rows"][0]["segments"][0]["color"] == d["rows"][1]["segments"][0]["color"]  # 顏色跟著類別走
     wb = openpyxl.Workbook()
     ws = write_trend_charts(wb.active, qt)
-    assert len(ws._charts) == 1 and ws["B3"].value == "OLED" and ws["B4"].value == 40.0
+    assert len(ws._charts) == 1 and ws["B4"].value == "OLED" and ws["B5"].value == 40.0  # 11/30 多一列說明
     wb.save(tmp_path / "t.xlsx")
 
 
@@ -1499,3 +1499,103 @@ def test_old_text_detects_old_generation_pages():
     # 側欄在 1,500 字以後提到舊年份：不影響
     assert not old_text("Zenbook 14 2026 review, Intel Panther Lake, 3K OLED. " + "x" * 1600 + " Related: 2019 review", now)
     assert not old_text("", now)
+
+
+# ---------- 11/30 使用者回饋：Excel 摘要、交叉分析、email 更正 ----------
+from datetime import datetime as _dt, timezone as _tz
+NOW = _dt(2026, 11, 30, tzinfo=_tz.utc)
+def test_cross_tables_and_brand_bucket():
+    from display_intel import analytics
+    from display_intel.schema import PanelRecord, PanelSpec
+    recs = []
+    for i in range(12):
+        oled = i < 8
+        recs.append(PanelRecord(key=f"k{i}", spec=PanelSpec(brand="Acer Swift Air 14" if i == 0 else "ASUS", model=f"M{i}",
+                                                           size_inch=14.0 if i < 6 else 16.0, panel_tech="OLED" if oled else "IPS LCD",
+                                                           refresh_hz=120 if i < 6 else 240),
+                                confidence="C", source_url="https://x.test", source_name="x", first_seen=NOW, last_updated=NOW))
+    assert analytics._brand_bucket(recs[0]) == "Acer"
+    t = {x["title"]: x for x in analytics.cross_tables(recs)}
+    st = t["尺寸 × 面板技術"]
+    assert [r["name"] for r in st["rows"]] == ["14 吋級", "16 吋級"]
+    assert st["rows"][0]["pct"]["OLED"] == 100.0 and st["rows"][1]["pct"]["OLED"] == 33.3
+    assert "14 吋級" in st["finding"]
+
+
+def test_summary_and_cross_sheets_render():
+    from openpyxl import Workbook
+    from display_intel import report, xlsx_views
+    from display_intel.schema import PanelRecord, PanelSpec
+    rec = PanelRecord(key="a", spec=PanelSpec(brand="ASUS", model="Zenbook 14", size_inch=14.0, panel_tech="OLED", refresh_hz=120,
+                                             res_w=2880, res_h=1800, sdr_nits=500.0),
+                      confidence="B", source_url="https://x.test/a", source_name="x", first_seen=NOW, last_updated=NOW)
+    new = report.panel_card(rec, None, None)
+    upd = report.panel_card(rec, {"refresh_hz": (60, 120), "sdr_nits": (None, 500), "res_w": (None, 2880), "res_h": (None, 1800),
+                                  "display_marketing_name": (None, "Lumina OLED")}, None)
+    assert [c[0] for c in upd["changes_list"]] == ["解析度", report.FIELD_LABELS["refresh_hz"], report.FIELD_LABELS["sdr_nits"], "螢幕行銷名稱"]
+    assert upd["changes_list"][0][1:3] == ("", "2880×1800")
+    ctx = {"period_label": "本週", "date": "2026-11-30", "new_panels": [new], "updates": [upd], "confirmed": [], "rumor_panels": [],
+           "cross": [{"title": "尺寸 × 面板技術", "cols": ["OLED", "LCD"], "base": 10, "focus": "OLED", "finding": "測試",
+                      "rows": [{"name": "14 吋級", "n": 6, "pct": {"OLED": 100.0, "LCD": 0.0}, "counts": {}},
+                               {"name": "16 吋級", "n": 4, "pct": {"OLED": 50.0, "LCD": 50.0}, "counts": {}}]}],
+           "medians": [{"size": "14 吋級", "tech": "OLED", "n": 6, "price": 1200, "price_n": 4, "sdr": 500, "sdr_n": 3}]}
+    wb = Workbook()
+    ws = xlsx_views.write_summary_sheet(wb.active, ctx)
+    vals = [c for row in ws.iter_rows(values_only=True) for c in row if c is not None]
+    assert ws.title == "本週摘要" and 1 in vals and "Zenbook 14" in vals and "（原本沒有）" in vals and "→" in vals
+    cs = xlsx_views.write_cross_sheet(wb.create_sheet("交叉分析"), ctx)
+    vals = [c for row in cs.iter_rows(values_only=True) for c in row if c is not None]
+    assert "讀法：測試" in vals and 100.0 in vals and 1200 in vals
+
+
+def _mail(sender, subject, attach_name, data, auth="dkim=pass header.d=gmail.com; spf=pass"):
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m["From"], m["Subject"] = sender, subject
+    if auth:
+        m["Authentication-Results"] = f"mx.google.com; {auth}"
+    m.set_content("請看附件")
+    m.add_attachment(data, maintype="application", subtype="octet-stream", filename=attach_name)
+    return m.as_bytes()
+
+
+class FakeIMAP:
+    def __init__(self, msgs):
+        self.msgs, self.seen = msgs, set()
+
+    def __call__(self, host):
+        return self
+
+    def login(self, u, p): pass
+    def select(self, box): return "OK", [b"1"]
+    def search(self, *a): return "OK", [" ".join(str(i + 1) for i in range(len(self.msgs))).encode()]
+    def fetch(self, mid, what): return "OK", [(b"x", self.msgs[int(mid) - 1])]
+    def store(self, mid, op, flag): self.seen.add(int(mid))
+    def logout(self): pass
+
+
+def test_email_corrections(tmp_path, monkeypatch):
+    from display_intel import corrections, mailin
+    monkeypatch.setenv("SMTP_USER", "bot@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "x")
+    monkeypatch.setenv("REPORT_RECIPIENTS", "me@example.com")
+    csv_ok = "品牌,機型,刷新率（Hz）,來源說明\nASUS,Zenbook 14,120,官網\nASUS,Zenbook 15,,\n".encode("utf-8-sig")
+    csv_bad = "品牌,機型,解析度（例 2560x1600）\nHP,OmniBook,abc\n".encode("utf-8")
+    fake = FakeIMAP([
+        _mail("Me <me@example.com>", "Re: [顯示器情報週報] 2026-11-30", "人工更正.csv", csv_ok),
+        _mail("evil@spam.test", "Re: [顯示器情報週報]", "x.csv", csv_ok),                     # 不在名單
+        _mail("me@example.com", "Re: [顯示器情報週報]", "x.csv", csv_ok, auth="spf=fail dkim=fail"),  # 偽造
+        _mail("me@example.com", "午餐", "menu.csv", csv_ok),                                    # 不是更正信
+        _mail("me@example.com", "更正", "y.csv", csv_bad),
+    ])
+    sent = []
+    cfg = {"corrections_dir": str(tmp_path)}
+    st = mailin.fetch_corrections(cfg, imap_factory=fake, send=lambda *a: sent.append(a))
+    assert st["messages"] == 2 and st["rows"] == 1 and st["ignored"] == 2
+    assert fake.seen == {1, 2, 3, 5}  # 不是更正信的那封維持未讀
+    assert any("解析度格式不對" in e for e in st["errors"])
+    files = list(tmp_path.glob("email-*.csv"))
+    assert len(files) == 1
+    items, errs = corrections.load_files(cfg)
+    assert [(i["brand"], i["model"], i["set"]) for i in items] == [("ASUS", "Zenbook 14", {"refresh_hz": "120"})]
+    assert [s[3] for s in sent] == [["me@example.com"], ["me@example.com"]] and "有格式錯誤" in sent[1][0]

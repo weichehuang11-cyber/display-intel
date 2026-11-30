@@ -159,16 +159,21 @@ def load_files(cfg: dict) -> tuple[list[dict], list[str]]:
 
 def write_template(ws, rows: list[dict] | None = None):
     """在工作表寫入人工更正範本：說明列＋表頭＋（可選）預先填好品牌、機型、比對尺寸與解析度的列。"""
+    from openpyxl.comments import Comment
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.datavalidation import DataValidation
     ws.title = "人工更正"
     n = len(SHEET_COLUMNS)
-    ws.cell(row=1, column=1, value="人工更正：你確認過的規格填在這裡，存檔後上傳到 GitHub 的 corrections 資料夾，下次蒐集或週報就會生效。").font = Font(bold=True, size=12)
+    ws.cell(row=1, column=1, value="人工更正：把確認過的規格填在這裡，存檔後「直接回覆週報 email、附上這個檔案」就好"
+                                   "（也可以上傳到 GitHub 的 corrections 資料夾）。下次蒐集會套用，並回信告訴你收到幾列、有沒有格式錯誤。").font = Font(bold=True, size=12)
     ws.cell(row=2, column=1, value="規則：品牌、機型必填；空白＝不更動；填「清空」＝確認原本的數值是錯的、保持空白；"
-                                   "比對尺寸／解析度可指定只改某個螢幕選配（已預先填好）；來源說明會顯示在報告的出處。").font = Font(color="666666")
+                                   "比對尺寸／解析度可指定只改某個螢幕選配（已預先填好）。滑鼠移到空白格上，"
+                                   "紅色小三角的註解會顯示目前的數值與出處，只要改錯的那格。").font = Font(color="666666")
     for c in (1, 2):
         ws.merge_cells(start_row=c, start_column=1, end_row=c, end_column=n)
+        ws.cell(row=c, column=1).alignment = Alignment(wrap_text=True, vertical="center")
+        ws.row_dimensions[c].height = 36
     head_fill, key_fill = PatternFill("solid", fgColor="1F3A5F"), PatternFill("solid", fgColor="EEF2F7")
     for j, (h, f) in enumerate(SHEET_COLUMNS, 1):
         c = ws.cell(row=3, column=j, value=h)
@@ -183,6 +188,10 @@ def write_template(ws, rows: list[dict] | None = None):
                 ws.cell(row=i, column=j, value=r[f])
             if f in ("brand", "model", "match_size", "match_res"):
                 ws.cell(row=i, column=j).fill = key_fill
+            elif f in (r.get("_current") or {}) and r.get(f) in (None, ""):
+                cm = Comment(r["_current"][f], "display-intel")
+                cm.width, cm.height = 260, 70
+                ws.cell(row=i, column=j).comment = cm
     last = max(4 + len(rows or []) + 50, 60)
     col = {f: get_column_letter(j) for j, (_, f) in enumerate(SHEET_COLUMNS, 1)}
     for f, options in (("touch", "是,否,清空"), ("exclude", "是"), ("panel_tech", "IPS LCD,VA LCD,Mini LED LCD,OLED,Tandem OLED,清空"),

@@ -224,6 +224,7 @@ def panel_card(rec: PanelRecord, changes: dict | None = None, tags: list[str] | 
         "extras": extras, "derived": derived, "tags": tags or [], "provenance": provenance(rec), "price": price_text(s),
         "confidence": rec.confidence.label, "conf_code": rec.confidence.value,
         "source_name": rec.source_name, "source_url": rec.source_url, "changes": change_text,
+        "changes_list": change_rows(rec, changes),
         "spec": s.model_dump(), "record": rec.model_dump(mode="json"),
         # 舊欄位（AI 摘要與 Excel 使用）
         "size": size, "tech": s.panel_tech or "", "res": f"{s.res_w}×{s.res_h}" if s.res_w and s.res_h else "",
@@ -363,6 +364,8 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
         "to_fill": analytics.to_fill(all_records, today),
         "platform_matrix": ihv.platform_matrix(all_records, today),
         "quarterly": trend_bars(analytics.quarterly_trends(all_records, eligible_keys=backfill_keys(db))),
+        "cross": analytics.cross_tables(analytics.trend_models(all_records, backfill_keys(db))),
+        "medians": analytics.median_table(analytics.trend_models(all_records, backfill_keys(db))),
         "price_matrix": analytics.price_spec_matrix(all_records),
         "backfill": backfill_status(db, cfg, backfilled),
         "watch": watch_rows(db, cfg, all_records, set(grouped)),
@@ -500,6 +503,44 @@ def render_html(ctx: dict) -> str:
     return env.get_template("report.html.j2").render(**ctx)
 
 
+CHANGE_EXTRA_LABELS = {"display_marketing_name": "螢幕行銷名稱", "product_type": "產品類型", "regions": "地區"}
+
+
+def change_rows(rec: PanelRecord, changes: dict | None) -> list[tuple]:
+    """規格更新的逐欄明細（欄位, 原本, 現在, 新出處）。解析度寬高合成一列、價格與幣別合成一列。"""
+    ch = dict(changes or {})
+    rows = []
+    if "res_w" in ch or "res_h" in ch:
+        (ow, nw), (oh, nh) = ch.pop("res_w", (rec.spec.res_w, rec.spec.res_w)), ch.pop("res_h", (rec.spec.res_h, rec.spec.res_h))
+        res = lambda w, h: f"{_fmt(w)}×{_fmt(h)}" if w and h else ""
+        rows.append(("解析度", res(ow, oh), res(nw, nh), rec.source_of("res_w").label.split("・")[0]))
+    if "price" in ch or "price_currency" in ch:
+        (op, np_), (oc, nc) = ch.pop("price", (rec.spec.price, rec.spec.price)), ch.pop("price_currency", (rec.spec.price_currency, rec.spec.price_currency))
+        pr = lambda p, c: f"{_fmt(p)} {c or ''}".strip() if p else ""
+        rows.append(("起價", pr(op, oc), pr(np_, nc), rec.source_of("price").label.split("・")[0]))
+    for k, (o, n) in ch.items():
+        label = FIELD_LABELS.get(k) or CHANGE_EXTRA_LABELS.get(k, k)
+        rows.append((label, _fmt(o) or "", _fmt(n) or "", rec.source_of(k).label.split("・")[0]))
+    return rows
+
+
+def current_values(rec: PanelRecord) -> dict:
+    """人工更正範本的提示：每個欄位目前的數值與出處（顯示在儲存格註解，不會被當成更正）。"""
+    from .corrections import SHEET_COLUMNS
+    out = {}
+    for _, f in SHEET_COLUMNS:
+        if f == "res":
+            v = f"{rec.spec.res_w}x{rec.spec.res_h}" if rec.spec.res_w and rec.spec.res_h else None
+            src = rec.source_of("res_w")
+        elif hasattr(rec.spec, f):
+            v, src = getattr(rec.spec, f), rec.source_of(f)
+        else:
+            continue
+        if v not in (None, "", []):
+            out[f] = f"目前：{_fmt(v) if not isinstance(v, bool) else ('是' if v else '否')}\n出處：{src.label}"
+    return out
+
+
 def write_excel(ctx: dict, db: DB, path: Path) -> Path:
     wb = Workbook()
     head_font, head_fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
@@ -515,8 +556,10 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
         for col in ws.columns:
             ws.column_dimensions[col[0].column_letter].width = min(40, max(10, max(len(str(c.value or "")) for c in col) + 2))
 
-    write_compare_sheet(wb.active, ctx)
-    ws = wb.create_sheet(f"{ctx.get('period_label', '今日')}新增與更新")
+    from .xlsx_views import write_cross_sheet, write_summary_sheet
+    write_summary_sheet(wb.active, ctx)  # 第一頁：本週摘要（11/30 使用者回饋：新增與更新要一目了然）
+    write_compare_sheet(wb.create_sheet("比較表"), ctx)
+    ws = wb.create_sheet(f"{ctx.get('period_label', '今日')}明細")
     rows = []
     for kind, items in [("新機", ctx.get("new_panels_flat", ctx["new_panels"])), ("更新", ctx.get("updates_flat", ctx["updates"])),
                         ("傳聞證實", ctx.get("confirmed_flat", ctx["confirmed"])), ("傳聞", ctx.get("rumor_panels_flat", ctx["rumor_panels"]))]:
@@ -524,8 +567,17 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
             s, rec = r["spec"], r["record"]
             rows.append([kind, r["confidence"]] + [_fmt(s.get(f)) for f in fields]
                         + [rec.get("ppi"), rec.get("aspect_ratio"), rec.get("density_class"), r["changes"], r["source_name"], r["source_url"]])
-    sheet(ws, ["類型", "可信度"] + [FIELD_LABELS[f] for f in fields] + ["PPI", "長寬比", "像素密度", "變更", "來源", "網址"], rows)
+    heads = ["類型", "可信度", "變更"] + [FIELD_LABELS[f] for f in fields] + ["PPI", "長寬比", "像素密度", "來源", "網址"]
+    rows = [r[:2] + [r[-3]] + r[2:-3] + r[-2:] for r in rows]  # 「變更」移到第三欄
+    keep = [j for j in range(len(heads)) if j < 3 or heads[j] in ("品牌", "機型", "來源", "網址") or any(r[j] not in (None, "") for r in rows)]
+    sheet(ws, [heads[j] for j in keep], [[r[j] for j in keep] for r in rows])  # 本期全部空白的欄位不列
     ws.auto_filter.ref = ws.dimensions
+    kind_fill = {"新機": "E2F0D9", "更新": "FFF2CC", "傳聞證實": "DDEBF7", "傳聞": "EDE7F6"}
+    for row in ws.iter_rows(min_row=2, max_col=1):
+        if row[0].value in kind_fill:
+            row[0].fill = PatternFill("solid", fgColor=kind_fill[row[0].value])
+    ws.column_dimensions["C"].width = 40
+    ws.freeze_panes = "E2"
 
     ws2 = wb.create_sheet("全部面板紀錄")
     sheet(ws2, ["可信度"] + [FIELD_LABELS[f] for f in fields]
@@ -569,6 +621,8 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
         sheet(ws8, ["項目", "季度", "有標示的機型數", "分類", "款數", "占比 %", "季變化（百分點）"], rows8)
         ws8.auto_filter.ref = ws8.dimensions
         write_trend_charts(wb.create_sheet("季度趨勢圖"), qt)
+    if ctx.get("cross"):
+        write_cross_sheet(wb.create_sheet("交叉分析"), ctx)
     ws6 = wb.create_sheet("平台適配")
     names = [i["name"] for i in ihv.evaluate(PanelSpec())]
     sheet(ws6, ["品牌", "機型", "螢幕", "處理器", "處理器平台", "顯示卡", "獨顯廠商", "顯示切換"] + names + ["說明"],
@@ -592,6 +646,7 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
         row = {"brand": s.brand, "model": s.model, "match_size": f"{s.size_inch:g}" if s.size_inch else "",
                "match_res": f"{s.res_w}x{s.res_h}" if s.res_w and s.res_h else ""}
         k = tuple(row.values())
+        row["_current"] = current_values(r["rec"])
         if s.brand and s.model and k not in seen_rows:
             seen_rows.add(k)
             prefill.append(row)
@@ -850,24 +905,44 @@ def write_trend_charts(ws, qt: dict):
     """每個趨勢項目一張 100% 堆疊橫條圖（Excel 原生圖表，可再編輯）。左邊是資料表，右邊是圖。"""
     from openpyxl.chart import BarChart, Reference
     ws["A1"] = "季度趨勢圖（各季新機規格占比 %；只計算有標示該規格的機型）"
-    ws["A1"].font = Font(bold=True, size=12)
-    row = 3
+    ws["A1"].font = Font(bold=True, size=13, color="1F3A5F")
+    ws["A2"] = ("最右欄「季變化」＝最新一季減前一季（百分點）。n 少於 20 的季度用灰字。"
+                "這是「被報導的新機」，不是出貨市佔；兩項規格一起看請到「交叉分析」。")
+    ws["A2"].font = Font(italic=True, color="7F7F7F")
+    head_fill = PatternFill("solid", fgColor="D9E1F2")
+    row = 4
     for d in qt.get("dims", []):
         legend = d.get("legend") or [{"name": b, "color": SERIES_COLORS[i % len(SERIES_COLORS)]} for i, b in enumerate(d["buckets"])]
         names = [l["name"] for l in legend]
-        ws.cell(row=row, column=1, value=d["name"]).font = Font(bold=True)
+        hc = ws.cell(row=row, column=1, value=d["name"])
+        hc.font, hc.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F3A5F")
         for j, n in enumerate(names, 2):
-            ws.cell(row=row, column=j, value=n).font = Font(bold=True)
+            c = ws.cell(row=row, column=j, value=n)
+            c.font, c.fill, c.alignment = Font(bold=True), head_fill, Alignment(horizontal="center", wrap_text=True)
         for i, r in enumerate(d["rows"], 1):
-            ws.cell(row=row + i, column=1, value=f"{r['quarter']}（n={r['n']}）")
+            small = r["n"] < 20
+            ws.cell(row=row + i, column=1, value=f"{r['quarter']}（n={r['n']}）").font = Font(color="7F7F7F" if small else "000000")
             seg = {s["name"]: s["pct"] for s in r.get("segments", [])}
             for j, n in enumerate(names, 2):
-                ws.cell(row=row + i, column=j, value=seg.get(n, 0))
+                c = ws.cell(row=row + i, column=j, value=seg.get(n, 0))
+                c.number_format, c.alignment = "0.0", Alignment(horizontal="center")
+                if small:
+                    c.font = Font(color="7F7F7F", italic=True)
         n_rows = len(d["rows"])
+        if d.get("shift"):  # 季變化（百分點）：增加綠字、減少紅字
+            sr = row + n_rows + 1
+            ws.cell(row=sr, column=1, value="季變化（百分點）").font = Font(bold=True)
+            for j, l in enumerate(legend, 2):
+                v = d["shift"].get(l.get("bucket", l["name"]), d["shift"].get(l["name"]))
+                if v is None:
+                    continue
+                c = ws.cell(row=sr, column=j, value=v)
+                c.number_format, c.alignment = '+0;-0;0', Alignment(horizontal="center")
+                c.font = Font(bold=True, color="00843D" if v > 0 else "C00000" if v < 0 else "7F7F7F")
         chart = BarChart()
         chart.type, chart.grouping, chart.overlap, chart.gapWidth = "bar", "percentStacked", 100, 60
-        chart.title = d["name"]
-        chart.y_axis.title = "占比 %"
+        chart.title = f"{d['name']}（占比 %）"
+        chart.y_axis.crosses = "max"  # 季度由上而下排時，數值軸移到下方，不再和標題重疊
         chart.y_axis.majorGridlines = None
         chart.x_axis.scaling.orientation = "maxMin"  # 季度由上而下依時間排列
         chart.x_axis.delete = chart.y_axis.delete = False  # 新版 Excel 預設會隱藏 openpyxl 圖表的座標軸
@@ -881,7 +956,7 @@ def write_trend_charts(ws, qt: dict):
             s.graphicalProperties.solidFill = l["color"].lstrip("#")
             s.graphicalProperties.line.solidFill = "FFFFFF"
         ws.add_chart(chart, f"{get_column_letter(len(names) + 3)}{row}")
-        row += max(n_rows + 3, int(chart.height * 2) + 2)
+        row += max(n_rows + 4, int(chart.height * 2) + 2)
     ws.column_dimensions["A"].width = 18
     for c in range(2, 10):
         ws.column_dimensions[get_column_letter(c)].width = 14
