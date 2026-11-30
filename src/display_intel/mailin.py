@@ -1,6 +1,6 @@
 """用 email 送人工更正（11/30 使用者回饋：上傳到 GitHub 太麻煩）。
 
-使用方式：回覆週報 email（或寄一封主旨含「更正」的信）給寄報告的 Gmail 帳號，附上改好的 Excel／CSV。
+使用方式：回覆週報 email（主旨要以 Re:／回覆： 開頭，或含「更正」）給寄報告的 Gmail 帳號，附上改好的 Excel／CSV。
 每次蒐集與產生週報前：
 1. 用同一組 SMTP_USER／SMTP_PASSWORD（Gmail 應用程式密碼）以 IMAP 讀收件匣裡「未讀」的信
 2. 只接受寄件人是 SMTP_USER 或 REPORT_RECIPIENTS、而且 Gmail 驗證通過（DKIM／SPF／DMARC pass）的信
@@ -26,7 +26,9 @@ from .config import env
 
 log = logging.getLogger(__name__)
 
-SUBJECT_RE = re.compile(r"顯示器情報|更正", re.I)
+# 只收「回覆週報」（Re:／回覆：…顯示器情報…）或主旨含「更正」的信；系統自己寄出的週報（寄件帳號也收到副本時）不算
+SUBJECT_RE = re.compile(r"^\s*((re|回覆|答覆|fw|fwd|轉寄)\s*[:：].*顯示器情報|.*更正)", re.I)
+OWN_SUBJECT_RE = re.compile(r"^\s*\[顯示器情報\]\s*(已收到人工更正|執行失敗通知)")
 ATTACH_EXT = (".xlsx", ".csv")
 AUTH_PASS_RE = re.compile(r"\b(dkim|spf|dmarc)=pass\b", re.I)
 
@@ -102,7 +104,7 @@ def fetch_corrections(cfg: dict, imap_factory=None, now: datetime | None = None,
             subject = _decode(msg.get("Subject"))
             sender = parseaddr(msg.get("From", ""))[1].lower()
             files = [p for p in msg.walk() if p.get_filename() and _decode(p.get_filename()).lower().endswith(ATTACH_EXT)]
-            if not files or not SUBJECT_RE.search(subject):
+            if not files or not SUBJECT_RE.search(subject) or OWN_SUBJECT_RE.search(subject):
                 continue  # 不是更正信：不動它
             if sender not in ok_senders or not authenticated(msg):
                 stats["ignored"] += 1
