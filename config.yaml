@@ -8,7 +8,7 @@ schedule:
   cadence: weekly
   timezone: Asia/Taipei
   send_at: "22:00"          # 寄出時間（週報：每週日 22:00）
-  report_window_hours: 5.5  # 週日有三個週報排程（GitHub 常延遲）：在寄出前 5.5 小時內開始的那一次負責等到 22:00 寄出
+  report_window_hours: 2.0  # 週日四個週報排程（12:47、15:47、19:17、21:17）：在寄出前 2 小時內開始的那一次負責等到 22:00 寄出；太早的交給後面的排程，避免單次 sleep 最長佔用 5.5 小時 Actions 分鐘
   collect_deadline: "21:35" # 蒐集與萃取最晚到這個時間收工，把資料交給報告階段
 
 # 蒐集排程：週一、三、五 19:17 輕量蒐集（不寄信），週二專做規格補完，週日完整蒐集後寄週報
@@ -28,7 +28,7 @@ collection:
     lookback_hours: 170
     news_window: 7d
     tavily_time_range: week
-    tavily_queries_per_run: 42
+    tavily_queries_per_run: 52        # 含顯示 IC／材料／光學查詢；週日用完整清單前 52 條
     max_ai_calls: 60
     enrich_models: 3          # 週日額度留給新聞萃取，大量補完在週二
     extract_model: gemini-3.8-flash   # 週日用較準確的模型（不能用時自動改回上方預設模型）
@@ -52,8 +52,8 @@ collection:
   # 展會月自動加碼：1 月 CES、5–6 月 Computex、9 月 IFA
   event_months: [1, 5, 6, 9]
   event_extra_queries_per_run: 10
-  # Tavily 每月 1,000 次預估：新聞搜尋每週 70 次；補完每款 2 次（評測＋官方）＋面板反查
-  # 一般月份約 650–750 次；用到 850 次自動暫停補完，保留給臨時手動執行
+  # Tavily 每月 1,000 次預估：新聞搜尋每週約 82 次（週日 52＋週一三五各 10）；補完每款 2 次（評測＋官方）＋面板反查
+  # 一般月份約 700–800 次；用到 850 次自動暫停補完，保留給臨時手動執行
 
 llm:
   # ===== 免費版（預設）=====
@@ -113,11 +113,11 @@ sources:
       - {hl: ja, gl: JP, ceid: "JP:ja", lang: ja}
       - {hl: ko, gl: KR, ceid: "KR:ko", lang: ko}
     queries:
-      en: ["laptop OLED display", "laptop display panel", "notebook Mini LED", "laptop 240Hz display", "IT OLED fab", "G-SYNC laptop", "FreeSync laptop display"]
-      zh-TW: ["筆電 OLED 螢幕", "筆電 面板", "OLED 世代線"]
-      zh-CN: ["笔记本 OLED 屏幕", "笔记本 屏幕 面板", "OLED 8.6代线", "机械革命 屏幕"]
-      ja: ["ノートPC 有機EL", "ノートPC 液晶"]
-      ko: ["노트북 OLED", "IT OLED 8.6세대"]
+      en: ["laptop OLED display", "laptop display panel", "notebook Mini LED", "laptop 240Hz display", "IT OLED fab", "G-SYNC laptop", "FreeSync laptop display", "laptop TCON eDP 1.5", "laptop DDIC OLED touch", "PHOLED laptop display", "switchable privacy laptop display"]
+      zh-TW: ["筆電 OLED 螢幕", "筆電 面板", "OLED 世代線", "筆電 TCON 時序控制", "筆電 防窺 螢幕", "磷光 OLED 筆電"]
+      zh-CN: ["笔记本 OLED 屏幕", "笔记本 屏幕 面板", "OLED 8.6代线", "机械革命 屏幕", "笔记本 TCON 时序控制", "笔记本 防窥 屏幕"]
+      ja: ["ノートPC 有機EL", "ノートPC 液晶", "ノートPC TCON", "ノートPC 覗き見防止"]
+      ko: ["노트북 OLED", "IT OLED 8.6세대", "노트북 TCON", "노트북 프라이버시 디스플레이"]
 
   # Tavily 搜尋 API（選用，需 TAVILY_API_KEY）：可抓到文章全文，規格細節會多很多
   # 每次執行用幾個查詢由上方 collection 設定決定；平日會輪流使用，週日全部使用
@@ -165,6 +165,17 @@ sources:
       - "Qualcomm Snapdragon laptop display"
       - "Intel LRR low refresh rate laptop display"
       - "DPST OPST panel self refresh laptop power"
+      # --- 顯示 IC、材料與光學（TCON／DDIC／PMIC／背光驅動／關鍵材料）---
+      - "laptop TCON eDP 1.5 Panel Replay VRR"
+      - "notebook DDIC TTED on-cell OLED touch"
+      - "OLED laptop PMIC dynamic ELVDD ELVSS"
+      - "laptop Mini-LED local dimming FALD backlight driver AHVC"
+      - "PHOLED stacked blue OLED laptop material"
+      - "laptop display ultra-low reflection anti-glare under 1%"
+      - "switchable privacy laptop display hardware"
+      - "Novatek Parade Synaptics Himax TCON laptop display"
+      - "筆電 時序控制 TCON 驅動IC 面板"
+      - "可切換防窺 筆電 超低反射 螢幕"
       # --- 多語系 ---
       - "筆電 OLED 螢幕 規格"
       - "筆電 面板 友達 群創"
@@ -266,9 +277,9 @@ watchlist:
 # 文章初篩關鍵字（不分大小寫）。標題或摘要需「同時」命中兩組才會送進 AI，節省成本。
 keywords:
   device: [laptop, notebook, "all-in-one", aio, ultrabook, "2-in-1", 筆電, 笔记本, 筆記型, 一體機, 一体机, ノートPC, ノートパソコン, 노트북]
-  display: [display, screen, panel, oled, lcd, "mini led", "mini-led", ips, nits, hz, refresh, hdr, pwm, 螢幕, 屏幕, 面板, 屏, 液晶, 有機el, ディスプレイ, 디스플레이, 패널]
-  platform_vendor: [intel, nvidia, amd, qualcomm, snapdragon, "g-sync", freesync, optimus, evo]
-  panel_maker: [boe, auo, innolux, "samsung display", "lg display", sharp, csot, tianma, visionox, 京東方, 京东方, 友達, 友达, 群創, 群创, 華星, 华星, 天馬, 天马, 维信诺]
+  display: [display, screen, panel, oled, lcd, "mini led", "mini-led", ips, nits, hz, refresh, hdr, pwm, tcon, ddic, tted, "on-cell", "panel replay", vrr, "edp 1.5", pmic, elvdd, elvss, "local dimming", fald, ahvc, pholed, "stacked blue", "low reflection", "anti-reflective", "switchable privacy", "privacy panel", 螢幕, 屏幕, 面板, 屏, 液晶, 有機el, ディスプレイ, 디스플레이, 패널, 時序控制, 驅動ic, 區域調光, 磷光, 堆疊藍光, 超低反射, 抗眩, 可切換防窺, 硬體防窺, 防窺]
+  platform_vendor: [intel, nvidia, amd, qualcomm, snapdragon, "g-sync", freesync, optimus, evo, novatek, 聯詠, parade, analogix, synaptics, himax, 奇景, fitipower, 天鈺, chipone, 集創, "lx semicon", magnachip, richtek, 立錡, "samsung lsi", "timing controller", "backlight driver", "led driver ic"]
+  panel_maker: [boe, auo, innolux, "samsung display", "lg display", sharp, csot, tianma, visionox, 京東方, 京东方, 友達, 友达, 群創, 群创, 華星, 华星, 天馬, 天马, 维信诺, "universal display", udc, idemitsu, 出光, "sumitomo chemical", 住友化學, nitto, 日東電工, dexerials]
   fab: [fab, "gen 8.6", "8.6-gen", "8.6세대", "8.6代", "g8.6", "generation", capacity, 產線, 产线, 世代線, 代线, 量產, 量产]
 
 report:
