@@ -1442,11 +1442,22 @@ def test_report_window_multiple_sunday_crons(tmp_path, monkeypatch):
     import display_intel.config as c
     monkeypatch.setattr(c, "datetime", FakeDT, raising=False)
     assert m._send_at_for_slot(cfg) == datetime(2026, 11, 22, 22, 0, tzinfo=tw)
+    # 等待窗口改為 2 小時：22:00 前進窗起點是 20:00
+    assert cfg["schedule"]["report_window_hours"] == 2.0
+    send_at = datetime(2026, 11, 22, 22, 0, tzinfo=tw)
+    def hours_before(h, mi=0):
+        return (send_at - datetime(2026, 11, 22, h, mi, tzinfo=tw)).total_seconds() / 3600
+    assert hours_before(19, 17) > 2.0   # 19:17 準時仍在窗口外，交給 21:17
+    assert hours_before(20, 0) == 2.0   # 20:00 起進窗（early > window 才跳過）
+    assert hours_before(21, 17) < 2.0   # 21:17 準時進窗，等到 22:00
     # 週日 13:00 開始：距離 22:00 還有 9 小時 → 太早，交給後面的排程（不寄、不蒐集）
     FakeDT.now_value = datetime(2026, 11, 22, 13, 0, tzinfo=tw)
     called = []
     monkeypatch.setattr(m, "_ensure_full_collect", lambda cfg: called.append(1))
     args = SimpleNamespace(dry_run=False, no_wait=False, skip_if_done=True, ensure_full=True)
+    assert m.cmd_report(cfg, args) == 0 and not called
+    # 週日 19:17 準時：距離 22:00 約 2.72 小時 > 2 小時窗口 → 同樣跳過，不產生報告、不寄信
+    FakeDT.now_value = datetime(2026, 11, 22, 19, 17, tzinfo=tw)
     assert m.cmd_report(cfg, args) == 0 and not called
 
 
@@ -1617,3 +1628,64 @@ def test_email_corrections(tmp_path, monkeypatch):
     items, errs = corrections.load_files(cfg)
     assert [(i["brand"], i["model"], i["set"]) for i in items] == [("ASUS", "Zenbook 14", {"refresh_hz": "120"})]
     assert [s[3] for s in sent] == [["me@example.com"], ["me@example.com"]] and "有格式錯誤" in sent[1][0]
+
+# ---------- 2026-12-01：IC／材料關鍵字擴充與 email log 脫敏 ----------
+def test_mask_email_hides_local_part():
+    from display_intel.mailin import mask_email
+    assert mask_email("wei.che@gmail.com") == "w***@gmail.com"
+    assert mask_email("me@example.com") == "m***@example.com"
+    assert mask_email("a@b.co") == "a***@b.co"
+    assert mask_email("") == "***" and mask_email("not-an-email") == "***"
+    assert "wei.che@gmail.com" != mask_email("wei.che@gmail.com")
+
+
+def test_email_corrections_log_masks_sender(tmp_path, monkeypatch, caplog):
+    import logging
+    from display_intel import mailin
+    monkeypatch.setenv("SMTP_USER", "bot@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "x")
+    monkeypatch.setenv("REPORT_RECIPIENTS", "me@example.com")
+    csv_ok = "品牌,機型,刷新率（Hz）,來源說明\nASUS,Zenbook 14,120,官網\n".encode("utf-8-sig")
+    fake = FakeIMAP([
+        _mail("evil@spam.test", "Re: [顯示器情報週報]", "x.csv", csv_ok),
+        _mail("me@example.com", "Re: [顯示器情報週報]", "x.csv", csv_ok, auth="spf=fail dkim=fail"),
+    ])
+    with caplog.at_level(logging.WARNING, logger="display_intel.mailin"):
+        st = mailin.fetch_corrections({"corrections_dir": str(tmp_path)}, imap_factory=fake, send=lambda *a: None)
+    assert st["ignored"] == 2
+    assert "evil@spam.test" not in caplog.text
+    assert "me@example.com" not in caplog.text
+    assert "e***@spam.test" in caplog.text
+    assert "m***@example.com" in caplog.text
+
+
+def test_config_loads_ic_keywords_and_keeps_schedule():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from display_intel.collect import classify
+    from display_intel.config import apply_profile, load_config
+    cfg = load_config()
+    sch = cfg["schedule"]
+    assert sch["cadence"] == "weekly" and sch["send_at"] == "22:00" and sch["timezone"] == "Asia/Taipei"
+    assert sch["report_window_hours"] == 2.0
+    assert cfg["collection"]["full"]["tavily_queries_per_run"] == 52
+    kw = cfg["keywords"]
+    blob = " ".join(x.lower() for group in kw.values() for x in group)
+    for term in ["tcon", "ddic", "tted", "panel replay", "edp 1.5", "pmic", "elvdd", "fald", "ahvc",
+                 "pholed", "超低反射", "可切換防窺", "novatek", "parade"]:
+        assert term.lower() in blob, term
+    tq = " ".join(cfg["sources"]["tavily"]["queries"]).lower()
+    for term in ["tcon", "edp 1.5", "panel replay", "ddic", "tted", "elvdd", "fald", "ahvc", "pholed", "防窺"]:
+        assert term.lower() in tq, term
+    gn = cfg["sources"]["google_news"]["queries"]
+    assert any("TCON" in q or "tcon" in q.lower() for q in gn["en"])
+    assert any("防窺" in q for q in gn["zh-TW"])
+    # 既有初篩：筆電＋顯示 IC 用語要能進 AI；不含裝置或顯示的雜訊仍排除
+    assert classify(art("Novatek TCON brings eDP 1.5 Panel Replay to OLED laptops"), cfg["keywords"])
+    assert classify(art("PHOLED stacked blue material for notebook OLED panels"), cfg["keywords"])
+    assert classify(art("Weather update for the city today"), cfg["keywords"]) == []
+    tz = ZoneInfo("Asia/Taipei")
+    apply_profile(cfg, datetime(2026, 10, 18, 19, 17, tzinfo=tz))  # 週日完整蒐集
+    assert cfg["run"]["profile"] == "full" and len(cfg["run"]["tavily_queries"]) == 52
+    apply_profile(cfg, datetime(2026, 10, 14, 19, 17, tzinfo=tz))  # 週三輕量仍 10 次
+    assert cfg["run"]["profile"] == "light" and len(cfg["run"]["tavily_queries"]) == 10

@@ -249,7 +249,7 @@ def cmd_report(cfg: dict, args) -> int:
             db0.close()
         # 週日有好幾個週報排程（GitHub 常延遲數小時）：最早在寄送前 window 小時內開始的那一次負責寄出
         send_at_slot = _send_at_for_slot(cfg)
-        window = float((cfg.get("schedule") or {}).get("report_window_hours", 5.5))
+        window = float((cfg.get("schedule") or {}).get("report_window_hours", 2.0))
         early = (send_at_slot - datetime.now(send_at_slot.tzinfo)).total_seconds() / 3600
         if early > window:
             log.info("距離 %s 寄出還有 %.1f 小時，太早了，交給後面的排程", send_at_slot.strftime("%m/%d %H:%M"), early)
@@ -279,7 +279,7 @@ def cmd_report(cfg: dict, args) -> int:
 
         send_at = send_at_slot or _at_today(cfg, cfg["schedule"].get("send_at", "09:30"))
         wait = (send_at - datetime.now(send_at.tzinfo)).total_seconds()
-        max_wait = float((cfg.get("schedule") or {}).get("report_window_hours", 5.5)) * 3600 if send_at_slot else 3 * 3600
+        max_wait = float((cfg.get("schedule") or {}).get("report_window_hours", 2.0)) * 3600 if send_at_slot else 3 * 3600
         if not args.no_wait and 0 < wait <= max_wait:
             log.info("等待 %.0f 分鐘，%s 準時寄出", wait / 60, send_at.strftime("%H:%M"))
             time.sleep(wait)

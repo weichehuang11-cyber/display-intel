@@ -5,10 +5,12 @@ name: 2. 每週報告
 
 on:
   schedule:
-    # GitHub 免費排程常延遲 5–10 小時，所以週日排三次：最早在 22:00 前 5.5 小時內開始的那一次負責寄出，
-    # 太早開始的會交給後面的排程，已經寄過的會自動跳過，不會重複寄信
+    # GitHub 免費排程常延遲 5–10 小時，所以週日排四次。進窗條件是「開始時距 22:00 在 2 小時內」：
+    # 準時的 21:17 負責寄出（約等 43 分鐘）；19:17 準時會太早而跳過，延遲約 43 分鐘後進窗（最多等 2 小時）；
+    # 15:47／12:47 則在延遲約 4–9 小時、落在 20:00–22:00 時進窗。太早的交給後面的排程，已寄過會跳過。
     - cron: "47 4 * * 0"    # 台灣時間週日 12:47
     - cron: "47 7 * * 0"    # 台灣時間週日 15:47
+    - cron: "17 11 * * 0"   # 台灣時間週日 19:17（窗口外 43 分鐘，延遲後進窗）
     - cron: "17 13 * * 0"   # 台灣時間週日 21:17
   workflow_dispatch:
     inputs:
@@ -28,7 +30,7 @@ concurrency:
 jobs:
   report:
     runs-on: ubuntu-latest
-    timeout-minutes: 350   # 最早的排程可能要等 5 個多小時到 22:00 才寄出（GitHub 上限 6 小時）
+    timeout-minutes: 180   # 進窗後最多等到 22:00（窗口 2 小時，再加上產生報告與可能的補跑蒐集）；GitHub 上限 6 小時
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -60,7 +62,8 @@ jobs:
         with:
           name: report-${{ github.run_id }}
           path: output/
-          retention-days: 30
+          # 週報每週產出；7 天足夠下載，並縮短公開／半公開期間的報告曝露
+          retention-days: 7
       - name: 儲存資料庫
         if: always() && inputs.mode != 'test'
         run: |

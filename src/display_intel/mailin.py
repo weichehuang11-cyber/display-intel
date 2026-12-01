@@ -26,6 +26,18 @@ from .config import env
 
 log = logging.getLogger(__name__)
 
+
+def mask_email(addr: str) -> str:
+    """遮罩 email 本機端名稱，只保留首字與網域，避免完整明文出現在 log。"""
+    addr = (addr or "").strip()
+    if "@" not in addr:
+        return "***" if addr else "***"
+    local, _, domain = addr.partition("@")
+    if not local or not domain:
+        return "***"
+    return f"{local[0]}***@{domain}"
+
+
 # 只收「回覆週報」（Re:／回覆：…顯示器情報…）或主旨含「更正」的信；系統自己寄出的週報（寄件帳號也收到副本時）不算
 SUBJECT_RE = re.compile(r"^\s*((re|回覆|答覆|fw|fwd|轉寄)\s*[:：].*顯示器情報|.*更正)", re.I)
 OWN_SUBJECT_RE = re.compile(r"^\s*\[顯示器情報\]\s*(已收到人工更正|執行失敗通知)")
@@ -108,7 +120,7 @@ def fetch_corrections(cfg: dict, imap_factory=None, now: datetime | None = None,
                 continue  # 不是更正信：不動它
             if sender not in ok_senders or not authenticated(msg):
                 stats["ignored"] += 1
-                log.warning("略過一封更正信：寄件人不在名單或驗證未通過（%s）", sender)
+                log.warning("略過一封更正信：寄件人不在名單或驗證未通過（%s）", mask_email(sender))
                 imap.store(mid, "+FLAGS", "\\Seen")
                 continue
             stats["messages"] += 1

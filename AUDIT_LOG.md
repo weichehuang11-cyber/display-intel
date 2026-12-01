@@ -2,6 +2,33 @@
 
 最新的放最上面。每週一段：量測數字、發現、修了什麼、沒修什麼和原因。退回方法見 AUDIT.md。
 
+## 2026-12-01（關鍵字擴充、資安收斂，以及縮短週報等待窗口）
+
+**修正（本分支 `feat/ic-keywords-and-security-hardening`，待 Wei Che 核准後才合併）**
+- `config.yaml`：在不改動週日 22:00（UTC+8）寄報時間的前提下，擴充 Google 新聞／Tavily 查詢與初篩關鍵字，納入 TCON、eDP 1.5／Panel Replay／VRR、DDIC／TTED／On-cell OLED Touch、PMIC（動態 ELVDD/ELVSS）、背光驅動 IC（Mini-LED Local Dimming／FALD／AHVC），以及 PHOLED／堆疊藍光、超低反射抗眩、<1%、可切換硬體防窺。週日 Tavily 查詢數由 42 調為 52，以涵蓋新主題且不再把既有多語系查詢擠出週日清單。
+- `mailin.py`：略過更正信時，log 改為遮罩寄件者本機端名稱（例如 `wei.che@gmail.com` → `w***@gmail.com`），避免完整明文 email 寫進公開的 Actions log。
+- `.github/workflows/report.yml`：週報 artifact 保留由 30 天改為 7 天。
+- `.github/workflows/tests.yml`：權限改為 `contents: read`；`config.yaml` 變更也會觸發測試。
+- 縮短週報等待窗口（項目 D）：`report_window_hours` 由 5.5 改為 2.0，並在 `report.yml` 新增台灣時間週日 19:17 備援排程（UTC 11:17）。準時的 21:17 仍負責等到 22:00 寄出（約 43 分鐘）；19:17 準時會因尚未進窗而跳過，延遲約 43 分鐘後才進窗，單次 `time.sleep` 最長由 5.5 小時降為 2 小時。既有 12:47／15:47 在延遲約 4–9 小時、落在 20:00–22:00 時仍可進窗補位。寄出時刻維持週日 22:00（UTC+8）。
+
+**只回報、等核准（不在本分支自動執行）**
+1. 將公開 repo 改為 Private：近 30 天實際 Actions 用量約 350–400 分鐘／月，低於 GitHub Free 私有庫 2,000 分鐘額度。等待窗口已縮為 2 小時後，單次最差等待約 120 分鐘，轉 private 後月用量餘裕更大。
+2. 為 `main` 設分支保護時，不可只寫「require PR」而不給機器人放行：自動推送 `data/intel.sqlite` 的是 `github-actions[bot]`（git 作者顯示為 display-intel-bot）。建議：禁止 force push／刪除分支，若要要求 PR，必須讓 `github-actions[bot]` 可 bypass。
+3. `data/intel.sqlite` 與 `pre-audit/*`、`pre-change/*` 快照分支：轉 private 後會隨原庫一起變私有；但公開期間若已有 fork，副本仍會保持公開。轉 private 前請先確認 fork。快照分支建議先保留（稽核退回用），不要刪除。
+
+## 2026-11-30（Excel 週報改版、14 維交叉分析、email 更正過濾）
+
+此改版當時未補寫入本檔，現依 commits `612be72`、`3c9fc7a`、`eab1d2c` 補記。屬於功能迭代，沒有另跑 `audit/measure.py` 的新基準數字；量測仍以 11/28、11/27 紀錄為準。
+
+**修正（audit: 2026-11-30）**
+- 週報 Excel 新增第一頁「本週摘要」（數字卡片、新機重點規格、規格更新逐欄「原本→現在」）；明細表去掉本期空白欄；季度趨勢圖數值軸移到下方，並加季變化列與小樣本灰字（`612be72`）。
+- 人工更正改為回覆週報 email 附上 Excel／CSV：`mailin.py` 以 IMAP 讀未讀信，寄件人須為 SMTP_USER 或 REPORT_RECIPIENTS 且驗證通過，附件重寫成乾淨 CSV 存入 `corrections/`（不把原始 Excel 推進公開庫），並回信確認（`612be72`）。
+- email 更正只接受「回覆週報」（Re:／回覆：且主旨含顯示器情報）或主旨含「更正」的信，並排除系統自己寄出的週報副本，避免把週報本身當成更正（`3c9fc7a`）。
+- 交叉分析改成全部 14 種分類兩兩交叉（91 組）加上關聯總覽，並新增「綜合比較」工作表。14 維為：尺寸、面板技術、刷新率、解析度、長寬比、表面處理、SDR 亮度、色域、觸控、價格帶、品牌、面板廠、處理器平台、顯示卡。關聯強度用偏誤修正的 Cramér's V；口徑改為資料庫內 C 以上全部機型（當時 664 款）（`eab1d2c`）。
+
+**沒修什麼和原因**
+- 公開 repo 的資料庫、artifact、log 曝露，以及 Google 新聞摘要覆蓋規則，仍屬「要使用者決定」的項目，11/30 未處理。
+
 ## 2026-11-28（追加：把上次只回報的事直接做、交叉比對、10 角色攻擊）
 
 **確認上次的修正已生效**：11/28 蒐集後 AIO 19→12 筆，疑似外接螢幕 0 筆；品牌別名、日文表面處理都已套用。
