@@ -109,7 +109,8 @@ def decode(panel_model: Optional[str]) -> Optional[dict]:
 
 # ---------- 從網頁原文找面板型號（不經 AI）----------
 _EDID_RE = re.compile(r"\b(" + "|".join(EDID_VENDORS) + r")([0-9A-F]{4})\b")
-_PART_RE = re.compile(r"\b((?:ATNA|NE|NV|TV|LP|LQ|MN[A-Z]|B|N)\d{2,3}[A-Z0-9]{2,8}(?:[-.][A-Z0-9]{1,6}){0,2})\b")
+# 結尾不用 \b：Notebookcheck 會寫「ATNA60CL10_0」，底線是文字字元，\b 會讓整個型號找不到（12/5 稽核）
+_PART_RE = re.compile(r"\b((?:ATNA|NE|NV|TV|LP|LQ|MN[A-Z]|B|N)\d{2,3}[A-Z0-9]{2,8}(?:[-._][A-Z0-9]{1,6}){0,2})(?![A-Za-z0-9])")
 
 
 def find_panel_ids(text: str) -> list[dict]:
@@ -131,3 +132,34 @@ def find_panel_ids(text: str) -> list[dict]:
         quote = re.sub(r"\s+", " ", text[start:end]).strip()
         out.append({"id": pid, "maker": dec["maker"], "size_inch": dec["size_inch"], "res": dec.get("res"), "quote": quote})
     return out
+
+
+# ---------- 面板廠必須有原文依據（12/5 稽核）----------
+def maker_supported(maker: Optional[str], quote: Optional[str]) -> bool:
+    """原文片段是否真的支持這個面板廠：片段裡寫了面板廠名稱（或別名、EDID 代碼），
+    或片段裡的面板型號推算出同一家。12/5 稽核：Notebookcheck 只寫「MNG007DA6-1」，AI 卻填了 BOE（型號推算是 CSOT）。"""
+    import unicodedata
+    if not maker or not quote:
+        return False
+    canon = canonical_maker(maker)
+    q = unicodedata.normalize("NFKC", quote)
+    low = q.lower()
+    names = {maker.strip().lower(), (canon or "").lower(), *MAKER_ALIASES.get(canon, [])}
+    names |= {code.lower() for code, m in EDID_VENDORS.items() if m == canon}
+    for a in filter(None, names):
+        if re.search(r"[a-z]", a):
+            if re.search(r"(?<![a-z])" + re.escape(a) + r"(?![a-z])", low):
+                return True
+        elif a in low:
+            return True
+    return any(p["maker"] == canon for p in find_panel_ids(q))
+
+
+# 筆電品牌自己的 EDID 名稱（Notebookcheck 會印出「LEN140WQ+」「LEN89BB」），不是面板廠料號
+_VENDOR_NAME_RE = re.compile(r"LEN[0-9A-Z+]{3,8}")
+
+
+def laptop_vendor_panel_name(panel_model: Optional[str]) -> bool:
+    if not panel_model:
+        return False
+    return bool(_VENDOR_NAME_RE.fullmatch(re.sub(r"[\s\-]", "", panel_model.upper())))

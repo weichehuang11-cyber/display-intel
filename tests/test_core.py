@@ -1689,3 +1689,103 @@ def test_config_loads_ic_keywords_and_keeps_schedule():
     assert cfg["run"]["profile"] == "full" and len(cfg["run"]["tavily_queries"]) == 52
     apply_profile(cfg, datetime(2026, 10, 14, 19, 17, tzinfo=tz))  # 週三輕量仍 10 次
     assert cfg["run"]["profile"] == "light" and len(cfg["run"]["tavily_queries"]) == 10
+
+
+# ---------- 12/5 稽核 ----------
+def test_audit_1205_panel_maker_needs_evidence():
+    from display_intel.panel_decode import maker_supported
+    # Notebookcheck 只寫型號（推算是 CSOT），AI 填 BOE → 不支持
+    assert not maker_supported("BOE", 'MNG007DA6-1, IPS, 2560x1600, 16", 240 Hz')
+    assert maker_supported("CSOT", 'MNG007DA6-1, IPS, 2560x1600, 16", 240 Hz')
+    # 寫了名稱、中文別名、EDID 代碼或可推算的型號 → 支持
+    assert maker_supported("BOE", "BOE NE160QDM-NZB (BOE0C8B)")
+    assert maker_supported("BOE", "采用京东方面板")
+    assert maker_supported("Samsung Display", "ATNA60CL10_0, OLED, glossy")
+    assert maker_supported("Samsung Display", "SDC4174")
+    assert not maker_supported("LG Display", "a glossy display")  # 「lg」不能從 glossy 裡找到
+    text = "The panel is MNG007DA6-1, IPS, 2560x1600"
+    spec = PanelSpec(brand="MSI", model="Crosshair 16 HX", panel_maker="BOE", panel_model="MNG007DA6-1",
+                     evidence={"panel_maker": "MNG007DA6-1, IPS, 2560x1600", "panel_model": "MNG007DA6-1"})
+    cleaned, dropped = derive.enforce_evidence(spec, text)
+    assert cleaned.panel_maker is None and cleaned.panel_model == "MNG007DA6-1"
+    assert any("panel_maker" in d for d in dropped)
+    # 舊資料：rederive 時移除，改由型號推算（CSOT）
+    r = _rec("k", 40, conf=Confidence.B, **spec.model_dump())
+    verify.recheck_values(r)
+    r = verify._derived(r)
+    assert r.spec.panel_maker is None and r.panel_maker_inferred == "CSOT"
+    # 人工更正不受影響
+    from display_intel.schema import FieldSource
+    r2 = _rec("k2", 40, **spec.model_dump())
+    r2.field_sources["panel_maker"] = FieldSource(source="人工", conf=Confidence.A, kind="manual")
+    verify.recheck_values(r2)
+    assert r2.spec.panel_maker == "BOE"
+
+
+def test_audit_1205_lenovo_edid_name_not_panel_model():
+    from display_intel.extract import fix_panel_source
+    from display_intel.panel_decode import laptop_vendor_panel_name
+    assert laptop_vendor_panel_name("LEN140WQ+") and laptop_vendor_panel_name("LEN89BB")
+    assert not laptop_vendor_panel_name("NE160QDM-NZB") and not laptop_vendor_panel_name("LP160WQ1")
+    s, fl = fix_panel_source(PanelSpec(brand="Lenovo", model="Yoga 9", panel_model="LEN140WQ+", evidence={"panel_model": "LEN140WQ+"}))
+    assert s.panel_model is None and "panel_model" not in s.evidence and fl
+    r = _rec("k", 40, brand="Lenovo", model="Yoga 7", panel_model="LEN8A98", evidence={"panel_model": "LEN8A98"})
+    verify.recheck_values(r)
+    assert r.spec.panel_model is None
+
+
+def test_audit_1205_deal_pages_and_scope():
+    assert derive.deal_page("https://www.tomshardware.com/laptops/walmart-slashes-usd750-off-this-msi-gaming-laptop")
+    assert derive.deal_page("https://www.notebookcheck.net/Beastly-MSI-Vector-sees-big-350-price-cut-RTX-5080")
+    assert derive.deal_page("https://www.windowscentral.com/hp-omnibook-3-snapdragon-x-oled-discounted")
+    assert derive.deal_page("Save 20% off the Zenbook")
+    assert derive.deal_page("https://www.pcguide.com/deals/asus-rog")
+    for ok in ["https://www.notebookcheck.net/MSI-Crosshair-16-HX-E14WFK-laptop-review.html",
+               "Lenovo Legion Pro 7i review: switch off RGB", "Dell XPS 13 launches at $1,299",
+               "https://www.asus.com/laptops/zenbook-14-oled/techspec/"]:
+        assert not derive.deal_page(ok), ok
+    # 舊資料：促銷文章來的價格在 rederive 時移除
+    from display_intel.schema import FieldSource
+    r = _rec("k", 10, brand="MSI", model="Crosshair 16", price=1249.0, price_currency="USD", evidence={"price": "$1,249"})
+    r.field_sources["price"] = FieldSource(url="https://www.tomshardware.com/x/walmart-slashes-usd750-off-this-msi", conf=Confidence.B)
+    assert verify.recheck_product(r) and r.spec.price is None and "price" not in r.field_sources
+    r = _rec("k", 10, brand="MSI", model="Crosshair 16", price=1249.0, price_currency="USD", evidence={"price": "$1,249"})
+    r.field_sources["price"] = FieldSource(url="https://www.tomshardware.com/x/walmart-slashes-usd750-off-this-msi", conf=Confidence.A, kind="manual")
+    verify.recheck_product(r)
+    assert r.spec.price == 1249.0  # 人工更正不動
+    # 面板廠的面板產品、螢幕擴展器不是筆電；Samsung／LG 筆電不受影響
+    assert derive.non_laptop_reason(PanelSpec(brand="BOE", model="16英寸LTPS 3.1K笔记本产品", size_inch=16))
+    assert derive.non_laptop_reason(PanelSpec(brand="Siaviala", model="S8"), "https://siaviala.com/blogs/news/siaviala-s8-laptop-screen-extender-review")
+    assert derive.non_laptop_reason(PanelSpec(brand="Samsung", model="Galaxy Book6 Pro", size_inch=16)) is None
+    assert derive.non_laptop_reason(PanelSpec(brand="LG", model="gram 16", size_inch=16)) is None
+
+
+def test_audit_1205_brand_names():
+    from display_intel.extract import normalize_identity
+    s = normalize_identity(PanelSpec(brand="联想小新Pro 14 2025", model="小新Pro 14"))
+    assert (s.brand, s.model) == ("Lenovo", "小新Pro 14")
+    s = normalize_identity(PanelSpec(brand="機械革命星耀14星光白", model="星耀14"))
+    assert (s.brand, s.model) == ("Mechrevo", "星耀14")
+    s = normalize_identity(PanelSpec(brand="机械师", model="曙光16"))
+    assert s.brand == "Machenike"
+    assert normalize_identity(PanelSpec(brand="xmg", model="Fusion 16")).brand == "XMG"
+
+
+def test_audit_1205_monitor_deals_tagged_aio():
+    ctx = "https://www.pcworld.com/article/1383757/best-early-black-friday-monitor-deals-2026.html"
+    assert derive.non_laptop_reason(PanelSpec(brand="AOC", model="27-inch fast IPS 1080p", product_type="aio", size_inch=27), ctx)
+    assert derive.non_laptop_reason(PanelSpec(brand="Vilva", model="15.6-inch IPS USB-C 1080p", product_type="aio"), ctx)
+    # 真的 AIO 不受影響（即使文章網址或內容提到 monitor）
+    assert derive.non_laptop_reason(PanelSpec(brand="Apple", model="iMac M6", product_type="aio"), "https://www.engadget.com/apple-imac-m6-review") is None
+    assert derive.non_laptop_reason(PanelSpec(brand="HP", model="OmniStudio X", product_type="aio"), "https://x.com/hp-aio-vs-monitor") is None
+    assert derive.non_laptop_reason(PanelSpec(brand="Lenovo", model="IdeaCentre AIO 27", product_type="aio"), "https://x.com/best-monitor-deals") is None
+    from display_intel.extract import normalize_identity
+    assert normalize_identity(PanelSpec(brand="華硕", model="天选7Pro")).brand == "ASUS"
+
+
+def test_audit_1205_find_panel_id_with_underscore():
+    from display_intel.panel_decode import find_panel_ids
+    ids = find_panel_ids('16.00 inch 16:10, 2880 x 1800 pixel, Samsung SDC ATNA60CL10_0, OLED, glossy: yes, 120 Hz')
+    assert [i["id"] for i in ids] == ["ATNA60CL10_0"] and ids[0]["maker"] == "Samsung Display"
+    assert [i["id"] for i in find_panel_ids("BOE NE160QDM-NZB, IPS")] == ["NE160QDM-NZB"]
+    assert find_panel_ids("Intel Core Ultra 7 N150X processor") == []

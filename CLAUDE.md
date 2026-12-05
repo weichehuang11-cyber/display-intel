@@ -91,6 +91,14 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 人工更正範本：空白格註解顯示目前數值與出處（`report.current_values`）；說明改成「回覆週報 email 附檔」
 - collect.yml 傳入 SMTP_USER／SMTP_PASSWORD／REPORT_RECIPIENTS；collect.yml、report.yml 會 commit corrections 資料夾
 
+## 12/5 稽核後加入
+
+- 面板廠要有原文依據：`panel_decode.maker_supported`（片段寫了面板廠名稱／別名／EDID 代碼，或片段中的面板型號推算出同一家）；新資料在 `derive.enforce_evidence`、舊資料在 `verify.recheck_values`
+- `panel_decode.laptop_vendor_panel_name`：LEN140WQ+ 這類筆電品牌 EDID 名稱不是面板料號；`_PART_RE` 結尾允許底線（ATNA60CL10_0）
+- `derive.deal_page`：促銷文章判斷（slashes／$X off／price cut／discount），`verify.recheck_product` 也套用到舊資料
+- `derive.non_laptop_reason`：面板廠自己的產品（PANEL_MAKER_BRANDS）、螢幕擴展器、monitor 文章裡被標成 AIO 的螢幕不收
+- 新規則要同時寫「新資料」（extract／derive）與「舊資料」（verify.recheck_*）兩處
+
 ## 已知限制與待辦
 
 - 同款機型合併：`verify.compatible` 以品牌＋正規化機型＋相容的尺寸/解析度/面板技術判斷，每次 ingest 後執行 `consolidate`
