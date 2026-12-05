@@ -160,11 +160,12 @@ def is_identifiable(spec: PanelSpec) -> bool:
 BRAND_CANON = {b.lower(): b for b in [
     "ASUS", "Acer", "Apple", "Dell", "HP", "Lenovo", "MSI", "Samsung", "Microsoft", "Razer", "LG", "Gigabyte",
     "Huawei", "Xiaomi", "Honor", "Framework", "Alienware", "Thunderobot", "Machenike", "Mechrevo", "Colorful",
-    "Medion", "Dynabook", "Fujitsu", "VAIO", "Panasonic", "Google", "Infinix", "Tecno", "Chuwi"]}
+    "Medion", "Dynabook", "Fujitsu", "VAIO", "Panasonic", "Google", "Infinix", "Tecno", "Chuwi",
+    "XMG", "Casper", "TUXEDO", "GPD"]}
 
 
 BRAND_ALIASES = {"机械革命": "Mechrevo", "機械革命": "Mechrevo", "lg electronics": "LG", "樂金": "LG",
-                 "华硕": "ASUS", "華碩": "ASUS", "联想": "Lenovo", "聯想": "Lenovo", "惠普": "HP", "戴尔": "Dell", "戴爾": "Dell",
+                 "华硕": "ASUS", "華碩": "ASUS", "華硕": "ASUS", "联想": "Lenovo", "聯想": "Lenovo", "惠普": "HP", "戴尔": "Dell", "戴爾": "Dell",
                  "宏碁": "Acer", "微星": "MSI", "苹果": "Apple", "蘋果": "Apple", "华为": "Huawei", "華為": "Huawei",
                  "小米": "Xiaomi", "荣耀": "Honor", "榮耀": "Honor", "雷神": "Thunderobot", "机械师": "Machenike", "外星人": "Alienware", "日本hp": "HP", "日本HP": "HP"}
 
@@ -177,6 +178,11 @@ def normalize_identity(spec: PanelSpec) -> PanelSpec:
     if model0 and brand.lower().endswith(" " + model0.lower()):
         brand = brand[: -len(model0)].strip()  # 品牌欄重複了機型名稱，例如「Dell XPS 13」＋「XPS 13」
     brand = BRAND_ALIASES.get(brand.lower(), BRAND_ALIASES.get(brand, brand))
+    for alias, canon in BRAND_ALIASES.items():
+        # 品牌欄黏著機型的中文寫法，例如「联想小新Pro 14 2025」「機械革命星耀14星光白」（12/5 稽核）→ 只留品牌
+        if not alias.isascii() and brand.startswith(alias) and len(brand) > len(alias):
+            brand = canon
+            break
     first = brand.split()[0].lower() if brand else ""
     if brand.lower() in BRAND_CANON:
         brand = BRAND_CANON[brand.lower()]
@@ -248,6 +254,12 @@ def fix_panel_source(spec: PanelSpec) -> tuple[PanelSpec, list[str]]:
         data["panel_model"] = None
         flags.append(f"面板型號看起來是筆電料號，已移除：{pm}")
         pm = ""
+    from .panel_decode import laptop_vendor_panel_name
+    if pm and laptop_vendor_panel_name(pm):
+        # 「LEN140WQ+」「LEN89BB」是 Lenovo 自己的 EDID 名稱，看不出面板廠（12/5 稽核）
+        data["panel_model"] = None
+        flags.append(f"面板型號是筆電品牌的 EDID 名稱，不是面板料號，已移除：{pm}")
+        pm = ""
     looks_like_part_no = bool(re.search(r"[A-Za-z]{1,4}\d{2,}", pm.replace(" ", "")))
     if pm and not decode(pm) and (not looks_like_part_no or len(pm.split()) >= 2):
         data["panel_model"] = None
@@ -267,8 +279,7 @@ def postprocess(article: RawArticle, ex: Extraction) -> tuple[Extraction, list[s
     flags: list[str] = []
     text = article.text
     panels = []
-    deal_page = bool(re.search(r"/deals?/|\bdeals?\b|cyber monday|black friday|prime day|特價|特价|促銷|促销",
-                               f"{article.url} {article.title}", re.I))
+    deal_page = derive.deal_page(f"{article.url} {article.title}")
     for p in ex.panels:
         why = derive.non_laptop_reason(p, f"{article.title} {article.url}")
         if why:

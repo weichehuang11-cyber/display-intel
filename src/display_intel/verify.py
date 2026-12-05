@@ -8,7 +8,7 @@ from difflib import SequenceMatcher
 
 from . import derive
 from .db import DB, utcnow
-from .panel_decode import canonical_maker, decode
+from .panel_decode import canonical_maker, decode, laptop_vendor_panel_name, maker_supported
 from .schema import (SOURCE_TYPE_CONFIDENCE, Confidence, Extraction, FieldSource, PanelEvent,
                      PanelRecord, PanelSpec, RawArticle)
 
@@ -142,8 +142,12 @@ def recheck_values(rec: PanelRecord) -> list[str]:
     skip = {f for f, fs in rec.field_sources.items() if fs.kind in ("manual", "panel_datasheet")} | set(rec.panel_spec_fields)
     bad = derive.unsupported_values(rec.spec, skip)
     pm = rec.spec.panel_model or ""
-    if pm and pm[0].isdigit() and not decode(pm) and "panel_model" not in skip:
-        bad.append("panel_model")  # 筆電料號誤填成面板型號
+    if pm and (pm[0].isdigit() and not decode(pm) or laptop_vendor_panel_name(pm)) and "panel_model" not in skip:
+        bad.append("panel_model")  # 筆電料號或筆電品牌 EDID 名稱（LEN140WQ+）誤填成面板型號
+    pmk = rec.spec.panel_maker
+    if pmk and "panel_maker" not in skip and rec.spec.evidence.get("panel_maker") \
+            and not maker_supported(pmk, str(rec.spec.evidence["panel_maker"])):
+        bad.append("panel_maker")  # 原文片段沒有寫這家面板廠（12/5 稽核）
     if rec.spec.price_currency and not rec.spec.price and "price_currency" not in skip:
         data = rec.spec.model_dump()
         data["price_currency"] = None
@@ -152,7 +156,8 @@ def recheck_values(rec: PanelRecord) -> list[str]:
         return []
     data = rec.spec.model_dump()
     for f in bad:
-        why = "面板型號看起來是筆電料號" if f == "panel_model" else "原文片段沒有這個數字"
+        why = {"panel_model": "面板型號看起來是筆電料號或品牌 EDID 名稱",
+               "panel_maker": "原文片段沒有這個面板廠"}.get(f, "原文片段沒有這個數字")
         note = f"{why}，已移除：{f}={data[f]}（依據：{str(data['evidence'].get(f) or data['evidence'].get('res_w') or '')[:40]}）"
         data[f] = None
         data["evidence"].pop(f, None)
@@ -178,6 +183,20 @@ def recheck_product(rec: PanelRecord) -> bool:
             rec.confidence = Confidence.E
             rec.flags.append(f"不是筆電，改為待確認、不列入報告（{why}）")
             changed = True
+    price_src = rec.source_of("price") if rec.spec.price else None
+    if price_src and price_src.kind != "manual" and derive.deal_page(price_src.url):
+        # 促銷文章的價格不收（新規則套用到舊資料；12/5 稽核）
+        data = rec.spec.model_dump()
+        data["price"] = data["price_currency"] = None
+        data["evidence"].pop("price", None)
+        data["evidence"].pop("price_currency", None)
+        rec.spec = PanelSpec(**data)
+        rec.field_sources.pop("price", None)
+        rec.field_sources.pop("price_currency", None)
+        note = f"促銷文章的價格不收：{(price_src.url or '')[:80]}"
+        if note not in rec.flags:
+            rec.flags.append(note)
+        changed = True
     if rec.spec.price and rec.source_of("price").kind != "manual":
         cleaned, fl = derive.clean_price(rec.spec)
         if cleaned.price != rec.spec.price or cleaned.price_currency != rec.spec.price_currency:

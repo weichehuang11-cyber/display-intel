@@ -10,6 +10,7 @@ import re
 import unicodedata
 from typing import Optional
 
+from .panel_decode import maker_supported
 from .schema import PanelSpec
 
 COMMON_RATIOS = {"16:9": 16 / 9, "16:10": 16 / 10, "3:2": 3 / 2, "4:3": 4 / 3, "21:9": 64 / 27, "5:4": 5 / 4}
@@ -237,6 +238,11 @@ def enforce_evidence(spec: PanelSpec, text: str) -> tuple[PanelSpec, list[str]]:
             continue
         data[field] = None
         dropped.append(field)
+    if data.get("panel_maker") and "panel_maker" in evidence and not maker_supported(data["panel_maker"], evidence["panel_maker"]):
+        # 面板廠要寫在原文片段裡（或片段中的面板型號推算出同一家），否則是 AI 自己猜的
+        data["panel_maker"] = None
+        evidence.pop("panel_maker", None)
+        dropped.append("panel_maker（原文片段沒有這個面板廠）")
     data["evidence"] = evidence
     spec = PanelSpec(**data)
     # 原文片段裡要真的有這個數字（擋下「4K」被換算成 3840×2160、新聞標題被當成尺寸依據這類情況）
@@ -265,8 +271,12 @@ _MONITOR_RE = re.compile(r"monitor|ultrawide|顯示器|显示器|モニター|�
 _AIO_RE = re.compile(r"\baio\b|all[\s-]?in[\s-]?one|一體機|一体机|imac|\bstudio\b", re.I)
 # 常見外接螢幕系列名稱：AI 有時把它們標成 AIO（11/27 稽核：Odyssey G80HF、Predator X27U、AW3426DW 被列進 AIO）
 _MONITOR_MODEL_RE = re.compile(r"\bodyssey\b|\bpredator x\d|\baw\d{4}|\bultragear\b|\bultrafine\b|\bultrawide\b|\bmonitor\b|\bproart display\b", re.I)
+# 面板廠自己的面板產品（例如 BOE「16英寸LTPS 3.1K笔记本产品」）不是筆電機型；
+# Samsung、LG、Sharp 也賣筆電，所以不列入
+PANEL_MAKER_BRANDS = {"boe", "京东方", "京東方", "csot", "tcl csot", "华星", "華星", "auo", "友達", "友达", "innolux", "群創", "群创",
+                      "tianma", "天马", "天馬", "visionox", "维信诺", "維信諾", "everdisplay", "和辉", "和輝", "hkc", "惠科"}
 MONITOR_ONLY_BRANDS = {"innocn", "ktc", "aoc", "benq", "viewsonic", "eizo", "koorui", "titan army", "泰坦军团", "huntkey", "jsaux"}
-_PORTABLE_RE = re.compile(r"portable[\s-]?monitor|/monitors?/|攜帶式螢幕|便携屏|便攜螢幕|モバイルモニター", re.I)
+_PORTABLE_RE = re.compile(r"portable[\s-]?monitor|screen[\s-]?extender|螢幕擴展|屏幕扩展|/monitors?/|攜帶式螢幕|便携屏|便攜螢幕|モバイルモニター", re.I)
 
 
 def non_laptop_reason(spec: PanelSpec, context: str = "") -> Optional[str]:
@@ -276,9 +286,17 @@ def non_laptop_reason(spec: PanelSpec, context: str = "") -> Optional[str]:
         return None
     if (spec.product_type or "").lower() == "aio":
         # 標成 AIO 但名稱是外接螢幕系列（且沒有 AIO／iMac 字樣）→ 外接螢幕
-        return "外接螢幕（被誤標成 AIO）" if _MONITOR_MODEL_RE.search(name) or _MONITOR_RE.search(name) else None
+        if _MONITOR_MODEL_RE.search(name) or _MONITOR_RE.search(name):
+            return "外接螢幕（被誤標成 AIO）"
+        # 12/5 稽核：「monitor deals」文章裡的 AOC 27 吋、Vilva 15.6 吋攜帶螢幕被標成 AIO
+        if (spec.brand or "").strip().lower() in MONITOR_ONLY_BRANDS or _PORTABLE_RE.search(context or "") \
+                or (_MONITOR_RE.search(context or "") and not _AIO_RE.search(context or "")):
+            return "外接螢幕（被誤標成 AIO）"
+        return None
     if _TABLET_RE.search(name):
         return "平板電腦"
+    if (spec.brand or "").strip().lower() in PANEL_MAKER_BRANDS:
+        return "面板廠的面板產品，不是筆電機型"
     if (spec.brand or "").strip().lower() in MONITOR_ONLY_BRANDS:
         return "外接螢幕品牌"
     if _PORTABLE_RE.search(context or ""):
@@ -288,6 +306,17 @@ def non_laptop_reason(spec: PanelSpec, context: str = "") -> Optional[str]:
     if spec.size_inch and spec.size_inch >= 21:
         return "21 吋以上且不是 AIO，多半是外接螢幕"
     return None
+
+
+# 促銷文章（網址或標題）：原本只認 /deals/ 與 deal；12/5 稽核發現「walmart-slashes-usd750-off」「big-350-price-cut」
+# 「…-discounted」這類網址的折扣價被當成上市價
+DEAL_PAGE_RE = re.compile(r"/deals?/|\bdeals?\b|cyber monday|black friday|prime day|特價|特价|促銷|促销|"
+                          r"\bslash(?:es|ed|ing)?\b|(?:\$|\busd|\bus\$)\s?\d[\d,]*[\s-]?off\b|\d+%[\s-]?off\b|"
+                          r"\bprice[\s-](?:cut|drop)s?\b|\bdiscount", re.I)
+
+
+def deal_page(url_or_title: Optional[str]) -> bool:
+    return bool(DEAL_PAGE_RE.search(url_or_title or ""))
 
 
 def clean_price(spec: PanelSpec) -> tuple[PanelSpec, list[str]]:
