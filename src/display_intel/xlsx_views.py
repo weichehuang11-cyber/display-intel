@@ -9,20 +9,13 @@ from openpyxl.formatting.rule import ColorScaleRule, DataBarRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from .xlsx_safe import excel_safe as _excel_safe
+
 NAVY = "1F3A5F"
 GRAY = "7F7F7F"
 THIN = Side(style="thin", color="D9D9D9")
 WRAP = Alignment(vertical="center", wrap_text=True)
 CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
-
-# Excel 會把這些字元開頭的儲存格當成公式。只跳脫字串；數字與日期原樣寫入，可見文字只多一個單引號。
-_FORMULA_LEAD = ("=", "+", "-", "@", "\t", "\r")
-
-
-def _excel_safe(value):
-    if isinstance(value, str) and value.startswith(_FORMULA_LEAD):
-        return "'" + value
-    return value
 
 # 摘要卡片：(標題, ctx 欄位, 底色, 字色)
 TILES = [
