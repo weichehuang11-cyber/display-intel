@@ -1994,3 +1994,20 @@ def test_correction_template_formula_model_is_text(tmp_path):
     hits = _cells_with(ws, "=zzzq")
     assert hits and all(c.data_type != "f" for c in hits)
     assert ws.cell(row=4, column=3).value == "14"
+
+
+def test_compare_sheet_formula_model_is_text(tmp_path):
+    import openpyxl
+    from display_intel.report import comparison, group_by_model, panel_card, write_compare_sheet
+    # 機型欄是「品牌 機型」。品牌也用同一個虛構字，儲存格才會以 = 開頭。
+    cards = [panel_card(_rec("z", 1, brand="=zzzq", model="=zzzq", size_inch=14, refresh_hz=120))]
+    ctx = {"period_label": "本週", "compare_new": comparison(group_by_model(cards)), "watch_cmp": {"rows": [], "pending": []}}
+    wb = openpyxl.Workbook()
+    write_compare_sheet(wb.active, ctx)
+    path = tmp_path / "cmp.xlsx"
+    wb.save(path)
+    ws = openpyxl.load_workbook(path)["比較表"]
+    hits = _cells_with(ws, "=zzzq")
+    assert hits and all(c.data_type != "f" for c in hits)
+    nums = [c for row in ws.iter_rows() for c in row if c.value in (14, 14.0, 120, 120.0)]
+    assert nums and all(isinstance(c.value, (int, float)) and c.data_type != "f" for c in nums)

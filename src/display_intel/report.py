@@ -1093,7 +1093,7 @@ def write_compare_sheet(ws, ctx: dict):
 
     def section(title, fill):
         r = ws.max_row + 1
-        ws.cell(row=r, column=1, value=title).font = Font(bold=True, size=12 if fill is sec_fill else 11)
+        ws.cell(row=r, column=1, value=excel_safe(title)).font = Font(bold=True, size=12 if fill is sec_fill else 11)
         for i in range(1, n + 1):
             ws.cell(row=r, column=i).fill = fill
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=n)
@@ -1114,7 +1114,7 @@ def write_compare_sheet(ws, ctx: dict):
     def table(rows):
         best = best_cols(rows)
         for r in rows:
-            ws.append([("" if (v := get(r)) is None else v) for _, _, get, _, _ in COMPARE_COLUMNS])
+            ws.append([excel_safe("" if (v := get(r)) is None else v) for _, _, get, _, _ in COMPARE_COLUMNS])
             rr = ws.max_row
             for idx in range(n):
                 c = ws.cell(row=rr, column=idx + 1)
