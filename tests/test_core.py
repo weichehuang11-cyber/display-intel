@@ -1945,3 +1945,52 @@ def test_excel_formula_strings_are_quoted():
     assert "正常文字" in values
     assert any(v == -2 and isinstance(v, int) for v in values)
     assert any(v == -2.0 and isinstance(v, float) for v in values)
+
+
+def _cells_with(ws, needle):
+    return [c for row in ws.iter_rows() for c in row if isinstance(c.value, str) and needle in c.value]
+
+
+def test_weekly_sheet_formula_model_is_text(tmp_path):
+    import openpyxl
+    from display_intel.db import DB
+    from display_intel.report import panel_card, write_excel
+    card = panel_card(_rec("z", 1, brand="Example", model="=zzzq", size_inch=14))
+    ctx = {"period_label": "本週", "date": "2026-12-07", "new_panels": [card], "updates": [], "confirmed": [],
+           "rumor_panels": [], "compare_new": [], "watch_cmp": {"rows": [], "pending": []},
+           "platform": [], "platform_rumors": [], "fabs": [], "fab_rumors": []}
+    path = tmp_path / "weekly.xlsx"
+    write_excel(ctx, DB(tmp_path / "z.sqlite"), path)
+    ws = openpyxl.load_workbook(path)["本週明細"]
+    hits = _cells_with(ws, "=zzzq")
+    assert hits and all(c.data_type != "f" for c in hits)
+
+
+def test_trend_sheet_formula_label_is_text(tmp_path):
+    import openpyxl
+    from openpyxl import Workbook
+    from display_intel.report import write_trend_charts
+    qt = {"dims": [{"name": "=zzzq", "buckets": ["OLED"], "shift": {},
+                    "rows": [{"quarter": "2026 Q4", "n": 4, "segments": [{"name": "OLED", "pct": 12.5}]}]}]}
+    wb = Workbook()
+    write_trend_charts(wb.active, qt)
+    path = tmp_path / "trend.xlsx"
+    wb.save(path)
+    ws = openpyxl.load_workbook(path).active
+    hits = _cells_with(ws, "=zzzq")
+    assert hits and all(c.data_type != "f" for c in hits)
+    assert ws.cell(row=5, column=2).value == 12.5 and ws.cell(row=5, column=2).data_type != "f"
+
+
+def test_correction_template_formula_model_is_text(tmp_path):
+    import openpyxl
+    from openpyxl import Workbook
+    from display_intel import corrections
+    wb = Workbook()
+    corrections.write_template(wb.active, [{"brand": "Example", "model": "=zzzq", "match_size": "14"}])
+    path = tmp_path / "corr.xlsx"
+    wb.save(path)
+    ws = openpyxl.load_workbook(path)["人工更正"]
+    hits = _cells_with(ws, "=zzzq")
+    assert hits and all(c.data_type != "f" for c in hits)
+    assert ws.cell(row=4, column=3).value == "14"
