@@ -1576,10 +1576,15 @@ def test_summary_and_cross_sheets_render():
     assert "全部新機" in vals and 1500 in vals and 1200 in vals
 
 
-def _mail(sender, subject, attach_name, data, auth="dkim=pass header.d=gmail.com; spf=pass"):
+def _mail(sender, subject, attach_name, data, auth=None):
     from email.message import EmailMessage
+    from email.utils import parseaddr
     m = EmailMessage()
     m["From"], m["Subject"] = sender, subject
+    if auth is None:
+        addr = parseaddr(sender)[1].lower()
+        domain = addr.split("@", 1)[-1] if "@" in addr else "example.com"
+        auth = f"dkim=pass header.d={domain}; spf=pass smtp.mailfrom={addr}; dmarc=pass header.from={domain}"
     if auth:
         m["Authentication-Results"] = f"mx.google.com; {auth}"
     m.set_content("請看附件")
@@ -1789,3 +1794,220 @@ def test_audit_1205_find_panel_id_with_underscore():
     assert [i["id"] for i in ids] == ["ATNA60CL10_0"] and ids[0]["maker"] == "Samsung Display"
     assert [i["id"] for i in find_panel_ids("BOE NE160QDM-NZB, IPS")] == ["NE160QDM-NZB"]
     assert find_panel_ids("Intel Core Ultra 7 N150X processor") == []
+
+
+def _auth_msg(frm, *results, received=None, arc=None):
+    """合成一封虛構信件。results 依出現順序寫入，第一筆就是最上面的 Authentication-Results。"""
+    import email
+    lines = [f"From: {frm}"]
+    for header in results:
+        lines.append("Authentication-Results: " + header)
+    if arc:
+        lines.append("ARC-Authentication-Results: " + arc)
+    if received:
+        lines.append("Received: " + received)
+    lines += ["Subject: correction", "", "body"]
+    return email.message_from_bytes(("\r\n".join(lines) + "\r\n").encode())
+
+
+def test_correction_mail_trusts_only_top_aligned_results(monkeypatch):
+    from display_intel import mailin
+    assert mailin.TRUSTED_AUTHSERV_ID == "mx.google.com" and "@" not in mailin.TRUSTED_AUTHSERV_ID
+    srv = mailin.TRUSTED_AUTHSERV_ID
+    ok = mailin.authenticated
+
+    # 最上面是 fail，下面偽造 spf=pass：只看最上面
+    forged = _auth_msg(
+        "Editor <editor@example.com>",
+        f"{srv}; spf=fail smtp.mailfrom=editor@example.com; dkim=fail header.d=example.com",
+        f"{srv}; spf=pass smtp.mailfrom=editor@example.com",
+    )
+    assert forged.get_all("Authentication-Results")[0].startswith(f"{srv}; spf=fail")
+    assert ok(forged) is False
+
+    # From 網域與 smtp.mailfrom 不同
+    assert ok(_auth_msg("Editor <editor@example.com>", f"{srv}; spf=pass smtp.mailfrom=editor@example.org")) is False
+
+    # 對齊的 SPF pass；括號註解裡的 pass 不算
+    assert ok(_auth_msg(
+        "Editor <editor@example.com>",
+        f"{srv}; spf=fail (injected; dmarc=pass header.from=example.com) smtp.mailfrom=editor@example.org",
+    )) is False
+    assert ok(_auth_msg(
+        "Editor <editor@example.com>",
+        f"{srv}; spf=pass (example.org: domain of editor@example.com designates 192.0.2.1 as permitted sender) smtp.mailfrom=editor@example.com",
+    )) is True
+
+    # DKIM：header.d 或 header.i 與 From 對齊才算；另一個網域的 pass 不算
+    assert ok(_auth_msg("Editor <editor@example.com>", f"{srv}; dkim=pass header.d=example.com header.s=sel header.b=abc")) is True
+    assert ok(_auth_msg("Editor <editor@example.com>", f"{srv}; dkim=pass header.i=@example.com")) is True
+    assert ok(_auth_msg("Editor <editor@example.com>", f"{srv}; dkim=pass header.d=example.org header.i=@example.org")) is False
+    # 子網域對齊
+    assert ok(_auth_msg("Editor <editor@news.example.com>", f"{srv}; spf=pass smtp.mailfrom=bounces@example.com")) is True
+    assert ok(_auth_msg("Editor <editor@news.example.com>", f"{srv}; dkim=pass header.i=@example.com")) is True
+
+    # 有 dmarc=pass 就優先採用，即使 mailfrom 對不上；header.from 對不上則不靠這條通過
+    assert ok(_auth_msg(
+        "Editor <editor@example.com>",
+        f"{srv}; spf=fail smtp.mailfrom=editor@example.org; dmarc=pass header.from=example.com",
+    )) is True
+    assert ok(_auth_msg("Editor <editor@example.com>", f"{srv}; dmarc=pass")) is True
+    assert ok(_auth_msg("Editor <editor@example.com>", f"{srv}; dmarc=pass header.from=example.org")) is False
+    # dmarc=fail 不蓋過已經對齊的 SPF pass
+    assert ok(_auth_msg(
+        "Editor <editor@example.com>",
+        f"{srv}; dmarc=fail header.from=example.com; spf=pass smtp.mailfrom=editor@example.com",
+    )) is True
+
+    # 沒有標頭。即使寄件人等於信箱帳號、Received 提到收信主機，也不採用
+    assert ok(_auth_msg("Editor <editor@example.com>")) is False
+    monkeypatch.setenv("SMTP_USER", "owner@example.com")
+    assert ok(_auth_msg("Owner <owner@example.com>", received="by mx.google.com with SMTP id abc")) is False
+
+    # 識別名稱必須完全等於收信方；大小寫不分。下面那筆即使是對的也不往下找。只剩 ARC 不算。
+    assert ok(_auth_msg(
+        "Editor <editor@example.com>",
+        "evil.example.org; spf=pass smtp.mailfrom=editor@example.com; dmarc=pass header.from=example.com",
+    )) is False
+    assert ok(_auth_msg(
+        "Editor <editor@example.com>",
+        "evil.example.org; spf=pass smtp.mailfrom=editor@example.com",
+        f"{srv}; spf=pass smtp.mailfrom=editor@example.com; dmarc=pass header.from=example.com",
+    )) is False
+    assert ok(_auth_msg("Editor <editor@example.com>", "MX.GOOGLE.COM; spf=pass smtp.mailfrom=editor@example.com")) is True
+    assert ok(_auth_msg(
+        "Editor <editor@example.com>",
+        "mx.google.com.example.org; spf=pass smtp.mailfrom=editor@example.com",
+    )) is False
+    assert ok(_auth_msg(
+        "Editor <editor@example.com>",
+        arc=f"i=1; {srv}; spf=pass smtp.mailfrom=editor@example.com; dmarc=pass header.from=example.com",
+    )) is False
+
+
+def test_excel_formula_strings_are_quoted():
+    from datetime import date, datetime
+    from openpyxl import Workbook
+    from display_intel import report, xlsx_views
+    from display_intel.schema import PanelRecord, PanelSpec
+    formula = '=HYPERLINK("http://example.com")'
+    assert xlsx_views._excel_safe(formula) == "'" + formula
+    assert xlsx_views._excel_safe("+1+1") == "'+1+1"
+    assert xlsx_views._excel_safe("-2") == "'-2"
+    assert xlsx_views._excel_safe("@SUM(A1)") == "'@SUM(A1)"
+    assert xlsx_views._excel_safe("\t=1") == "'\t=1"
+    assert xlsx_views._excel_safe("\r=1") == "'\r=1"
+    assert xlsx_views._excel_safe("正常文字") == "正常文字"
+    assert xlsx_views._excel_safe(-2) == -2 and xlsx_views._excel_safe(-2.5) == -2.5
+    assert xlsx_views._excel_safe(date(2026, 12, 7)) == date(2026, 12, 7)
+    assert xlsx_views._excel_safe(datetime(2026, 12, 7, 22, 0)) == datetime(2026, 12, 7, 22, 0)
+
+    wb = Workbook()
+    ws = wb.active
+    xlsx_views._title(ws, 1, formula, 4)
+    xlsx_views._note(ws, 2, "+1+1", 4)
+    xlsx_views._header(ws, 3, ["-2", "@SUM(A1)", "正常文字", "\t=1"])
+    assert ws.cell(1, 1).value == "'" + formula and ws.cell(1, 1).data_type != "f"
+    assert ws.cell(2, 1).value == "'+1+1"
+    assert [ws.cell(3, col).value for col in range(1, 5)] == ["'-2", "'@SUM(A1)", "正常文字", "'\t=1"]
+
+    rec = PanelRecord(key="a", spec=PanelSpec(brand="Example", model="Sample 14", size_inch=14.0, panel_tech="OLED", refresh_hz=120),
+                      confidence="B", source_url="https://example.com/a", source_name="example", first_seen=NOW, last_updated=NOW)
+    card = report.panel_card(rec, None, None)
+    card["brand"], card["model"], card["source_name"] = "+1+1", formula, "\t=1"
+    upd = report.panel_card(rec, {"refresh_hz": (60, 120)}, None)
+    upd["changes_list"] = [("@SUM(A1)", "-2", "正常文字", "\r=1")]
+    ctx = {
+        "period_label": "本週", "date": "2026-12-07", "new_panels": [card], "updates": [upd],
+        "confirmed": [], "rumor_panels": [],
+        "cross": [{"title": formula, "rname": "+1+1", "cname": "正常文字", "cols": ["OLED"], "base": 40,
+                   "finding": formula, "v": -2.0, "insufficient": False, "overall": {"OLED": -2.0},
+                   "rows": [{"name": "\r=1", "n": -2, "pct": {"OLED": -2.0}, "counts": {}}]}],
+        "assoc": {"names": ["+1+1", "正常文字"], "cell": {("+1+1", "正常文字"): (-2.0, 40), ("正常文字", "+1+1"): (-2.0, 40)}},
+        "profile": {"cols": ["OLED %"], "rows": [{"dim": "全部", "name": "正常文字", "n": -2, "OLED %": -2}]},
+        "cross_n": 40,
+        "medians": [{"size": "-2", "tech": formula, "n": -2, "price": -2, "price_n": 1, "sdr": None, "sdr_n": 0}],
+    }
+    sheets = [
+        xlsx_views.write_summary_sheet(wb.create_sheet("摘要"), ctx),
+        xlsx_views.write_cross_sheet(wb.create_sheet("交叉"), ctx),
+        xlsx_views.write_profile_sheet(wb.create_sheet("比較"), ctx),
+    ]
+    values = []
+    for sheet in sheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                assert cell.data_type != "f"
+                if cell.value is not None:
+                    values.append(cell.value)
+    for escaped in ("'" + formula, "'+1+1", "'-2", "'@SUM(A1)", "'\t=1", "'\r=1"):
+        assert escaped in values
+    assert "正常文字" in values
+    assert any(v == -2 and isinstance(v, int) for v in values)
+    assert any(v == -2.0 and isinstance(v, float) for v in values)
+
+
+def _cells_with(ws, needle):
+    return [c for row in ws.iter_rows() for c in row if isinstance(c.value, str) and needle in c.value]
+
+
+def test_weekly_sheet_formula_model_is_text(tmp_path):
+    import openpyxl
+    from display_intel.db import DB
+    from display_intel.report import panel_card, write_excel
+    card = panel_card(_rec("z", 1, brand="Example", model="=zzzq", size_inch=14))
+    ctx = {"period_label": "本週", "date": "2026-12-07", "new_panels": [card], "updates": [], "confirmed": [],
+           "rumor_panels": [], "compare_new": [], "watch_cmp": {"rows": [], "pending": []},
+           "platform": [], "platform_rumors": [], "fabs": [], "fab_rumors": []}
+    path = tmp_path / "weekly.xlsx"
+    write_excel(ctx, DB(tmp_path / "z.sqlite"), path)
+    ws = openpyxl.load_workbook(path)["本週明細"]
+    hits = _cells_with(ws, "=zzzq")
+    assert hits and all(c.data_type != "f" for c in hits)
+
+
+def test_trend_sheet_formula_label_is_text(tmp_path):
+    import openpyxl
+    from openpyxl import Workbook
+    from display_intel.report import write_trend_charts
+    qt = {"dims": [{"name": "=zzzq", "buckets": ["OLED"], "shift": {},
+                    "rows": [{"quarter": "2026 Q4", "n": 4, "segments": [{"name": "OLED", "pct": 12.5}]}]}]}
+    wb = Workbook()
+    write_trend_charts(wb.active, qt)
+    path = tmp_path / "trend.xlsx"
+    wb.save(path)
+    ws = openpyxl.load_workbook(path).active
+    hits = _cells_with(ws, "=zzzq")
+    assert hits and all(c.data_type != "f" for c in hits)
+    assert ws.cell(row=5, column=2).value == 12.5 and ws.cell(row=5, column=2).data_type != "f"
+
+
+def test_correction_template_formula_model_is_text(tmp_path):
+    import openpyxl
+    from openpyxl import Workbook
+    from display_intel import corrections
+    wb = Workbook()
+    corrections.write_template(wb.active, [{"brand": "Example", "model": "=zzzq", "match_size": "14"}])
+    path = tmp_path / "corr.xlsx"
+    wb.save(path)
+    ws = openpyxl.load_workbook(path)["人工更正"]
+    hits = _cells_with(ws, "=zzzq")
+    assert hits and all(c.data_type != "f" for c in hits)
+    assert ws.cell(row=4, column=3).value == "14"
+
+
+def test_compare_sheet_formula_model_is_text(tmp_path):
+    import openpyxl
+    from display_intel.report import comparison, group_by_model, panel_card, write_compare_sheet
+    # 機型欄是「品牌 機型」。品牌也用同一個虛構字，儲存格才會以 = 開頭。
+    cards = [panel_card(_rec("z", 1, brand="=zzzq", model="=zzzq", size_inch=14, refresh_hz=120))]
+    ctx = {"period_label": "本週", "compare_new": comparison(group_by_model(cards)), "watch_cmp": {"rows": [], "pending": []}}
+    wb = openpyxl.Workbook()
+    write_compare_sheet(wb.active, ctx)
+    path = tmp_path / "cmp.xlsx"
+    wb.save(path)
+    ws = openpyxl.load_workbook(path)["比較表"]
+    hits = _cells_with(ws, "=zzzq")
+    assert hits and all(c.data_type != "f" for c in hits)
+    nums = [c for row in ws.iter_rows() for c in row if c.value in (14, 14.0, 120, 120.0)]
+    assert nums and all(isinstance(c.value, (int, float)) and c.data_type != "f" for c in nums)
