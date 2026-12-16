@@ -1371,15 +1371,29 @@ def test_report_skip_if_already_sent_and_doctor(tmp_path, capsys):
     from display_intel.config import load_config
     from display_intel.db import DB
     from display_intel.__main__ import _already_reported, cmd_doctor
+    from zoneinfo import ZoneInfo
     cfg = load_config()
+    cfg["schedule"]["cadence"] = "weekly"
+    tpe = ZoneInfo("Asia/Taipei")
     db = DB(tmp_path / "r.sqlite")
-    assert not _already_reported(db, cfg)
-    now = datetime.now(timezone.utc)
+    sun_sent = datetime(2026, 12, 13, 21, 50, tzinfo=tpe)          # 週日 21:50 寄出
+    assert not _already_reported(db, cfg, now=sun_sent)
     db.conn.execute("INSERT INTO runs (stage, started, finished, stats) VALUES (?,?,?,?)",
-                    ("report", (now - timedelta(minutes=30)).isoformat(), now.isoformat(), json.dumps({"events": 3})))
-    assert _already_reported(db, cfg)   # 同一個蒐集日已寄出 → 延遲的排程不再寄第二封
-    db.conn.execute("UPDATE runs SET started = ?", ((now - timedelta(days=2)).isoformat(),))
-    assert not _already_reported(db, cfg)
+                    ("report", sun_sent.astimezone(timezone.utc).isoformat(),
+                     (sun_sent + timedelta(minutes=5)).astimezone(timezone.utc).isoformat(), json.dumps({"events": 3})))
+    # 同一個蒐集日（週日 22:30）延遲的排程不再寄第二封
+    assert _already_reported(db, cfg, now=datetime(2026, 12, 13, 22, 30, tzinfo=tpe))
+    # 延遲超過 12 小時、slot 跨到週一中午以後（週一 20:30）也要看得到本週已寄出
+    assert _already_reported(db, cfg, now=datetime(2026, 12, 14, 20, 30, tzinfo=tpe))
+    # 延遲到週二清晨仍屬本週
+    assert _already_reported(db, cfg, now=datetime(2026, 12, 15, 6, 0, tzinfo=tpe))
+    # 下週日的排程不受上週寄出紀錄影響
+    assert not _already_reported(db, cfg, now=datetime(2026, 12, 20, 21, 0, tzinfo=tpe))
+    # daily：只看同一個蒐集日
+    cfg["schedule"]["cadence"] = "daily"
+    assert _already_reported(db, cfg, now=datetime(2026, 12, 13, 22, 30, tzinfo=tpe))
+    assert not _already_reported(db, cfg, now=datetime(2026, 12, 14, 20, 30, tzinfo=tpe))
+    cfg["schedule"]["cadence"] = "weekly"
     db.conn.commit()
     # 自我檢查：路徑都正確時，金鑰缺少會列出修正方法（不顯示金鑰內容）
     cfg["report"]["database"] = str(tmp_path / "r.sqlite")
@@ -2011,3 +2025,35 @@ def test_compare_sheet_formula_model_is_text(tmp_path):
     assert hits and all(c.data_type != "f" for c in hits)
     nums = [c for row in ws.iter_rows() for c in row if c.value in (14, 14.0, 120, 120.0)]
     assert nums and all(isinstance(c.value, (int, float)) and c.data_type != "f" for c in nums)
+
+
+def test_skipped_collect_does_not_write_run(tmp_path):
+    """備援排程跳過時不寫 runs 紀錄，資料庫檔案不變，workflow 不會產生雜訊 commit。"""
+    import hashlib
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from display_intel.config import load_config
+    from display_intel.db import DB
+    from display_intel import __main__ as m
+    cfg = load_config()
+    path = tmp_path / "c.sqlite"
+    cfg["report"]["database"] = str(path)
+    db = DB(path)
+    db.conn.execute("INSERT INTO runs (stage, started, finished, stats) VALUES (?,?,?,?)",
+                    ("collect", datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat(),
+                     json.dumps({"profile": "light"})))
+    db.conn.commit()
+    db.close()
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    orig = m._already_collected
+    m._already_collected = lambda *a, **k: True
+    try:
+        assert m.cmd_collect(cfg, SimpleNamespace(profile="light", skip_if_done=True, deadline=None)) == 0
+    finally:
+        m._already_collected = orig
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+    db = DB(path)
+    try:
+        assert db.conn.execute("SELECT COUNT(*) FROM runs WHERE stage = 'collect'").fetchone()[0] == 1
+    finally:
+        db.close()
