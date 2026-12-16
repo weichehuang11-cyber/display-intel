@@ -17,6 +17,7 @@ from openpyxl.utils import get_column_letter
 
 from . import analytics, derive, health, ihv
 from .db import DB
+from .xlsx_safe import excel_safe
 from .panel_decode import canonical_maker
 from .schema import Confidence, PanelRecord, PanelSpec
 
@@ -554,11 +555,11 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
     fields = [f for f in FIELD_LABELS]
 
     def sheet(ws, headers, rows):
-        ws.append(headers)
+        ws.append([excel_safe(h) for h in headers])
         for c in ws[1]:
             c.font, c.fill = head_font, head_fill
         for r in rows:
-            ws.append(r)
+            ws.append([excel_safe(c) for c in r])
         ws.freeze_panes = "A2"
         for col in ws.columns:
             ws.column_dimensions[col[0].column_letter].width = min(40, max(10, max(len(str(c.value or "")) for c in col) + 2))
@@ -923,14 +924,14 @@ def write_trend_charts(ws, qt: dict):
     for d in qt.get("dims", []):
         legend = d.get("legend") or [{"name": b, "color": SERIES_COLORS[i % len(SERIES_COLORS)]} for i, b in enumerate(d["buckets"])]
         names = [l["name"] for l in legend]
-        hc = ws.cell(row=row, column=1, value=d["name"])
+        hc = ws.cell(row=row, column=1, value=excel_safe(d["name"]))
         hc.font, hc.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F3A5F")
         for j, n in enumerate(names, 2):
-            c = ws.cell(row=row, column=j, value=n)
+            c = ws.cell(row=row, column=j, value=excel_safe(n))
             c.font, c.fill, c.alignment = Font(bold=True), head_fill, Alignment(horizontal="center", wrap_text=True)
         for i, r in enumerate(d["rows"], 1):
             small = r["n"] < 20
-            ws.cell(row=row + i, column=1, value=f"{r['quarter']}（n={r['n']}）").font = Font(color="7F7F7F" if small else "000000")
+            ws.cell(row=row + i, column=1, value=excel_safe(f"{r['quarter']}（n={r['n']}）")).font = Font(color="7F7F7F" if small else "000000")
             seg = {s["name"]: s["pct"] for s in r.get("segments", [])}
             for j, n in enumerate(names, 2):
                 c = ws.cell(row=row + i, column=j, value=seg.get(n, 0))
@@ -1092,7 +1093,7 @@ def write_compare_sheet(ws, ctx: dict):
 
     def section(title, fill):
         r = ws.max_row + 1
-        ws.cell(row=r, column=1, value=title).font = Font(bold=True, size=12 if fill is sec_fill else 11)
+        ws.cell(row=r, column=1, value=excel_safe(title)).font = Font(bold=True, size=12 if fill is sec_fill else 11)
         for i in range(1, n + 1):
             ws.cell(row=r, column=i).fill = fill
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=n)
@@ -1113,7 +1114,7 @@ def write_compare_sheet(ws, ctx: dict):
     def table(rows):
         best = best_cols(rows)
         for r in rows:
-            ws.append([("" if (v := get(r)) is None else v) for _, _, get, _, _ in COMPARE_COLUMNS])
+            ws.append([excel_safe("" if (v := get(r)) is None else v) for _, _, get, _, _ in COMPARE_COLUMNS])
             rr = ws.max_row
             for idx in range(n):
                 c = ws.cell(row=rr, column=idx + 1)

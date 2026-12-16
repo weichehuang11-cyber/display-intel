@@ -9,6 +9,8 @@ from openpyxl.formatting.rule import ColorScaleRule, DataBarRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from .xlsx_safe import excel_safe as _excel_safe
+
 NAVY = "1F3A5F"
 GRAY = "7F7F7F"
 THIN = Side(style="thin", color="D9D9D9")
@@ -36,7 +38,7 @@ def _fmt(v) -> str:
 
 
 def _title(ws, row: int, text: str, ncols: int, fill: str = NAVY, size: int = 12):
-    c = ws.cell(row=row, column=1, value=text)
+    c = ws.cell(row=row, column=1, value=_excel_safe(text))
     c.font = Font(bold=True, size=size, color="FFFFFF")
     for j in range(1, ncols + 1):
         ws.cell(row=row, column=j).fill = PatternFill("solid", fgColor=fill)
@@ -45,7 +47,7 @@ def _title(ws, row: int, text: str, ncols: int, fill: str = NAVY, size: int = 12
 
 
 def _note(ws, row: int, text: str, ncols: int, italic: bool = True, color: str = GRAY):
-    c = ws.cell(row=row, column=1, value=text)
+    c = ws.cell(row=row, column=1, value=_excel_safe(text))
     c.font, c.alignment = Font(italic=italic, color=color), Alignment(wrap_text=True, vertical="top")
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=ncols)
     ws.row_dimensions[row].height = 30 if len(text) > 90 else 18
@@ -53,14 +55,14 @@ def _note(ws, row: int, text: str, ncols: int, italic: bool = True, color: str =
 
 def _header(ws, row: int, names: list[str], fill: str = "D9E1F2"):
     for j, n in enumerate(names, 1):
-        c = ws.cell(row=row, column=j, value=n)
+        c = ws.cell(row=row, column=j, value=_excel_safe(n))
         c.font, c.fill, c.alignment = Font(bold=True), PatternFill("solid", fgColor=fill), CENTER
         c.border = Border(bottom=Side(style="medium", color="8EA9DB"))
     ws.row_dimensions[row].height = 30
 
 
 def _link(cell, url: str, text: str):
-    cell.value = text or "來源"
+    cell.value = _excel_safe(text or "來源")
     if url:
         cell.hyperlink, cell.font = url, Font(color="0563C1", underline="single")
 
@@ -86,7 +88,7 @@ def _model_table(ws, row: int, cards: list[dict], stripe: str) -> int:
     for i, card in enumerate(cards):
         row += 1
         for j, v in enumerate(_model_row(card), 1):
-            c = ws.cell(row=row, column=j, value=v)
+            c = ws.cell(row=row, column=j, value=_excel_safe(v))
             c.alignment, c.border = WRAP, Border(bottom=THIN)
             if i % 2:
                 c.fill = PatternFill("solid", fgColor=stripe)
@@ -121,9 +123,9 @@ def write_summary_sheet(ws, ctx: dict):
         for r in (4, 5):
             for cc in (col, col + 1):
                 ws.cell(row=r, column=cc).fill = PatternFill("solid", fgColor=bg)
-        top = ws.cell(row=4, column=col, value=val)
+        top = ws.cell(row=4, column=col, value=_excel_safe(val))
         top.font, top.alignment = Font(bold=True, size=22, color=fg), CENTER
-        bottom = ws.cell(row=5, column=col, value=sub)
+        bottom = ws.cell(row=5, column=col, value=_excel_safe(sub))
         bottom.font, bottom.alignment = Font(bold=True, color=fg), CENTER
         ws.merge_cells(start_row=4, start_column=col, end_row=4, end_column=col + 1)
         ws.merge_cells(start_row=5, start_column=col, end_row=5, end_column=col + 1)
@@ -157,7 +159,7 @@ def write_summary_sheet(ws, ctx: dict):
                     5: old or "（原本沒有）", 7: "→", 8: new_v or "（清空）", 10: src,
                     12: card["confidence"] if i == 0 else ""}
             for j in range(1, ncols + 1):
-                c = ws.cell(row=row, column=j, value=vals.get(j))
+                c = ws.cell(row=row, column=j, value=_excel_safe(vals.get(j)))
                 c.fill, c.alignment = fill, WRAP
                 c.border = Border(top=THIN) if i == 0 else Border()
             for a, b in ((3, 4), (5, 6), (8, 9), (10, 11)):
@@ -222,7 +224,7 @@ def write_cross_sheet(ws, ctx: dict):
     top = row + 1
     for a in names:
         row += 1
-        ws.cell(row=row, column=1, value=a).font = Font(bold=True)
+        ws.cell(row=row, column=1, value=_excel_safe(a)).font = Font(bold=True)
         for j, b in enumerate(names, 2):
             c = ws.cell(row=row, column=j)
             if a == b:
@@ -230,7 +232,7 @@ def write_cross_sheet(ws, ctx: dict):
                 continue
             v = assoc["cell"].get((a, b))
             if v:
-                c.value = v[0]
+                c.value = _excel_safe(v[0])
                 c.number_format = "0.00"
                 c.alignment = CENTER
                 if v[1] < 30:
@@ -248,9 +250,9 @@ def write_cross_sheet(ws, ctx: dict):
     strong = [t for t in tables if t["base"] >= 30][:10]
     for k, t in enumerate(strong, 1):
         row += 1
-        ws.cell(row=row, column=1, value=f"{k}. {t['title']}").font = Font(bold=True)
-        ws.cell(row=row, column=2, value=f"{t['v']:.2f}（{_v_word(t['v'])}）").alignment = CENTER
-        c = ws.cell(row=row, column=3, value=t["finding"] or "—")
+        ws.cell(row=row, column=1, value=_excel_safe(f"{k}. {t['title']}")).font = Font(bold=True)
+        ws.cell(row=row, column=2, value=_excel_safe(f"{t['v']:.2f}（{_v_word(t['v'])}）")).alignment = CENTER
+        c = ws.cell(row=row, column=3, value=_excel_safe(t["finding"] or "—"))
         c.alignment = Alignment(wrap_text=True, vertical="center")
         ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=width)
         ws.row_dimensions[row].height = 30
@@ -266,7 +268,7 @@ def write_cross_sheet(ws, ctx: dict):
                else f"{t['rname']} × {t['cname']}（{t['base']} 款）", ncol, fill="8497B0" if small_t else "2F5597", size=11)
         row += 1
         if t["finding"]:
-            c = ws.cell(row=row, column=1, value="讀法：" + t["finding"])
+            c = ws.cell(row=row, column=1, value=_excel_safe("讀法：" + t["finding"]))
             c.font, c.alignment = Font(bold=True, color="1F3A5F"), Alignment(wrap_text=True, vertical="center")
             ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=max(ncol, 8))
             ws.row_dimensions[row].height = 32 if len(t["finding"]) > 40 else 18
@@ -276,16 +278,16 @@ def write_cross_sheet(ws, ctx: dict):
         for r in t["rows"] + [{"name": "整體", "n": t["base"], "pct": t["overall"], "_all": True}]:
             row += 1
             small = r["n"] < 5
-            nc = ws.cell(row=row, column=1, value=r["name"])
+            nc = ws.cell(row=row, column=1, value=_excel_safe(r["name"]))
             nc.font = Font(bold=True, italic=r.get("_all", False), color=GRAY if small else "000000")
             for j, col in enumerate(t["cols"], 2):
-                c = ws.cell(row=row, column=j, value=r["pct"][col])
+                c = ws.cell(row=row, column=j, value=_excel_safe(r["pct"][col]))
                 c.number_format, c.alignment = "0", CENTER
                 if small or r.get("_all"):
                     c.font = Font(color=GRAY, italic=True)
                 if r.get("_all"):
                     c.border = Border(top=Side(style="thin", color="8EA9DB"))
-            n = ws.cell(row=row, column=ncol, value=r["n"])
+            n = ws.cell(row=row, column=ncol, value=_excel_safe(r["n"]))
             n.alignment, n.font = CENTER, Font(color=GRAY)
         if row - 1 >= first:
             ws.conditional_formatting.add(
@@ -322,12 +324,12 @@ def write_profile_sheet(ws, ctx: dict):
         row += 1
         small = r["n"] < 5
         is_all = r["dim"] == "全部"
-        ws.cell(row=row, column=1, value=r["dim"] if r["dim"] != last_dim else "").font = Font(bold=True)
+        ws.cell(row=row, column=1, value=_excel_safe(r["dim"] if r["dim"] != last_dim else "")).font = Font(bold=True)
         last_dim = r["dim"]
-        ws.cell(row=row, column=2, value=r["name"]).font = Font(bold=not small, color=GRAY if small else "000000")
-        ws.cell(row=row, column=3, value=r["n"]).alignment = CENTER
+        ws.cell(row=row, column=2, value=_excel_safe(r["name"])).font = Font(bold=not small, color=GRAY if small else "000000")
+        ws.cell(row=row, column=3, value=_excel_safe(r["n"])).alignment = CENTER
         for j, col in enumerate(cols, 4):
-            c = ws.cell(row=row, column=j, value=r.get(col))
+            c = ws.cell(row=row, column=j, value=_excel_safe(r.get(col)))
             c.alignment = CENTER
             c.number_format = '"$"#,##0' if "價" in col else "0"
             if small or (r.get(col + "_n") is not None and r.get(col + "_n", 0) < 5):
@@ -361,7 +363,7 @@ def write_profile_sheet(ws, ctx: dict):
             vals = [m["size"], m["tech"], m["n"], m["price"], m["price_n"] or None,
                     f"{m['sdr']}（{m['sdr_n']} 款）" if m["sdr"] else None]
             for j, v in enumerate(vals, 1):
-                c = ws.cell(row=row, column=j, value=v)
+                c = ws.cell(row=row, column=j, value=_excel_safe(v))
                 c.alignment = CENTER if j > 1 else WRAP
                 if small:
                     c.font = Font(color=GRAY, italic=True)
