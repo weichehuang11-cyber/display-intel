@@ -3,7 +3,11 @@
 使用方式：回覆週報 email（主旨要以 Re:／回覆： 開頭，或含「更正」）給寄報告的 Gmail 帳號，附上改好的 Excel／CSV。
 每次蒐集與產生週報前：
 1. 用同一組 SMTP_USER／SMTP_PASSWORD（Gmail 應用程式密碼）以 IMAP 讀收件匣裡「未讀」的信
-2. 只接受寄件人是 SMTP_USER 或 REPORT_RECIPIENTS、而且 Gmail 驗證通過（DKIM／SPF／DMARC pass）的信
+2. 只接受寄件人是 SMTP_USER 或 REPORT_RECIPIENTS，而且最上面那筆 Authentication-Results
+   的驗證伺服器識別名稱（authserv-id）是收信方。SPF（Sender Policy Framework，寄件網域授權哪些主機可發信）
+   或 DKIM（DomainKeys Identified Mail，寄件網域的數位簽章）須為 pass，且與 From 網域相同或為子網域對齊；
+   若有 DMARC（Domain-based Message Authentication, Reporting and Conformance，依 From 網域檢查對齊）pass 則優先採用。
+   對不上、識別名稱不符，或沒有這筆標頭，都視為未驗證。
 3. 附件解析成更正列，重新寫成乾淨的 CSV 存到 corrections 資料夾（不存原始檔：Excel 內含作者名稱等資訊，repo 是公開的）
 4. 把信標成已讀，回信告訴寄件人收到幾列、哪些列格式錯誤
 任何一步失敗都只記 log，不影響蒐集與寄報告。
@@ -42,7 +46,11 @@ def mask_email(addr: str) -> str:
 SUBJECT_RE = re.compile(r"^\s*((re|回覆|答覆|fw|fwd|轉寄)\s*[:：].*顯示器情報|.*更正)", re.I)
 OWN_SUBJECT_RE = re.compile(r"^\s*\[顯示器情報\]\s*(已收到人工更正|執行失敗通知)")
 ATTACH_EXT = (".xlsx", ".csv")
-AUTH_PASS_RE = re.compile(r"\b(dkim|spf|dmarc)=pass\b", re.I)
+# 收信方寫在 Authentication-Results 最前面的識別名稱。這是郵件伺服器的名字，不是任何人的信箱地址。
+TRUSTED_AUTHSERV_ID = "mx.google.com"
+_AUTHSERV_RE = re.compile(r"([A-Za-z0-9.-]+)(?:\s+\d+)?\s*;?\s*(.*)\Z", re.S)
+_METHOD_RE = re.compile(r"\s*([A-Za-z0-9]+)\s*=\s*([A-Za-z0-9]+)\b\s*(.*)\Z", re.S)
+_PROP_RE = re.compile(r"([A-Za-z0-9]+)\.([A-Za-z0-9]+)\s*=\s*(\"(?:\\.|[^\"])*\"|\S+)")
 
 
 def _decode(v) -> str:
@@ -58,14 +66,150 @@ def allowed_senders() -> set[str]:
     return {x for x in out if x}
 
 
+def _strip_comments(text: str) -> str:
+    """去掉標頭裡括號註解。註解裡的 pass 不算驗證結果。"""
+    out = []
+    quote = False
+    depth = 0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and i + 1 < len(text):
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                quote = False
+            i += 1
+            continue
+        if ch == '"':
+            quote = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "(":
+            depth += 1
+            i += 1
+            continue
+        if ch == ")" and depth:
+            depth -= 1
+            i += 1
+            continue
+        if depth == 0:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _split_semi(text: str) -> list[str]:
+    parts, buf, quote = [], [], False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote and ch == "\\" and i + 1 < len(text):
+            buf.append(ch)
+            buf.append(text[i + 1])
+            i += 2
+            continue
+        if ch == '"':
+            quote = not quote
+        if ch == ";" and not quote:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    parts.append("".join(buf))
+    return parts
+
+
+def _auth_props(rest: str) -> dict[str, str]:
+    out = {}
+    for m in _PROP_RE.finditer(rest or ""):
+        raw = m.group(3)
+        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+            raw = raw[1:-1].replace('\\"', '"')
+        out[f"{m.group(1).lower()}.{m.group(2).lower()}"] = raw
+    return out
+
+
+def _parse_auth_results(value: str) -> tuple[str, list[dict]]:
+    """回傳 (authserv-id 小寫, [{method, result, props}, ...])。只解析一筆標頭。"""
+    text = _strip_comments(str(value or "")).strip()
+    m = _AUTHSERV_RE.match(text)
+    if not m:
+        return "", []
+    results = []
+    for part in _split_semi(m.group(2)):
+        mm = _METHOD_RE.match(part)
+        if not mm:
+            continue
+        results.append({"method": mm.group(1).lower(), "result": mm.group(2).lower(), "props": _auth_props(mm.group(3))})
+    return m.group(1).lower(), results
+
+
+def _domain_of(value: str) -> str:
+    v = (value or "").strip()
+    if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+        v = v[1:-1]
+    v = v.strip().strip("<>").lower().rstrip(".")
+    if v.startswith("@"):
+        v = v[1:]
+    elif "@" in v:
+        v = v.rsplit("@", 1)[1]
+    if not v or not re.fullmatch(r"[a-z0-9.-]+", v) or ".." in v or v.startswith("."):
+        return ""
+    return v
+
+
+def _domains_aligned(from_domain: str, other: str) -> bool:
+    """From 網域與驗證網域相同，或其中一個是另一個的子網域。"""
+    a, b = _domain_of(from_domain), _domain_of(other)
+    if not a or not b:
+        return False
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
+def _dmarc_pass(results: list[dict], from_domain: str) -> bool:
+    for r in results:
+        if r["method"] != "dmarc" or r["result"] != "pass":
+            continue
+        hf = r["props"].get("header.from", "")
+        if not hf or _domains_aligned(from_domain, hf):
+            return True
+    return False
+
+
+def _aligned_pass(results: list[dict], from_domain: str) -> bool:
+    for r in results:
+        if r["result"] != "pass":
+            continue
+        if r["method"] == "spf" and _domains_aligned(from_domain, r["props"].get("smtp.mailfrom", "")):
+            return True
+        if r["method"] == "dkim" and any(_domains_aligned(from_domain, r["props"].get(k, "")) for k in ("header.d", "header.i")):
+            return True
+    return False
+
+
 def authenticated(msg) -> bool:
-    """Gmail 收信時會加 Authentication-Results；寄件網域驗證有過才收（防偽造寄件人）。
-    自己寄給自己（同一個 Gmail 帳號）的信可能沒有這個標頭，但會有 Gmail 內部的 Received 紀錄，一併接受。"""
-    results = " ".join(str(h) for h in (msg.get_all("Authentication-Results") or []) + (msg.get_all("ARC-Authentication-Results") or []))
-    if AUTH_PASS_RE.search(results):
+    """只信任最上面一筆 Authentication-Results，且 authserv-id 必須是收信方。
+    SPF 或 DKIM 為 pass 時，From 網域還要與 smtp.mailfrom 或 header.d／header.i 對齊。
+    同一筆裡若有 DMARC pass，優先採用。沒有標頭、識別名稱不符、或對不上，都視為未驗證。
+    較下面的 Authentication-Results 與 ARC-Authentication-Results 不採用。"""
+    headers = msg.get_all("Authentication-Results") or []
+    if not headers:
+        return False
+    authserv, results = _parse_auth_results(headers[0])
+    if authserv != TRUSTED_AUTHSERV_ID or not results:
+        return False
+    from_domain = _domain_of(parseaddr(msg.get("From") or "")[1])
+    if not from_domain:
+        return False
+    if _dmarc_pass(results, from_domain):
         return True
-    sender = parseaddr(msg.get("From", ""))[1].lower()
-    return bool(not results and sender == (env("SMTP_USER") or "").lower() and "gmail.com" in " ".join(msg.get_all("Received") or []))
+    return _aligned_pass(results, from_domain)
 
 
 def write_clean_csv(items_rows: list[list], dest: Path) -> int:

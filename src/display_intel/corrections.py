@@ -12,6 +12,7 @@ import logging
 
 from .db import DB, utcnow
 from .panel_decode import canonical_maker
+from .xlsx_safe import excel_safe
 from .schema import Confidence, FieldSource, PanelEvent, PanelRecord, PanelSpec
 
 log = logging.getLogger(__name__)
@@ -185,7 +186,7 @@ def write_template(ws, rows: list[dict] | None = None):
     for i, r in enumerate(rows or [], start=4):
         for j, (_, f) in enumerate(SHEET_COLUMNS, 1):
             if f in r and r[f] not in (None, ""):
-                ws.cell(row=i, column=j, value=r[f])
+                ws.cell(row=i, column=j, value=excel_safe(r[f]))
             if f in ("brand", "model", "match_size", "match_res"):
                 ws.cell(row=i, column=j).fill = key_fill
             elif f in (r.get("_current") or {}) and r.get(f) in (None, ""):
