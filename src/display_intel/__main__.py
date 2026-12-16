@@ -58,14 +58,24 @@ def _send_at_for_slot(cfg: dict) -> datetime:
     return datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
 
 
-def _already_reported(db, cfg: dict) -> bool:
-    """同一個蒐集日是否已經寄出過週報（NAS 準時觸發後，GitHub 延遲的排程就不會再寄第二封）。"""
+def _already_reported(db, cfg: dict, now: datetime | None = None) -> bool:
+    """是否已經寄出過週報。
+
+    daily：同一個蒐集日寄過就算。
+    weekly：本週（以 slot 的週日為起點）寄過就算。GitHub 排程若延遲超過 12 小時，
+    拖到週一中午以後才跑，slot_date 會變成週一，只比對同一天會看不到週日的寄出紀錄，
+    可能在週一 20:00 之後重複寄出。
+    """
+    weekly = (cfg.get("schedule") or {}).get("cadence") == "weekly"
+    today = slot_date(cfg, now)
+    week_start = today - timedelta(days=(today.weekday() + 1) % 7) if weekly else today
     for (started,) in db.conn.execute("SELECT started FROM runs WHERE stage = 'report'"):
         try:
             t = datetime.fromisoformat(started)
         except (TypeError, ValueError):
             continue
-        if slot_date(cfg, t if t.tzinfo else t.replace(tzinfo=ZoneInfo("UTC"))) == slot_date(cfg):
+        d = slot_date(cfg, t if t.tzinfo else t.replace(tzinfo=ZoneInfo("UTC")))
+        if week_start <= d <= today:
             return True
     return False
 
@@ -188,7 +198,9 @@ def cmd_collect(cfg: dict, args) -> int:
         log.info("完成：%s", stats.get("ingest", {}))
         return 0
     finally:
-        db.log_run("collect", started, stats)
+        # 備援排程跳過時不寫紀錄：資料庫沒變，workflow 就不會多一個雜訊 commit
+        if not stats.get("skipped"):
+            db.log_run("collect", started, stats)
         db.close()
         _print_stats(stats)
 
