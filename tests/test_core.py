@@ -1623,7 +1623,7 @@ class FakeIMAP:
 
 def test_email_corrections(tmp_path, monkeypatch):
     from display_intel import corrections, mailin
-    monkeypatch.setenv("SMTP_USER", "bot@gmail.com")
+    monkeypatch.setenv("SMTP_USER", "bot@example.com")
     monkeypatch.setenv("SMTP_PASSWORD", "x")
     monkeypatch.setenv("REPORT_RECIPIENTS", "me@example.com")
     csv_ok = "品牌,機型,刷新率（Hz）,來源說明\nASUS,Zenbook 14,120,官網\nASUS,Zenbook 15,,\n".encode("utf-8-sig")
@@ -1634,7 +1634,7 @@ def test_email_corrections(tmp_path, monkeypatch):
         _mail("me@example.com", "Re: [顯示器情報週報]", "x.csv", csv_ok, auth="spf=fail dkim=fail"),  # 偽造
         _mail("me@example.com", "午餐", "menu.csv", csv_ok),                                    # 不是更正信
         _mail("me@example.com", "更正", "y.csv", csv_bad),
-        _mail("bot@gmail.com", "[顯示器情報週報] 2026-11-30｜新機 23", "display-intel.csv", csv_ok),  # 系統自己寄出的週報副本
+        _mail("bot@example.com", "[顯示器情報週報] 2026-11-30｜新機 23", "display-intel.csv", csv_ok),  # 系統自己寄出的週報副本
     ])
     sent = []
     cfg = {"corrections_dir": str(tmp_path)}
@@ -1651,17 +1651,17 @@ def test_email_corrections(tmp_path, monkeypatch):
 # ---------- 2026-12-01：IC／材料關鍵字擴充與 email log 脫敏 ----------
 def test_mask_email_hides_local_part():
     from display_intel.mailin import mask_email
-    assert mask_email("wei.che@gmail.com") == "w***@gmail.com"
+    assert mask_email("someone@example.com") == "s***@example.com"
     assert mask_email("me@example.com") == "m***@example.com"
     assert mask_email("a@b.co") == "a***@b.co"
     assert mask_email("") == "***" and mask_email("not-an-email") == "***"
-    assert "wei.che@gmail.com" != mask_email("wei.che@gmail.com")
+    assert "someone@example.com" != mask_email("someone@example.com")
 
 
 def test_email_corrections_log_masks_sender(tmp_path, monkeypatch, caplog):
     import logging
     from display_intel import mailin
-    monkeypatch.setenv("SMTP_USER", "bot@gmail.com")
+    monkeypatch.setenv("SMTP_USER", "bot@example.com")
     monkeypatch.setenv("SMTP_PASSWORD", "x")
     monkeypatch.setenv("REPORT_RECIPIENTS", "me@example.com")
     csv_ok = "品牌,機型,刷新率（Hz）,來源說明\nASUS,Zenbook 14,120,官網\n".encode("utf-8-sig")

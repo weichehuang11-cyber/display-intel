@@ -39,7 +39,7 @@
 
 **修正（本分支 `feat/ic-keywords-and-security-hardening`，待 Wei Che 核准後才合併）**
 - `config.yaml`：在不改動週日 22:00（UTC+8）寄報時間的前提下，擴充 Google 新聞／Tavily 查詢與初篩關鍵字，納入 TCON、eDP 1.5／Panel Replay／VRR、DDIC／TTED／On-cell OLED Touch、PMIC（動態 ELVDD/ELVSS）、背光驅動 IC（Mini-LED Local Dimming／FALD／AHVC），以及 PHOLED／堆疊藍光、超低反射抗眩、<1%、可切換硬體防窺。週日 Tavily 查詢數由 42 調為 52，以涵蓋新主題且不再把既有多語系查詢擠出週日清單。
-- `mailin.py`：略過更正信時，log 改為遮罩寄件者本機端名稱（例如 `wei.che@gmail.com` → `w***@gmail.com`），避免完整明文 email 寫進公開的 Actions log。
+- `mailin.py`：略過更正信時，log 改為遮罩寄件者本機端名稱（例如 `someone@example.com` → `s***@example.com`），避免完整明文 email 寫進公開的 Actions log。
 - `.github/workflows/report.yml`：週報 artifact 保留由 30 天改為 7 天。
 - `.github/workflows/tests.yml`：權限改為 `contents: read`；`config.yaml` 變更也會觸發測試。
 - 縮短週報等待窗口（項目 D）：`report_window_hours` 由 5.5 改為 2.0，並在 `report.yml` 新增台灣時間週日 19:17 備援排程（UTC 11:17）。準時的 21:17 仍負責等到 22:00 寄出（約 43 分鐘）；19:17 準時會因尚未進窗而跳過，延遲約 43 分鐘後才進窗，單次 `time.sleep` 最長由 5.5 小時降為 2 小時。既有 12:47／15:47 在延遲約 4–9 小時、落在 20:00–22:00 時仍可進窗補位。寄出時刻維持週日 22:00（UTC+8）。
