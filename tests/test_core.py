@@ -2057,3 +2057,57 @@ def test_skipped_collect_does_not_write_run(tmp_path):
         assert db.conn.execute("SELECT COUNT(*) FROM runs WHERE stage = 'collect'").fetchone()[0] == 1
     finally:
         db.close()
+
+
+# ---------- 週報網頁存檔（只在本機，不公開） ----------
+
+def test_archive_issues_search_and_privacy(db, tmp_path):
+    from display_intel.archive import build_archive, safe_url
+    a = art("Acme Foo 14 laptop", "Acme Foo 14 has a 14-inch OLED panel.", source_type="official")
+    ex = Extraction(relevant=True, panels=[PanelSpec(brand="Acme", model="Foo 14 <script>", size_inch=14, panel_tech="OLED")])
+    verify.ingest(db, [(a, ex, [])])
+    ids = [e["id"] for e in db.unreported_events()]
+    db.mark_reported(ids)
+    db.conn.execute("UPDATE events SET reported_at = '2026-11-01T14:00:00+00:00'")
+    # 第二期：一則面板廠消息、一則待確認（E）的產業消息、一則連結不安全的平台消息
+    db.add_event("fab", "mass_production", {"maker": "BOE", "fab_site": "B16", "summary": "8.6 代 OLED 量產"}, "C",
+                 "https://example.com/fab", "Ex")
+    db.add_event("industry", "note", {"title": "不該出現", "note": "x"}, "E", "https://example.com/e", "Ex")
+    db.add_event("platform", "announcement", {"vendor": "Intel", "tech_name": "Panel Self Refresh", "summary": "新版"},
+                 "C", "javascript:alert(1)", "Bad")
+    db.add_event("panel", "new", {"kind": "new", "record": {"key": "nope"}, "changes": {}}, "C")  # 讀不到的事件要略過
+    later = [e["id"] for e in db.unreported_events()]
+    db.mark_reported(later)
+    db.conn.execute("UPDATE events SET reported_at = '2026-11-08T14:00:00+00:00' WHERE id IN (%s)" % ",".join(map(str, later)))
+    db.conn.commit()
+    out = build_archive(db, {"report": {"output_dir": str(tmp_path)}})
+    assert out == tmp_path / "archive"
+    files = sorted(p.name for p in out.iterdir())
+    assert files == ["index.html", "issue-2026-11-01.html", "issue-2026-11-08.html"]
+    index = (out / "index.html").read_text(encoding="utf-8")
+    first = (out / "issue-2026-11-01.html").read_text(encoding="utf-8")
+    second = (out / "issue-2026-11-08.html").read_text(encoding="utf-8")
+    assert "新機（1）" in first and "Foo 14 &lt;script&gt;" in first and "<script>" not in first
+    assert "下一期 2026-11-08" in first and "上一期 2026-11-01" in second
+    assert "BOE" in second and "不該出現" not in second and "不該出現" not in index
+    assert "javascript:" not in second and "Bad" in second
+    # 搜尋資料：全部期數都在；JSON 裡的 < 已轉義，不會提早結束 script
+    assert '"Acme Foo 14 \\u003cscript\\u003e"' in index and "BOE B16" in index
+    assert index.count("<script") == 2 and "</script><script>" in index
+    # 隱私：不讓搜尋引擎收錄、不載入任何外部檔案；只有出處連結指向外部
+    for html in (index, first, second):
+        assert 'name="robots" content="noindex,nofollow,noarchive"' in html
+        assert "default-src 'none'" in html and "src=\"http" not in html
+    assert "script-src 'sha256-" in index and "script-src 'none'" in first
+    assert safe_url(" https://a.b/c ") == "https://a.b/c" and safe_url("data:text/html,x") == ""
+
+
+def test_archive_cli_writes_only_to_output(tmp_path, monkeypatch):
+    from display_intel import __main__ as m
+    cfg = {"report": {"output_dir": str(tmp_path / "output"), "database": str(tmp_path / "x.sqlite")}}
+    monkeypatch.setattr(m, "load_config", lambda path: cfg)
+    assert m.main(["archive"]) == 0
+    assert (tmp_path / "output" / "archive" / "index.html").exists()
+    assert "還沒有寄出過的週報" in (tmp_path / "output" / "archive" / "index.html").read_text(encoding="utf-8")
+    assert m.main(["archive", "--out", str(tmp_path / "elsewhere")]) == 0
+    assert (tmp_path / "elsewhere" / "index.html").exists()

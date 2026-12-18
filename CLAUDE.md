@@ -29,6 +29,7 @@ health.py   週報「系統健康與資料查核」：運作（排程、來源�
 ihv.py      平台適配性：cpu/gpu 廠商推算、五項評比（✓/✗/?/—，未知不等於不支援）、平台 × 面板對照表
 panel_decode.py 面板型號前綴 → 面板廠與尺寸（標示「推算」）、面板廠名稱統一
 mailer.py   Gmail SMTP（應用程式密碼）
+archive.py  週報網頁存檔（`archive` 指令）：已寄出事件依 reported_at 的台灣日期分期，build_issue 與週報同規則（回溯、E、關注清單建檔不列），規格用目前資料庫最新紀錄；輸出 index.html（期數＋全期搜尋，資料放 application/json、< > & 轉義，CSP script-src 用 sha256）與 issue-日期.html（CSP script-src 'none'）；出處只收 http/https；noindex；只寫 output/archive 或 --out。**公開 repo：不得接到 Pages、Actions artifact 或寄信**（使用者 12/18 決定只給自己看，不做家人共用）
 __main__.py 總控：collect / report / run / check-sources / test-email / demo
 demo.py     虛構範例資料，不需金鑰即可產生報告
 ```
@@ -106,7 +107,8 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 社群只有 Reddit RSS；X、微博需付費 API 或第三方服務
 - 面板廠世代線尚未有獨立的能力檔案資料表（目前以 fab 事件記錄），每月對照表未實作
 - 爆料者命中率統計未實作
-- 圖表目前只有季度趨勢（Email 用表格畫 100% 堆疊橫條、Excel 原生圖表）；網頁版資料庫（GitHub Pages）未實作
+- 圖表目前只有季度趨勢（Email 用表格畫 100% 堆疊橫條、Excel 原生圖表）
+- 網頁版：只有本機的週報存檔（archive.py）；不做公開的 GitHub Pages，也不做家人共用（使用者 12/18：週報、投資、VideoManager 不考慮家人）
 - 價格只收文章寫出的上市起價；匯率為 config 中的概略值
 
 設計文件（完整 Schema、來源清單、路線圖）在使用者的 claude.ai「筆電顯示器情報 AI Agent 系統設計」文件中。
