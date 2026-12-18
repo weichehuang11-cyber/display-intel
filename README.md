@@ -324,7 +324,7 @@ Google 新聞大多只給標題和摘要，Tavily 可以抓到文章全文，解
 - 產生方式：在自己的電腦或 NAS 執行 `python -m display_intel archive`（NAS：`docker compose run --rm agent archive`），檔案寫到 `output/archive/`，用瀏覽器打開裡面的 `index.html` 就能看
 - **只在本機**：這個 repo 是公開的，所以存檔不放 GitHub Pages、不上傳成 Actions 檔案、不寄信；`output/` 已排除在 GitHub 之外。不要把 `output/archive/` 放到公開的網站或共用連結
 - 網頁本身不連任何外部網站（只有你點「出處」才會開原文），也告訴搜尋引擎不要收錄
-- 要讓家人用：放在只有家裡裝置連得到的地方（例如 NAS 透過 Tailscale 的私人網址），不要開公開網址。步驟由部署手冊補上
+- 只給你自己看：不做家人共用，也不開任何網址（12/18 決定）
 
 ## 進階：改在 NAS 執行（選用）
 
