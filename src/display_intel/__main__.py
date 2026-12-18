@@ -410,11 +410,25 @@ def cmd_demo(cfg: dict, args) -> int:
     return 0
 
 
+def cmd_archive(cfg: dict, args) -> int:
+    """週報網頁存檔：只寫到本機 output/archive（或 --out），不公開、不上傳、不寄信。"""
+    from .archive import build_archive
+    from .db import DB
+    db = DB(cfg["report"]["database"])
+    try:
+        out = build_archive(db, cfg, args.out)
+    finally:
+        db.close()
+    log.info("用瀏覽器打開 %s 就能看；這個資料夾不要放到公開的地方", (out / "index.html").resolve())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     p = argparse.ArgumentParser(prog="display_intel", description="筆電顯示器情報 agent")
-    p.add_argument("command", choices=["collect", "report", "run", "check-sources", "test-email", "demo", "doctor"])
+    p.add_argument("command", choices=["collect", "report", "run", "check-sources", "test-email", "demo", "doctor", "archive"])
     p.add_argument("--config", default=None)
+    p.add_argument("--out", default=None, help="archive：網頁存檔要寫到哪個資料夾（預設 output/archive）")
     p.add_argument("--dry-run", action="store_true", help="不寄信，只產生報告檔案")
     p.add_argument("--no-wait", action="store_true", help="不等到寄送時間，立刻寄出")
     p.add_argument("--skip-if-done", action="store_true", help="同一個蒐集日已完成同模式的蒐集就跳過（備援排程用）")
@@ -425,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(args.config)
     handler = {"collect": cmd_collect, "report": cmd_report, "run": cmd_run,
                "check-sources": cmd_check_sources, "test-email": cmd_test_email, "demo": cmd_demo,
-               "doctor": cmd_doctor}[args.command]
+               "doctor": cmd_doctor, "archive": cmd_archive}[args.command]
     return handler(cfg, args)
 
 

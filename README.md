@@ -317,6 +317,15 @@ Google 新聞大多只給標題和摘要，Tavily 可以抓到文章全文，解
 
 ---
 
+## 週報網頁存檔（只給自己看，不公開）
+
+把寄出過的每一期週報整理成一個小網站：首頁列出每一期，還能一次搜尋全部期數的品牌、機型、面板廠或技術（例如輸入 `ASUS OLED 120Hz`）。點進去是那一期的新機、規格更新、傳聞、平台、面板廠與產業動態，每一筆附原文出處。
+
+- 產生方式：在自己的電腦或 NAS 執行 `python -m display_intel archive`（NAS：`docker compose run --rm agent archive`），檔案寫到 `output/archive/`，用瀏覽器打開裡面的 `index.html` 就能看
+- **只在本機**：這個 repo 是公開的，所以存檔不放 GitHub Pages、不上傳成 Actions 檔案、不寄信；`output/` 已排除在 GitHub 之外。不要把 `output/archive/` 放到公開的網站或共用連結
+- 網頁本身不連任何外部網站（只有你點「出處」才會開原文），也告訴搜尋引擎不要收錄
+- 要讓家人用：放在只有家裡裝置連得到的地方（例如 NAS 透過 Tailscale 的私人網址），不要開公開網址。步驟由部署手冊補上
+
 ## 進階：改在 NAS 執行（選用）
 
 目前全部在 GitHub 執行，不需要 NAS。若之後想改在 NAS 執行（資料留在自己手上），需要 NAS 支援 Docker（Synology 叫 Container Manager，QNAP 叫 Container Station）。
@@ -345,6 +354,7 @@ python -m display_intel demo            # 用虛構資料產生範例報告，�
 python -m display_intel check-sources   # 測試來源連線
 python -m display_intel collect         # 蒐集＋萃取
 python -m display_intel report --dry-run
+python -m display_intel archive         # 週報網頁存檔到 output/archive（只在本機）
 python -m pytest -q
 ```
 
