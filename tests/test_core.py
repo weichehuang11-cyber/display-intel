@@ -988,7 +988,8 @@ def test_manual_corrections(tmp_path):
         verify.merge_panel(db, PanelSpec(brand="HP", model="OMEN 16 (16-k0000)", size_inch=16.1, res_w=res, res_h=res * 10 // 16,
                                          refresh_hz=165, pwm_hz=240, evidence=ev(size_inch=16.1, res_w=res, refresh_hz=165, pwm_hz=240)),
                            Confidence.C, art(url=f"https://m.com/{res}"), [])
-    cfg = {"corrections": [
+    (tmp_path / "corr").mkdir()  # 不讀 repo 的 corrections/ 資料夾，使用者放進去的更正檔不影響這個測試
+    cfg = {"corrections_dir": str(tmp_path / "corr"), "corrections": [
         {"brand": "hp", "model": "OMEN 16", "match": {"res_w": 2560}, "set": {"panel_maker": "boe", "pwm_hz": None, "refresh_hz": 240},
          "note": "供應鏈確認"},
         {"brand": "HP", "model": "不存在", "set": {"refresh_hz": 120}},
