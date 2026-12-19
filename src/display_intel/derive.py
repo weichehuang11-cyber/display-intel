@@ -319,6 +319,58 @@ def deal_page(url_or_title: Optional[str]) -> bool:
     return bool(DEAL_PAGE_RE.search(url_or_title or ""))
 
 
+# 12/19 查核 12/6 那期（DI-016）：62 筆「新機」裡約 45 筆不是本週新機。來源是零件頁、整新／二手、零售商品頁、
+# 社群貼文、促銷或選購文，或處理器、型號年份、上市時間明顯是舊款。這些來源只能證明「這款機型存在」，不能證明是新發表。
+_NOT_NEW_RETAIL = re.compile(
+    r"(?:^|\.)(?:amazon\.[a-z.]+|ebay\.[a-z.]+|walmart\.com|bestbuy\.com|newegg\.com|target\.com|aliexpress\.[a-z.]+|"
+    r"rakuten\.co\.jp|costco\.com|bhphotovideo\.com|microcenter\.com|pcliquidations\.com|blisscomputers\.net|"
+    r"cyglobaltech\.com|xoticpc\.com|woot\.com|backmarket\.[a-z.]+)$")
+_NOT_NEW_SOCIAL = re.compile(
+    r"(?:^|\.)(?:facebook\.com|instagram\.com|tiktok\.com|threads\.(?:net|com)|reddit\.com|youtube\.com|"
+    r"twitter\.com|pinterest\.com)$")  # x.com 不列：測試用的假網域，真的 X 連結也很少
+_NOT_NEW_PARTS = re.compile(r"replacement|screen assembly|display assembly|\blcd (?:panel|screen)s?\b|digitizer|"
+                            r"屏幕总成|液晶屏|螢幕總成|面板總成", re.I)
+_NOT_NEW_REFURB = re.compile(r"refurbish|\brenewed\b|pre[\s-]?owned|\bused\b|open[\s-]?box|二手|整新|翻新|中古|福利品", re.I)
+_NOT_NEW_GUIDE = re.compile(r"\bbest (?:\w+ ){0,3}laptops?\b|laptops? for every|gift guide|buy(?:ing|er'?s) guide|"
+                            r"\b(?:knocks?|takes?) \$?\d[\d,]* off\b|選購|导购|導購|推荐|推薦", re.I)
+_OLD_CPU = re.compile(r"\b(?:[2-9]|1[0-3])th[\s-]?gen|\bi[3579][\s-](?:[2-9]\d{3}|1[0-3]\d{3})[a-z]{0,2}\b|"
+                      r"酷睿.{0,3}(?:1[0-3]|[2-9])代|\bryzen\s*[3579]\s*(?:pro\s*)?[1-7]\d{3}[a-z]{0,2}\b", re.I)
+
+
+def _host(url: Optional[str]) -> str:
+    from urllib.parse import urlsplit
+    h = urlsplit(url or "").netloc.lower()
+    return h[4:] if h.startswith("www.") else h
+
+
+def not_new_reason(spec: PanelSpec, url: Optional[str], title: Optional[str], today) -> Optional[str]:
+    """這筆「新機」其實不是本期新發表的原因；看不出問題回傳 None。
+
+    url／title 是建立這筆紀錄的文章；today 是報告日期（datetime 或 date）。
+    """
+    text = f"{url or ''} {title or ''}"
+    host = _host(url)
+    if _NOT_NEW_PARTS.search(text):
+        return "零件或替換螢幕商品頁"
+    if _NOT_NEW_REFURB.search(text):
+        return "整新或二手商品"
+    if _NOT_NEW_RETAIL.search(host):
+        return "零售商品頁，看不出發表時間"
+    if _NOT_NEW_SOCIAL.search(host):
+        return "社群貼文，看不出發表時間"
+    if deal_page(url) or deal_page(title) or _NOT_NEW_GUIDE.search(text):
+        return "促銷或選購文章"
+    if _OLD_CPU.search(spec.cpu_platform or ""):
+        return f"舊世代處理器（{spec.cpu_platform}）"
+    for y in re.findall(r"(?<!\d)(20[12]\d)(?!\d)", spec.model or ""):
+        if int(y) < today.year - 1 or (int(y) == today.year - 1 and today.month >= 6):
+            return f"型號年份 {y}"
+    m = re.match(r"(20\d\d)(?:-(\d\d))?", spec.launch_period or "")
+    if m and (today.year * 12 + today.month) - (int(m[1]) * 12 + int(m[2] or 12)) > 6:
+        return f"上市時間 {spec.launch_period}"
+    return None
+
+
 def clean_price(spec: PanelSpec) -> tuple[PanelSpec, list[str]]:
     """統一幣別；認不得幣別或換算後不合理（低於 US$150 或高於 US$10,000）就移除價格。"""
     if not spec.price:

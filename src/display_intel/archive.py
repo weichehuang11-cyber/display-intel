@@ -78,10 +78,12 @@ def build_issue(db: DB, events: list[dict]) -> dict:
         if e["kind"] == "new" and e["payload"].get("tag") == "watch":
             g["watch_seed"] = True  # 關注清單主動建檔的既有機型，週報不算新機，這裡也一樣
         g["changes"].update(e["payload"].get("changes") or {})
+    sent = [datetime.fromisoformat(e["reported_at"]) for e in events if e.get("reported_at")]
+    report.mark_not_new(db, grouped, max(sent) if sent else datetime.now(TZ))  # 與週報同規則（DI-016）
     sections = {k: [] for k, _ in SECTIONS}
     for g in grouped.values():
         rec = g["rec"]
-        if g["skip"] or rec.confidence == Confidence.E or (g["kind"] == "new" and g["watch_seed"]):
+        if g["skip"] or rec.confidence == Confidence.E or (g["kind"] == "new" and (g["watch_seed"] or g.get("not_new"))):
             continue
         kind = "rumor" if rec.confidence == Confidence.D and g["kind"] != "rumor_confirmed" else g["kind"]
         c = report.panel_card(rec, g["changes"] if kind != "new" else None)

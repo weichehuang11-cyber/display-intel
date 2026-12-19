@@ -2112,3 +2112,58 @@ def test_archive_cli_writes_only_to_output(tmp_path, monkeypatch):
     assert "還沒有寄出過的週報" in (tmp_path / "output" / "archive" / "index.html").read_text(encoding="utf-8")
     assert m.main(["archive", "--out", str(tmp_path / "elsewhere")]) == 0
     assert (tmp_path / "elsewhere" / "index.html").exists()
+
+
+def test_not_new_reason_from_1206_audit():
+    """DI-016（12/19 查核 12/6 那期）：零件頁、整新、零售頁、社群、促銷／選購文、舊處理器、舊型號年份不算本期新機。"""
+    today = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    s = lambda **kw: PanelSpec(brand=kw.pop("brand", "X"), model=kw.pop("model", "Y"), **kw)
+    nr = derive.not_new_reason
+    # 這幾種是 12/6 實際誤列的來源
+    assert "零件" in nr(s(), "https://blisscomputers.net/p/lp154wp1", "Lg PHILIPS Lp154wp1 REPLACEMENT LAPTOP LCD Screen", today)
+    assert "零件" in nr(s(), "https://cyglobaltech.com/x", "Dell 14″ FHD Laptop LCD Screen – Latitude 5400", today)
+    assert "整新" in nr(s(), "https://shop.example.com/x", "Dell Latitude 7420 Refurbished", today)
+    assert "零售" in nr(s(), "https://us.amazon.com/dp/B0", "Lenovo Legion 9i Gen 10 18\" Gaming Laptop", today)
+    assert "零售" in nr(s(), "https://www.ebay.com/b/x", "25+ Samsung Laptop Screens for sale", today)
+    assert "社群" in nr(s(), "https://www.instagram.com/p/x", "ASUS ZENBOOK 14 UX3405C", today)
+    assert "社群" in nr(s(), "https://www.facebook.com/x", "LENOVO LOQ 15IRH8 GAMING LAPTOP", today)
+    assert "促銷" in nr(s(), "https://www.pcgamer.com/x", "Amazon has slashed a $300 off Apple's MacBook Air", today)
+    assert "促銷" in nr(s(), "https://the-gadgeteer.com/x", "5 Hard-Core Gaming Laptops for Every Budget", today)
+    assert "促銷" in nr(s(), "https://www.sohu.com/a/1", "8000元以内的笔记本有哪些推荐？三款高品质机型横评", today)
+    assert "處理器" in nr(s(cpu_platform="Intel i7-10750H"), "https://www.razer.com/x", "The Razer Blade 15", today)
+    assert "處理器" in nr(s(cpu_platform="13th Gen Intel Core i7 / i5"), "https://psref.lenovo.com/x", "Yoga 7i", today)
+    assert "年份" in nr(s(model="Blade 15 (2022)"), "https://www.razer.com/x", "Razer Blade 15", today)
+    assert "上市" in nr(s(launch_period="2025-08"), "https://www.notebookcheck.net/x", "review", today)
+    # 真正的本週新機不能被擋（12/6 查核確認的幾筆）
+    assert nr(s(cpu_platform="酷睿 7 350"), "https://www.ithome.com/1/034/661.htm",
+              "7999 元：联想 ThinkBook 14 AI 办公本开启预约，酷睿 7 350 处理器", today) is None
+    assert nr(s(model="无界16S 2026"), "https://news.mydrivers.com/1/1.htm",
+              "性价比大屏本！机械革命无界16S 2026上市 补贴后3994元起", today) is None
+    assert nr(s(model="InfinityBook Pro 14 Gen11", launch_period="2026-12"), "https://linuxiac.com/x",
+              "TUXEDO InfinityBook Pro 14 Gen11 Linux Laptop Debuts", today) is None
+    assert nr(s(cpu_platform="Intel Core Ultra 9 285H"), "https://www.notebookcheck.net/x", "laptop review", today) is None
+    assert nr(s(cpu_platform="AMD Ryzen 9 8940HX"), "https://example.com/x", "launch", today) is None
+
+
+def test_report_skips_not_new(tmp_path):
+    """DI-016：建立紀錄的文章是零件頁的「新機」不進本期新機，也不算進主旨的新機數；真正新機照列。"""
+    from display_intel import report
+    db = DB(tmp_path / "n.sqlite")
+    ev = lambda **kw: {k: str(v) for k, v in kw.items()}
+    good = art(title="Brand A launches Fresh 14", url="https://news.example.com/fresh-14")
+    parts = art(title="Old 15 REPLACEMENT LAPTOP LCD Screen", url="https://blisscomputers.net/old-15")
+    events = []
+    for a, model in ((good, "Fresh 14"), (parts, "Old 15")):
+        db.add_article(a.url, a.title, a.source)
+        e = verify.merge_panel(db, PanelSpec(brand="Acme", model=model, size_inch=14, evidence=ev(size_inch=14)),
+                               Confidence.C, a, [])
+        events.append({"category": "panel", "kind": e.kind, "payload": e.model_dump(mode="json"),
+                       "confidence": "C", "source_url": a.url, "source_name": a.source})
+    grouped = {}
+    for e in events:
+        rec = report._current_record(db, e)
+        grouped[rec.key] = {"rec": rec, "kind": e["kind"], "changes": {}, "watch_seed": False, "backfill": False}
+    out = report.mark_not_new(db, grouped, datetime(2026, 12, 6, tzinfo=timezone.utc))
+    assert [o["model"] for o in out] == ["Old 15"] and "零件" in out[0]["reason"]
+    kept = [g["rec"].spec.model for g in grouped.values() if not g.get("not_new")]
+    assert kept == ["Fresh 14"]
