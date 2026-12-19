@@ -100,6 +100,13 @@ python -m display_intel demo # 產生 output/report-日期.html
 - `derive.non_laptop_reason`：面板廠自己的產品（PANEL_MAKER_BRANDS）、螢幕擴展器、monitor 文章裡被標成 AIO 的螢幕不收
 - 新規則要同時寫「新資料」（extract／derive）與「舊資料」（verify.recheck_*）兩處
 
+## 12/19 查核 12/6 那期後加入（DI-016）
+
+- `derive.not_new_reason`：建立紀錄的文章是零件／替換螢幕頁、整新或二手、零售商品頁（Amazon、eBay、Walmart 等）、社群貼文、促銷或選購文，或處理器（Intel 13 代以前、Ryzen 7000 以前）、型號年份、`launch_period` 明顯是舊款 → 不算本期新機
+- `report.mark_not_new`：出報告時判斷（新舊資料一樣適用），符合的新機事件不列進「新機」、不算主旨與數字卡片的新機數，原因放在 `ctx["not_new"]` 並寫 log；`archive.build_issue` 用同一規則
+- 這些來源只能證明機型存在，不能證明是新發表；之後真正的新聞報導會以「規格更新」出現
+- 評測文（例如 Notebookcheck 評測一年前上市的機型）目前看不出發表時間，還會被當新機；要靠發表日期原文依據（待辦）
+
 ## 已知限制與待辦
 
 - 同款機型合併：`verify.compatible` 以品牌＋正規化機型＋相容的尺寸/解析度/面板技術判斷，每次 ingest 後執行 `consolidate`

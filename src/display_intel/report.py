@@ -159,6 +159,31 @@ def _current_record(db: DB, ev: dict) -> PanelRecord:
     return rec or PanelRecord.model_validate(snap)
 
 
+def article_title(db: DB, url: str | None) -> str | None:
+    if not url:
+        return None
+    row = db.conn.execute("SELECT title FROM articles WHERE url = ?", (url,)).fetchone()
+    return row[0] if row else None
+
+
+def mark_not_new(db: DB, grouped: dict[str, dict], today) -> list[dict]:
+    """DI-016：建立紀錄的文章看不出是新發表（零件頁、整新、零售頁、社群、促銷／選購文、舊處理器等）的「新機」
+    不列進本期新機，在 g["not_new"] 記原因。每次出報告都重新判斷，所以新舊資料一樣適用。回傳被排除的清單（給 log）。"""
+    from .derive import not_new_reason
+    out = []
+    for g in grouped.values():
+        if g["kind"] != "new" or g.get("watch_seed"):
+            continue
+        rec = g["rec"]
+        why = not_new_reason(rec.spec, rec.source_url, article_title(db, rec.source_url), today)
+        if why:
+            g["not_new"] = why
+            out.append({"brand": rec.spec.brand, "model": rec.spec.model, "reason": why, "source_url": rec.source_url})
+    if out:
+        log.info("不算本期新機：%d 筆（零件頁、整新、零售頁、社群、促銷或舊款）", len(out))
+    return out
+
+
 def panel_card(rec: PanelRecord, changes: dict | None = None, tags: list[str] | None = None) -> dict:
     s = rec.spec
     if s.size_inch and rec.size_corrected:
@@ -308,12 +333,13 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
         if e["kind"] == "new" and e["payload"].get("tag") == "watch":
             g["watch_seed"] = True  # 關注清單主動建檔的既有機型，不算本期新機
         g["changes"].update(e["payload"].get("changes") or {})
+    not_new = mark_not_new(db, grouped, today)
     backfilled = sum(1 for g in grouped.values() if g["backfill"])
     grouped = {k: g for k, g in grouped.items() if not g["backfill"]}
     all_records = db.all_panels()
     grouped = {k: g for k, g in grouped.items() if g["rec"].confidence != Confidence.E}  # 待確認（例如不是筆電）不列入
     period_new = [{"rec": g["rec"]} for g in grouped.values()
-                  if g["kind"] == "new" and not g["watch_seed"] and g["rec"].confidence != Confidence.D]
+                  if g["kind"] == "new" and not g["watch_seed"] and not g.get("not_new") and g["rec"].confidence != Confidence.D]
     standout_lines, tags = analytics.standouts(period_new, all_records, period_start)
 
     def card(g):
@@ -321,7 +347,8 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
 
     by_name = lambda c: (c["brand"].lower(), c["model"].lower())
     is_rumor = lambda g: g["rec"].confidence == Confidence.D
-    new_panels = sorted((card(g) for g in grouped.values() if g["kind"] == "new" and not g["watch_seed"] and not is_rumor(g)), key=by_name)
+    new_panels = sorted((card(g) for g in grouped.values()
+                         if g["kind"] == "new" and not g["watch_seed"] and not g.get("not_new") and not is_rumor(g)), key=by_name)
     updates = sorted((card(g) for g in grouped.values() if g["kind"] == "updated" and not is_rumor(g)), key=by_name)
     confirmed = sorted((card(g) for g in grouped.values() if g["kind"] == "rumor_confirmed"), key=by_name)
     rumor_panels = sorted((card(g) for g in grouped.values() if is_rumor(g)), key=by_name)
@@ -349,7 +376,7 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
 
     ctx = {
         "date": today.strftime("%Y-%m-%d"), "weekday": "一二三四五六日"[today.weekday()],
-        "new_panels": new_panels, "updates": updates, "confirmed": confirmed,
+        "new_panels": new_panels, "updates": updates, "confirmed": confirmed, "not_new": not_new,
         "rumor_panels": rumor_panels,
         "platform": [r for r in platform_rows if not r["rumor"]],
         "platform_rumors": [r for r in platform_rows if r["rumor"]],
