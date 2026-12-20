@@ -35,7 +35,7 @@ cd /volume1/homes/display-intel/repo/nas/web && sudo sh setup.sh
 
 - ✅ 最後一行是 `✅ 網頁服務在 http://127.0.0.1:8792（版本：{"version": "1.0.0", "commit": ...}）`。
 - ↩ `cd /volume1/homes/display-intel/repo/nas/web && sudo docker compose down`；要連密碼一起刪再加 `sudo rm -rf /volume1/homes/display-intel/web-state`。
-- ⚠️ 失敗時看紀錄：`sudo docker logs --tail 50 display-intel-web`。
+- ⚠️ 失敗時看紀錄：`sudo docker logs --tail 50 display-intel-web`。說「8792 已經被別的程式用了」就停下來，把它印的指令結果給 Claude。
 
 ## 3. 開 Tailscale 8447【NAS SSH】
 

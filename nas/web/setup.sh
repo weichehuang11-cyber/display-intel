@@ -31,6 +31,13 @@ else
   echo "✅ 已有 $STATE/.env，沒改"
 fi
 cd "$HERE"
+# 本機 8792 被別的程式佔走就停下來（小手畫畫曾遇到 8088 被 DSM 自己的 nginx 佔用）
+if ! "$DOCKER" ps --format '{{.Names}}' | grep -qx display-intel-web; then
+  if python3 -c "import socket,sys;s=socket.socket();sys.exit(0 if s.connect_ex(('127.0.0.1',8792))==0 else 1)" 2>/dev/null; then
+    echo "❌ 本機 8792 已經被別的程式用了，沒有啟動。把 sudo netstat -tlnp | grep 8792 的結果給 Claude"
+    exit 1
+  fi
+fi
 "$DOCKER" compose up -d --build
 echo "等網頁服務起來（第一次約 1～3 分鐘）…"
 i=0
