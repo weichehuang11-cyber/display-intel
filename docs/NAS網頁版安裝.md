@@ -19,10 +19,10 @@
 sudo mkdir -p /volume1/homes/display-intel
 ```
 ```
-sudo git clone https://github.com/weichehuang11-cyber/display-intel.git /volume1/homes/display-intel/repo
+sudo git clone --depth 1 https://github.com/weichehuang11-cyber/display-intel.git /volume1/homes/display-intel/repo
 ```
 
-- ✅ `sudo ls /volume1/homes/display-intel/repo/nas/web` 看得到 `setup.sh`、`docker-compose.yml`。
+- ✅ `sudo ls /volume1/homes/display-intel/repo/nas/web` 看得到 `setup.sh`、`docker-compose.yml`。`--depth 1` 只抓最新一版，不抓 16MB 資料庫的全部歷史。
 - ↩ `sudo rm -rf /volume1/homes/display-intel`（還沒放任何資料）。
 
 ## 2. 安裝並設定密碼【NAS SSH】
@@ -31,7 +31,7 @@ sudo git clone https://github.com/weichehuang11-cyber/display-intel.git /volume1
 cd /volume1/homes/display-intel/repo/nas/web && sudo sh setup.sh
 ```
 
-會請你輸入兩次登入密碼（至少 10 個字，畫面不顯示），然後建映像檔、啟動容器，第一次約 3～5 分鐘。
+會請你輸入兩次登入密碼（至少 10 個字，畫面不顯示），然後建映像檔、啟動容器、裝 Python 套件，第一次約 3～5 分鐘。
 
 - ✅ 最後一行是 `✅ 網頁服務在 http://127.0.0.1:8792（版本：{"version": "1.0.0", "commit": ...}）`。
 - ↩ `cd /volume1/homes/display-intel/repo/nas/web && sudo docker compose down`；要連密碼一起刪再加 `sudo rm -rf /volume1/homes/display-intel/web-state`。
@@ -115,7 +115,7 @@ cd /volume1/homes/display-intel/repo/nas/web && sudo sh set-token.sh
 - 自動：每 2 小時從 GitHub 拉一次程式和資料；NAS 開機也會先拉一次。
 - 一鍵：網頁版最下面「狀態與更新」→「立即更新」，或 NAS 維運頁按「更新」。
 - 手動：`sudo docker exec display-intel-web python -m display_intel web-update`。
-- 改了 `Dockerfile` 才需要重 build：`cd /volume1/homes/display-intel/repo/nas/web && sudo docker compose up -d --build`。
+- 只有 `nas/web/Dockerfile` 改了才需要重 build（套件更新不用）：`cd /volume1/homes/display-intel/repo/nas/web && sudo docker compose up -d --build`。
 
 ## 退回上一版
 

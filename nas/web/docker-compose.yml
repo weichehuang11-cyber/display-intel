@@ -5,9 +5,7 @@
 # 只綁 127.0.0.1:8792，外面要走 Tailscale：sudo tailscale serve --bg --https=8447 http://127.0.0.1:8792
 services:
   web:
-    build:
-      context: ../..
-      dockerfile: nas/web/Dockerfile
+    build: .
     image: display-intel-web
     container_name: display-intel-web
     restart: unless-stopped
