@@ -1,0 +1,1038 @@
+"""NAS 網頁版（`web` 指令）：只有 Freddy 連得到的周報查找網站。
+
+- 資料：NAS 上的 repo 複本（公開 repo，不用權杖）每隔幾小時 git 拉一次；蒐集和週報照舊在 GitHub Actions 跑。
+- 頁面：首頁（最新一期、週報通知）、查找（機型篩選、全文）、歷期週報、分析、「我沒看過的」、更正。
+- 更正：在機型頁填，存在 NAS（web-state/corrections），網頁馬上套用；選「送到 GitHub」才會以
+  CSV 檔 commit 到 corrections/（公開 repo），下次蒐集與週報就生效，網路新聞不能覆蓋。
+- 已看紀錄存在 NAS（web-state/seen.json），不上傳。
+- 登入：.env 的 WEB_PASSWORD；連錯 5 次鎖 10 分鐘；cookie 只給同網站、JS 讀不到。
+- 不接 GitHub Pages、不寄信、不載入外部檔案；只有「出處」連結指向原文網站。
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import csv
+import fcntl
+import hashlib
+import hmac
+import io
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, urlsplit
+from zoneinfo import ZoneInfo
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from . import analytics, archive, corrections, report
+from .config import ROOT
+from .db import DB
+from .schema import Confidence, PanelRecord
+
+log = logging.getLogger(__name__)
+
+WEB_VERSION = "1.0.0"
+TZ = ZoneInfo("Asia/Taipei")
+HERE = Path(__file__).resolve().parent
+STATIC = HERE / "web_static"
+SESSION_DAYS = 30
+LOCK_FAILS, LOCK_MINUTES = 5, 10
+CODE_PATHS = ("src/", "requirements.txt", "nas/web/")
+EDIT_FIELDS = [(h, f) for h, f in corrections.SHEET_COLUMNS
+               if f not in ("brand", "model", "match_size", "match_res", "exclude", "note")]
+_BAD_LEAD = ("=", "+", "@", "\t", "\r")
+
+
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def tw(dt: datetime | str | None, fmt: str = "%Y-%m-%d %H:%M") -> str:
+    if not dt:
+        return ""
+    if isinstance(dt, str):
+        try:
+            dt = datetime.fromisoformat(dt)
+        except ValueError:
+            return dt
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(TZ).strftime(fmt)
+
+
+# ---------------------------------------------------------------- 設定與狀態檔
+
+
+@dataclass
+class Settings:
+    repo_dir: Path = ROOT
+    state_dir: Path = ROOT / "web-state"
+    password: str = ""
+    host: str = "127.0.0.1"
+    port: int = 8792
+    cookie_secure: bool = True
+    sync_hours: float = 2.0
+    git_sync: bool = False
+    github_token: str = ""
+    github_repo: str = "weichehuang11-cyber/display-intel"
+    web_url: str = ""
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        e = os.environ.get
+        repo = Path(e("DI_REPO_DIR") or ROOT)
+        return cls(
+            repo_dir=repo,
+            state_dir=Path(e("DI_STATE_DIR") or (repo / "web-state")),
+            password=(e("WEB_PASSWORD") or "").strip(),
+            host=e("WEB_HOST") or "127.0.0.1",
+            port=int(e("WEB_PORT") or 8792),
+            cookie_secure=(e("WEB_COOKIE_SECURE") or "1") != "0",
+            sync_hours=float(e("WEB_SYNC_HOURS") or 2),
+            git_sync=(e("WEB_GIT_SYNC") or "0") == "1",
+            github_token=(e("WEB_GITHUB_TOKEN") or "").strip(),
+            github_repo=e("WEB_GITHUB_REPO") or "weichehuang11-cyber/display-intel",
+            web_url=(e("WEB_URL") or "").strip(),
+        )
+
+
+def _read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _write_json(path: Path, obj, mode: int = 0o600):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+class State:
+    """NAS 上的狀態檔（不進 git）：已看紀錄、登入、更正、同步結果。"""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.lock = threading.RLock()
+        (root / "corrections").mkdir(parents=True, exist_ok=True)
+
+    # 已看紀錄 ---------------------------------------------------------
+    @property
+    def seen_path(self) -> Path:
+        return self.root / "seen.json"
+
+    def seen(self) -> dict:
+        with self.lock:
+            s = _read_json(self.seen_path, None)
+            if not s:
+                # 第一次開：一週前以前的東西都當作看過，只列最近的
+                s = {"baseline": (now_utc() - timedelta(days=7)).isoformat(), "items": {}}
+                _write_json(self.seen_path, s)
+            s.setdefault("items", {})
+            return s
+
+    def mark_seen(self, items: dict[str, object]):
+        """items：key → 當時的數值（沒有數值用 None）。"""
+        if not items:
+            return
+        with self.lock:
+            s = self.seen()
+            at = now_utc().isoformat()
+            for k, v in items.items():
+                s["items"][str(k)[:300]] = {"at": at, "v": v}
+            if len(s["items"]) > 20000:  # 太舊的刪掉，檔案不會一直長大
+                keep = sorted(s["items"].items(), key=lambda kv: kv[1].get("at", ""))[-15000:]
+                s["items"] = dict(keep)
+            _write_json(self.seen_path, s)
+
+    # 更正 -------------------------------------------------------------
+    @property
+    def pending_path(self) -> Path:
+        return self.root / "corrections" / "pending.json"
+
+    def pending(self) -> list[dict]:
+        with self.lock:
+            return _read_json(self.pending_path, [])
+
+    def save_pending(self, rows: list[dict]):
+        with self.lock:
+            _write_json(self.pending_path, rows)
+
+    # 同步 -------------------------------------------------------------
+    def sync_info(self) -> dict:
+        return _read_json(self.root / "sync.json", {})
+
+    def save_sync(self, info: dict):
+        _write_json(self.root / "sync.json", info, mode=0o644)
+
+
+# ---------------------------------------------------------------- 登入
+
+
+class Auth:
+    def __init__(self, password: str, state: State, secure: bool):
+        self._pw = hashlib.sha256(password.encode("utf-8")).digest()
+        self.state = state
+        self.secure = secure
+        self.fails: list[float] = []
+        self.locked_until = 0.0
+        self.lock = threading.Lock()
+
+    @property
+    def path(self) -> Path:
+        return self.state.root / "sessions.json"
+
+    def _sessions(self) -> dict:
+        data = _read_json(self.path, {})
+        now = now_utc().isoformat()
+        return {k: v for k, v in data.items() if v > now}
+
+    def login(self, password: str) -> tuple[str | None, str]:
+        with self.lock:
+            t = time.time()
+            if t < self.locked_until:
+                return None, f"連錯太多次，請 {int((self.locked_until - t) // 60) + 1} 分鐘後再試"
+            ok = hmac.compare_digest(hashlib.sha256((password or "").encode("utf-8")).digest(), self._pw)
+            if not ok:
+                self.fails = [f for f in self.fails if t - f < LOCK_MINUTES * 60] + [t]
+                if len(self.fails) >= LOCK_FAILS:
+                    self.locked_until = t + LOCK_MINUTES * 60
+                    self.fails = []
+                    return None, f"連錯 {LOCK_FAILS} 次，鎖 {LOCK_MINUTES} 分鐘"
+                return None, "密碼不對"
+            self.fails = []
+            token = secrets.token_urlsafe(32)
+            s = self._sessions()
+            s[hashlib.sha256(token.encode()).hexdigest()] = (now_utc() + timedelta(days=SESSION_DAYS)).isoformat()
+            _write_json(self.path, s)
+            return token, ""
+
+    def check(self, cookie_header: str | None) -> bool:
+        tok = _cookie(cookie_header, "di_s")
+        if not tok:
+            return False
+        return hashlib.sha256(tok.encode()).hexdigest() in self._sessions()
+
+    def logout(self, cookie_header: str | None):
+        tok = _cookie(cookie_header, "di_s")
+        if not tok:
+            return
+        with self.lock:
+            s = self._sessions()
+            s.pop(hashlib.sha256(tok.encode()).hexdigest(), None)
+            _write_json(self.path, s)
+
+    def cookie(self, token: str, max_age: int = SESSION_DAYS * 86400) -> str:
+        return (f"di_s={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict"
+                + ("; Secure" if self.secure else ""))
+
+
+def _cookie(header: str | None, name: str) -> str | None:
+    for part in (header or "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == name and v:
+            return v
+    return None
+
+
+# ---------------------------------------------------------------- git 同步
+
+
+def _git(repo: Path, *args, timeout: int = 300) -> tuple[int, str]:
+    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=timeout)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def git_head(repo: Path) -> str:
+    code, out = _git(repo, "rev-parse", "--short=7", "HEAD", timeout=20)
+    return out if code == 0 and re.fullmatch(r"[0-9a-f]{7,40}", out) else ""
+
+
+def git_sync(repo: Path, state_root: Path) -> dict:
+    """從 GitHub 拉最新 main（公開 repo，不用權杖）。回傳 changed / code_changed / files / error。"""
+    state_root.mkdir(parents=True, exist_ok=True)
+    with open(state_root / ".git.lock", "w") as lockf:
+        fcntl.flock(lockf, fcntl.LOCK_EX)
+        before = git_head(repo)
+        code, out = _git(repo, "fetch", "--depth", "1", "origin", "main")
+        if code != 0:
+            return {"changed": False, "code_changed": False, "error": "git fetch 失敗：" + out[-300:], "commit": before}
+        code, remote = _git(repo, "rev-parse", "--short=7", "FETCH_HEAD", timeout=20)
+        if code != 0 or remote == before:
+            return {"changed": False, "code_changed": False, "commit": before, "error": "" if code == 0 else remote}
+        code, names = _git(repo, "diff", "--name-only", "HEAD", "FETCH_HEAD", timeout=60)
+        files = names.splitlines() if code == 0 else []
+        code, out = _git(repo, "reset", "--hard", "FETCH_HEAD")
+        if code != 0:
+            return {"changed": False, "code_changed": False, "error": "git reset 失敗：" + out[-300:], "commit": before}
+        _git(repo, "reflog", "expire", "--expire=now", "--all", timeout=60)
+        _git(repo, "gc", "--prune=now", "--quiet", timeout=600)  # 只留最新一版，資料夾不會越來越大
+        code_changed = (not files) or any(f.startswith(CODE_PATHS) for f in files)
+        return {"changed": True, "code_changed": code_changed, "files": files[:50], "commit": git_head(repo),
+                "before": before, "error": ""}
+
+
+# ---------------------------------------------------------------- 快照（每次同步或更正後重建）
+
+
+def _num(v):
+    return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else (v or "")
+
+
+def _price_usd(rec: PanelRecord):
+    try:
+        v = analytics.rec_price_usd(rec)
+        return round(v) if v else None
+    except Exception:
+        return None
+
+
+def model_row(rec: PanelRecord) -> dict:
+    s = rec.spec
+    size = s.size_inch or rec.size_inferred
+    known, total = analytics.completeness(rec)
+    return {
+        "k": rec.key, "b": s.brand or "", "m": s.model or "", "sz": size or None,
+        "t": s.panel_tech or "", "r": f"{s.res_w}×{s.res_h}" if s.res_w and s.res_h else (rec.res_inferred or ""),
+        "rw": s.res_w or 0, "hz": s.refresh_hz or None, "sdr": s.sdr_nits or None, "p3": s.dci_p3_pct or None,
+        "mk": rec.maker or "", "pm": s.panel_model or "", "tc": "是" if s.touch is True else ("否" if s.touch is False else ""),
+        "usd": _price_usd(rec), "c": rec.confidence.value, "cpu": s.cpu_platform or "", "gpu": s.gpu or "",
+        "fs": tw(rec.first_seen, "%Y-%m-%d"), "lu": tw(rec.last_updated, "%Y-%m-%d"),
+        "q": analytics.quarter_of(rec) or "", "done": round(known / total * 100) if total else 0,
+        "manual": any(fs.kind == "manual" for fs in rec.field_sources.values()),
+        "x": " ".join(str(x) for x in [s.brand, s.model, s.panel_tech, s.panel_maker, rec.maker, s.panel_model,
+                                       s.display_marketing_name, s.cpu_platform, s.gpu, s.surface, s.backplane,
+                                       " ".join(s.certifications or []), " ".join(s.vrr_tech or []),
+                                       " ".join(s.low_power_tech or []), " ".join(s.display_power_tech or [])] if x),
+    }
+
+
+def field_rows(rec: PanelRecord) -> list[dict]:
+    """機型頁：每個有值的欄位＋出處。"""
+    s = rec.spec.model_dump()
+    out = []
+    for f, label in report.FIELD_LABELS.items():
+        v = s.get(f)
+        if v in (None, "", []) or f in ("brand", "model"):
+            continue
+        if isinstance(v, bool):
+            v = "是" if v else "否"
+        elif isinstance(v, list):
+            v = "、".join(map(str, v))
+        src = rec.source_of(f)
+        out.append({"f": f, "label": label, "v": _num(v), "src": src.label, "url": archive.safe_url(src.url),
+                    "manual": src.kind == "manual", "evidence": (rec.spec.evidence or {}).get(f, "")[:300],
+                    "corroborated": "、".join(rec.corroborated.get(f, []))})
+    return out
+
+
+def edit_values(rec: PanelRecord) -> dict:
+    s = rec.spec
+    out = {}
+    for _, f in EDIT_FIELDS:
+        if f == "res":
+            v = f"{s.res_w}x{s.res_h}" if s.res_w and s.res_h else ""
+        elif f == "touch":
+            v = "是" if s.touch is True else ("否" if s.touch is False else "")
+        else:
+            v = getattr(s, f, None)
+            v = _num(v) if v is not None else ""
+        out[f] = str(v)
+    return out
+
+
+def _signal(key, kind, title, detail, link, v=None, thr=None) -> dict:
+    return {"key": key, "kind": kind, "title": title, "detail": detail, "link": link, "v": v, "thr": thr}
+
+
+def build_signals(records: list[PanelRecord], an: dict, now: datetime) -> list[dict]:
+    """「我沒看過的」趨勢訊號。key 固定、v 是數值；數值變動超過 thr 時又算沒看過。"""
+    sig = []
+    week = now.astimezone(TZ).strftime("%G-W%V")
+    qt = an.get("qt") or {}
+    quarters = qt.get("quarters") or []
+    models = qt.get("models") or {}
+    if len(quarters) >= 2 and models.get(quarters[-1], 0) >= 20 and models.get(quarters[-2], 0) >= 20:
+        q1, q2 = quarters[-2], quarters[-1]  # 兩季都至少 20 款才算（款數少的季變化只是雜訊）
+        for d in qt.get("dims") or []:
+            for b, pp in (d.get("shift") or {}).items():
+                if pp is not None and abs(pp) >= 8:
+                    sig.append(_signal(f"qt:{d['name']}:{b}:{q2}", "季度趨勢",
+                                       f"{d['name']}：「{b}」{q2} 比 {q1} {'+' if pp > 0 else ''}{pp} 個百分點",
+                                       f"{q2} {qt['models'].get(q2, 0)} 款、{q1} {qt['models'].get(q1, 0)} 款（統一口徑）",
+                                       "/analysis#qt", pp, 5))
+    for t in an.get("tech") or []:
+        try:
+            cur, base = int(str(t["share"]).rstrip("%")), int(str(t["base_share"]).rstrip("%"))
+        except (KeyError, ValueError):
+            continue
+        if t.get("count", 0) >= 3 and abs(cur - base) >= 10:
+            sig.append(_signal(f"tech:{t['feature']}:{week}", "技術提及率",
+                               f"{t['feature']} 本週 {cur}%，前 30 天 {base}%", t.get("desc", ""), "/analysis#tech",
+                               cur - base, 10))
+    for w in an.get("wow") or []:
+        if w.get("arrow") in ("▲", "▼"):
+            sig.append(_signal(f"wow:{w['metric']}:{week}", "週對週", f"{w['metric']} {w['arrow']} {w['delta']}",
+                               f"本週 {w['now']}、上週 {w['prev']}", "/analysis#wow", None))
+    first: dict[tuple, datetime] = {}
+    for r in records:
+        if r.confidence == Confidence.E or not r.maker or not r.spec.brand:
+            continue
+        k = (r.spec.brand, r.maker)
+        if k not in first or r.first_seen < first[k]:
+            first[k] = r.first_seen
+    for (b, m), at in first.items():
+        if now - at <= timedelta(days=30):
+            sig.append(_signal(f"bm:{b}:{m}", "品牌 × 面板廠", f"第一次看到 {b} 用 {m} 的面板",
+                               f"最早出現 {tw(at, '%Y-%m-%d')}", "/search?q=" + quote(f"{b} {m}"), None))
+    for t in sorted(an.get("cross_tables") or [], key=lambda t: -(t.get("v") or 0))[:10]:
+        if (t.get("v") or 0) >= 0.3 and not t.get("insufficient"):
+            sig.append(_signal(f"cross:{t['title']}", "交叉分析", f"{t['title']}（關聯 {t['v']:.2f}）", t.get("finding") or "",
+                               f"/analysis/cross?t={quote(t['title'])}", round(t["v"], 2), 0.05))
+    for r in an.get("rumor") or []:
+        try:
+            fresh = int(r.get("days", 999)) <= 14
+        except (TypeError, ValueError):
+            fresh = False
+        if fresh:
+            sig.append(_signal(f"rumor:{r['name']}", "傳聞", f"{r['name']}" + (f"：{r['detail']}" if r.get("detail") else ""),
+                               f"{r.get('first_seen', '')} 起，還沒被證實", "/analysis#rumor", None))
+    return sig
+
+
+def compute_analysis(db: DB, records: list[PanelRecord], cfg: dict, now: datetime) -> dict:
+    analytics.configure_price(cfg)
+    an: dict = {}
+    period = now - timedelta(days=7)
+
+    def safe(name, fn):
+        try:
+            an[name] = fn()
+        except Exception as exc:  # 一項分析壞掉不影響其他頁面
+            log.warning("分析「%s」失敗：%s", name, exc)
+            an[name] = None
+
+    vis = [r for r in records if r.confidence != Confidence.E]
+    safe("qt", lambda: analytics.quarterly_trends(records, eligible_keys=report.backfill_keys(db)))
+    safe("tech", lambda: analytics.tech_mentions(vis, period))
+    safe("wow", lambda: analytics.week_over_week(vis, period))
+    safe("bm", lambda: analytics.brand_maker_matrix(vis))
+    safe("rumor", lambda: analytics.rumor_tracker(records, now))
+    cm = analytics.cross_models(records)
+    safe("price", lambda: analytics.price_spec_matrix(cm))
+    safe("cross_tables", lambda: analytics.cross_tables(cm))
+    safe("profile", lambda: analytics.profile_table(cm))
+    safe("median", lambda: analytics.median_table(cm))
+    safe("fill", lambda: analytics.to_fill(vis, now, top=30))
+    an["cross_n"] = len(cm)
+    if an.get("qt"):
+        try:
+            report.trend_bars(an["qt"])  # 每季的橫條分段（網頁用 SVG 畫，不用 inline style）
+        except Exception as exc:
+            log.warning("季度趨勢橫條失敗：%s", exc)
+    return an
+
+
+@dataclass
+class Snapshot:
+    built: datetime
+    records: dict[str, PanelRecord]
+    rows: list[dict]
+    base_updated: dict[str, str]
+    events: dict[str, list[dict]]
+    issues: list[dict]
+    issue_by_date: dict[str, dict]
+    issue_search: list[dict]
+    analysis: dict
+    signals: list[dict]
+    commit: str
+    data_at: str
+    last_run: dict
+    overlay: dict = field(default_factory=dict)
+
+
+def pending_items(state: State, repo_corrections: Path) -> tuple[list[dict], set[str]]:
+    """還沒進 repo 的網頁更正（含只存在 NAS 的）。回傳（更正項目, 已在 repo 的檔名）。"""
+    in_repo = {p.name for p in repo_corrections.glob("*.csv")} if repo_corrections.is_dir() else set()
+    out = []
+    for p in state.pending():
+        if p.get("status") == "withdrawn" or p.get("csv") in in_repo:
+            continue
+        rows = list(csv.reader(io.StringIO(p.get("csv_text", ""))))
+        items, _ = corrections.parse_rows(rows, f"網頁更正 {p.get('csv')}")
+        out += items
+    return out, in_repo
+
+
+def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
+    src = Path(cfg["report"]["database"])
+    view = state.root / "view.sqlite"
+    tmp = state.root / "view.sqlite.tmp"
+    if src.exists():
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, view)
+    db = DB(view)
+    try:
+        base = {r.key: r.last_updated.isoformat() for r in db.all_panels()}
+        cfg2 = copy.deepcopy(cfg)
+        repo_corr = corrections.corrections_dir(cfg)
+        cfg2["corrections_dir"] = str(repo_corr)
+        extra, in_repo = pending_items(state, repo_corr)
+        cfg2["corrections"] = list(cfg.get("corrections") or []) + extra
+        stats = corrections.apply(db, cfg2)
+        db.conn.commit()
+        recs = db.all_panels()
+        now = now_utc()
+        by_key = {r.key: r for r in recs}
+        rows = [model_row(r) for r in recs if r.confidence != Confidence.E]
+        events: dict[str, list[dict]] = {}
+        for e in db.conn.execute("SELECT * FROM events WHERE category='panel' ORDER BY id"):
+            try:
+                p = json.loads(e["payload"])
+                k = (p.get("record") or {}).get("key")
+            except ValueError:
+                continue
+            if not k:
+                continue
+            events.setdefault(k, []).append({
+                "at": tw(e["created_at"]), "kind": archive.KIND_LABEL.get(e["kind"], e["kind"]),
+                "sent": tw(e["reported_at"], "%Y-%m-%d") if e["reported_at"] else "",
+                "changes": "；".join(f"{report.FIELD_LABELS.get(f, f)}：{report._fmt(o) or '—'} → {report._fmt(n) or '—'}"
+                                    for f, (o, n) in (p.get("changes") or {}).items()),
+                "tag": {"manual": "人工更正", "backfill": "回溯", "watch": "關注清單"}.get(p.get("tag"), ""),
+                "src": e["source_name"] or "", "url": archive.safe_url(e["source_url"])})
+        by_date = archive.reported_events(db)
+        dates = sorted(by_date, reverse=True)
+        issue_by_date, issues, search = {}, [], []
+        for d in dates:
+            iss = archive.build_issue(db, by_date[d])
+            issue_by_date[d] = iss
+            issues.append({"date": d, "counts": iss["counts"]})
+            for kind, cards in iss["sections"].items():
+                for c in cards:
+                    search.append({"d": d, "k": archive.KIND_LABEL.get(kind, kind), "n": f"{c['brand']} {c['model']}".strip(),
+                                   "s": c["screen"], "key": c.get("key", ""),
+                                   "t": " ".join([c["brand"], c["model"], c["screen"], c["panel"], c["bright"], c["gamut"],
+                                                  c["touch"], c["changes"]])})
+            for r in iss["platform"]:
+                search.append({"d": d, "k": "平台", "n": f"{r['vendor']} {r['tech']}".strip(), "s": r["summary"][:100],
+                               "t": " ".join([r["vendor"], r["tech"], r["summary"]])})
+            for r in iss["fab"]:
+                search.append({"d": d, "k": "面板廠", "n": f"{r['maker']} {r['site']}".strip(), "s": r["summary"][:100],
+                               "t": " ".join([r["maker"], r["site"], r["status"], r["summary"]])})
+            for r in iss["industry"]:
+                search.append({"d": d, "k": "產業", "n": r["title"][:80], "s": r["note"][:100], "t": r["title"] + " " + r["note"]})
+        an = compute_analysis(db, recs, cfg, now)
+        sig = build_signals(recs, an, now)
+        run = db.conn.execute("SELECT stage, finished, stats FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        last_run = {"stage": run["stage"], "finished": tw(run["finished"])} if run else {}
+    finally:
+        db.close()
+    code, data_at = _git(settings.repo_dir, "log", "-1", "--format=%cI", "--", "data/intel.sqlite", timeout=20) \
+        if (settings.repo_dir / ".git").exists() else (1, "")
+    return Snapshot(built=now, records=by_key, rows=rows, base_updated=base, events=events, issues=issues,
+                    issue_by_date=issue_by_date, issue_search=search, analysis=an, signals=sig,
+                    commit=git_head(settings.repo_dir) if (settings.repo_dir / ".git").exists() else "",
+                    data_at=tw(data_at) if code == 0 else "", last_run=last_run,
+                    overlay={"changed": stats.get("changed", 0), "pending": len(extra), "errors": stats.get("errors", []),
+                             "unmatched": stats.get("unmatched", []), "in_repo": sorted(in_repo)})
+
+
+# ---------------------------------------------------------------- 還沒看過的
+
+
+def unseen(snap: Snapshot, seen: dict) -> dict:
+    items = seen.get("items", {})
+    baseline = seen.get("baseline", "")
+    recs_new, recs_upd = [], []
+    for row in snap.rows:
+        lu = snap.base_updated.get(row["k"], "")
+        if not lu or lu <= baseline:
+            continue
+        s = items.get("rec:" + row["k"])
+        if s and s.get("at", "") >= lu:
+            continue
+        rec = snap.records[row["k"]]
+        (recs_new if rec.first_seen.isoformat() > (s or {}).get("at", baseline) else recs_upd).append(row)
+    sigs = []
+    for g in snap.signals:
+        s = items.get("sig:" + g["key"])
+        if s is None:
+            sigs.append(g)
+        elif g.get("thr") and isinstance(g.get("v"), (int, float)) and isinstance(s.get("v"), (int, float)) \
+                and abs(g["v"] - s["v"]) >= g["thr"]:
+            sigs.append(g | {"again": True})
+    issues = [i for i in snap.issues if ("issue:" + i["date"]) not in items and i["date"] >= baseline[:10]]
+    key = lambda r: (r["lu"], r["b"].lower(), r["m"].lower())
+    return {"new": sorted(recs_new, key=key, reverse=True), "updated": sorted(recs_upd, key=key, reverse=True),
+            "signals": sigs, "issues": issues, "count": len(recs_new) + len(recs_upd) + len(sigs) + len(issues)}
+
+
+# ---------------------------------------------------------------- 更正
+
+
+def correction_csv(rec: PanelRecord, values: dict, exclude: bool, note: str) -> tuple[str, list[str]]:
+    """機型頁填的更正 → 一列 CSV（和 corrections 資料夾同格式）。回傳（CSV 文字, 錯誤）。"""
+    errors = []
+    clean = {}
+    for _, f in EDIT_FIELDS:
+        v = str(values.get(f, "") or "").strip()
+        if not v:
+            continue
+        if v.startswith(_BAD_LEAD) or "\n" in v or len(v) > 200:
+            errors.append(f"{f}：不能以 = + @ 開頭、不能換行、最多 200 字")
+            continue
+        clean[f] = v
+    note = (note or "").strip()
+    if not note or note.startswith(_BAD_LEAD) or "\n" in note or len(note) > 200:
+        errors.append("來源說明必填，一行、200 字以內")
+    if not clean and not exclude:
+        errors.append("沒有要改的欄位")
+    if errors:
+        return "", errors
+    s = rec.spec
+    row = {"brand": s.brand or "", "model": s.model or "", "note": note, "exclude": "是" if exclude else ""}
+    if s.size_inch and "size_inch" not in clean:
+        row["match_size"] = f"{s.size_inch:g}"
+    if s.res_w and s.res_h and "res" not in clean:
+        row["match_res"] = f"{s.res_w}x{s.res_h}"
+    row.update(clean)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([h for h, _ in corrections.SHEET_COLUMNS])
+    w.writerow([row.get(f, "") for _, f in corrections.SHEET_COLUMNS])
+    text = buf.getvalue()
+    items, errs = corrections.parse_rows(list(csv.reader(io.StringIO(text))), "網頁更正")
+    errors += errs
+    for it in items:
+        errors += corrections.validate(it)[1]
+        if not corrections.matches(it, rec):
+            errors.append("這筆更正對不到這個機型（品牌、機型或比對條件不符）")
+    if not items:
+        errors.append("沒有可以套用的更正")
+    return text, errors
+
+
+def push_to_github(settings: Settings, name: str, text: str, label: str) -> dict:
+    """把一個更正 CSV commit 到 repo 的 corrections/（只在 Freddy 選「送到 GitHub」時）。"""
+    if not settings.github_token:
+        return {"ok": False, "error": "NAS 沒有設定 WEB_GITHUB_TOKEN，請下載 CSV 自己上傳，或回覆週報信附上"}
+    import httpx
+    url = f"https://api.github.com/repos/{settings.github_repo}/contents/corrections/{quote(name)}"
+    body = {"message": f"corrections: 網頁更正 {label}"[:120], "branch": "main",
+            "content": base64.b64encode(("\ufeff" + text).encode("utf-8")).decode()}
+    try:
+        r = httpx.put(url, json=body, timeout=30, headers={
+            "Authorization": f"Bearer {settings.github_token}", "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "display-intel-web"})
+    except Exception as exc:
+        return {"ok": False, "error": f"連不到 GitHub：{type(exc).__name__}"}
+    if r.status_code in (200, 201):
+        sha = ((r.json().get("commit") or {}).get("sha") or "")[:7]
+        return {"ok": True, "commit": sha}
+    msg = {401: "權杖無效或過期", 403: "權杖沒有寫入權限", 404: "找不到 repo（權杖沒有這個 repo 的權限）",
+           409: "GitHub 衝突，稍後再試", 422: "檔名已存在"}.get(r.status_code, f"GitHub 回 {r.status_code}")
+    return {"ok": False, "error": msg}
+
+
+# ---------------------------------------------------------------- 網頁
+
+
+class App:
+    def __init__(self, settings: Settings, cfg: dict):
+        self.settings = settings
+        self.cfg = cfg
+        self.state = State(settings.state_dir)
+        self.auth = Auth(settings.password, self.state, settings.cookie_secure)
+        self.snap: Snapshot | None = None
+        self.build_lock = threading.Lock()
+        self.restart_requested = False
+        self.env = Environment(loader=FileSystemLoader(str(HERE / "templates" / "web")),
+                               autoescape=select_autoescape(default=True, default_for_string=True))
+        self.env.filters["pct"] = lambda v: "" if v is None else f"{v * 100:.0f}%"
+        self.env.filters["num"] = _num
+        self.env.globals.update(version=WEB_VERSION, safe_url=archive.safe_url)
+
+    # 資料 ---------------------------------------------------------------
+    def rebuild(self) -> Snapshot:
+        with self.build_lock:
+            t = time.time()
+            self.snap = build_snapshot(self.settings, self.state, self.cfg)
+            log.info("網頁資料已更新：%d 款機型、%d 期週報，%.1f 秒", len(self.snap.rows), len(self.snap.issues), time.time() - t)
+            return self.snap
+
+    def sync(self, reason: str = "排程") -> dict:
+        if not self.settings.git_sync:
+            res = {"changed": False, "code_changed": False, "commit": git_head(self.settings.repo_dir), "error": "",
+                   "note": "這台沒開 git 同步（WEB_GIT_SYNC=0）"}
+        else:
+            try:
+                res = git_sync(self.settings.repo_dir, self.state.root)
+            except Exception as exc:
+                res = {"changed": False, "code_changed": False, "error": f"同步失敗：{type(exc).__name__}"}
+        res.update(at=now_utc().isoformat(), reason=reason)
+        self.state.save_sync(res)
+        if res.get("code_changed"):
+            self.restart_requested = True
+        elif res.get("changed") or self.snap is None:
+            self.rebuild()
+        return res
+
+    def background(self):
+        reload_flag = self.state.root / ".reload"
+        next_sync = time.time() + self.settings.sync_hours * 3600
+        while True:
+            time.sleep(5)
+            try:
+                if reload_flag.exists():
+                    what = reload_flag.read_text(encoding="utf-8").strip()
+                    reload_flag.unlink(missing_ok=True)
+                    if what == "restart":
+                        self.restart_requested = True
+                    else:
+                        self.rebuild()
+                if time.time() >= next_sync:
+                    next_sync = time.time() + self.settings.sync_hours * 3600
+                    self.sync()
+                if self.restart_requested:
+                    log.info("程式有新版，重新啟動網頁服務")
+                    time.sleep(1)
+                    os._exit(3)  # docker 的 restart: unless-stopped 會用新程式重開
+            except Exception:
+                log.exception("背景工作失敗")
+
+    # 頁面 ---------------------------------------------------------------
+    def render(self, name: str, **ctx) -> bytes:
+        snap = self.snap
+        un = unseen(snap, self.state.seen()) if snap else {"count": 0}
+        sync = self.state.sync_info()
+        html = self.env.get_template(name).render(snap=snap, unseen_count=un["count"], sync=sync,
+                                                  sync_at=tw(sync.get("at")), **ctx)
+        return html.encode("utf-8")
+
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+                               "connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
+    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+    "X-Robots-Tag": "noindex, nofollow, noarchive", "Cache-Control": "no-store",
+}
+STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
+                ".png": "image/png", ".webmanifest": "application/manifest+json"}
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "display-intel-web"
+        sys_version = ""
+
+        def log_message(self, fmt, *args):
+            return  # 不寫存取紀錄
+
+        def _send(self, code: int, body: bytes = b"", ctype: str = "text/html; charset=utf-8", extra: dict | None = None):
+            self.send_response(code)
+            for k, v in SECURITY_HEADERS.items():
+                self.send_header(k, v)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _json(self, code: int, obj) -> None:
+            self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"), "application/json; charset=utf-8")
+
+        def _redirect(self, to: str, extra: dict | None = None):
+            self._send(303, b"", extra={"Location": to} | (extra or {}))
+
+        def _body(self, limit: int = 65536) -> bytes:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > limit:
+                raise ValueError("太大")
+            return self.rfile.read(n) if n else b""
+
+        def _authed(self) -> bool:
+            return app.auth.check(self.headers.get("Cookie"))
+
+        def _same_origin(self) -> bool:
+            origin = self.headers.get("Origin")
+            if not origin:
+                return True
+            host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+            return urlsplit(origin).netloc == host
+
+        # GET ---------------------------------------------------------------
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            try:
+                self._get()
+            except Exception:
+                log.exception("頁面錯誤")
+                self._send(500, "<p>這頁出錯了，請回首頁再試。</p>".encode("utf-8"))
+
+        def _get(self):
+            u = urlsplit(self.path)
+            path, q = u.path, {k: v[0] for k, v in parse_qs(u.query).items()}
+            if path == "/healthz":
+                return self._json(200, {"ok": app.snap is not None})
+            if path == "/version.json":
+                s = app.snap
+                sync = app.state.sync_info()
+                return self._json(200, {"version": WEB_VERSION, "commit": s.commit if s else git_head(app.settings.repo_dir),
+                                        "data_at": s.data_at if s else "", "synced_at": tw(sync.get("at")),
+                                        "sync_error": bool(sync.get("error"))})
+            if path.startswith("/static/"):
+                name = path[len("/static/"):]
+                p = (STATIC / name).resolve()
+                if p.parent != STATIC.resolve() or not p.is_file() or p.suffix not in STATIC_TYPES:
+                    return self._send(404, b"not found", "text/plain")
+                body = p.read_bytes()
+                self.send_response(200)
+                for k, v in SECURITY_HEADERS.items():
+                    if k != "Cache-Control":
+                        self.send_header(k, v)
+                self.send_header("Cache-Control", "max-age=3600")
+                self.send_header("Content-Type", STATIC_TYPES[p.suffix])
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+                return
+            if path == "/login":
+                return self._send(200, app.env.get_template("login.html").render(error=q.get("e", ""), version=WEB_VERSION)
+                                  .encode("utf-8"))
+            if not self._authed():
+                return self._redirect("/login")
+            if path == "/logout":
+                app.auth.logout(self.headers.get("Cookie"))
+                return self._redirect("/login", {"Set-Cookie": app.auth.cookie("x", 0)})
+            snap = app.snap
+            if snap is None:
+                return self._send(503, "<p>資料準備中，約 10 秒後重新整理。</p>".encode("utf-8"))
+            if path == "/":
+                un = unseen(snap, app.state.seen())
+                latest = snap.issues[0] if snap.issues else None
+                return self._send(200, app.render("home.html", un=un, latest=latest,
+                                                  latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"]))
+            if path == "/search":
+                return self._send(200, app.render("search.html", q=q.get("q", ""),
+                                                  data=_json_script(snap.rows)))
+            if path == "/model":
+                rec = snap.records.get(q.get("k", ""))
+                if not rec:
+                    return self._send(404, app.render("msg.html", title="找不到", msg="找不到這個機型，可能已被合併。"))
+                app.state.mark_seen({"rec:" + rec.key: None})
+                same = [model_row(r) for r in snap.records.values() if r.key != rec.key and r.confidence != Confidence.E
+                        and (r.spec.brand or "").lower() == (rec.spec.brand or "").lower()
+                        and (r.spec.model or "").lower() == (rec.spec.model or "").lower()]
+                pend = [p for p in app.state.pending() if p.get("key") == rec.key]
+                return self._send(200, app.render("model.html", rec=rec, row=model_row(rec), fields=field_rows(rec),
+                                                  events=list(reversed(snap.events.get(rec.key, []))), same=same,
+                                                  edit=edit_values(rec), edit_fields=EDIT_FIELDS, pending=pend,
+                                                  can_push=bool(app.settings.github_token),
+                                                  today=datetime.now(TZ).strftime("%Y-%m-%d"),
+                                                  card=report.panel_card(rec)))
+            if path == "/issues":
+                return self._send(200, app.render("issues.html", issues=snap.issues, q=q.get("q", ""),
+                                                  seen=app.state.seen()["items"], data=_json_script(snap.issue_search)))
+            m = re.fullmatch(r"/issue/(\d{4}-\d{2}-\d{2})", path)
+            if m:
+                d = m.group(1)
+                iss = snap.issue_by_date.get(d)
+                if not iss:
+                    return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一期。"))
+                dates = [i["date"] for i in snap.issues]
+                i = dates.index(d)
+                keys = {"issue:" + d: None}
+                for cards in iss["sections"].values():
+                    keys.update({"rec:" + c["key"]: None for c in cards if c.get("key")})
+                app.state.mark_seen(keys)
+                return self._send(200, app.render("issue.html", d=d, issue=iss, sections=archive.SECTIONS,
+                                                  prev=dates[i + 1] if i + 1 < len(dates) else "",
+                                                  next=dates[i - 1] if i > 0 else ""))
+            if path == "/analysis":
+                return self._send(200, app.render("analysis.html", an=snap.analysis))
+            if path == "/analysis/cross":
+                t = next((t for t in snap.analysis.get("cross_tables") or [] if t["title"] == q.get("t")), None)
+                if not t:
+                    return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一組交叉分析。"))
+                return self._send(200, app.render("cross.html", t=t))
+            if path == "/unseen":
+                return self._send(200, app.render("unseen.html", un=unseen(snap, app.state.seen()),
+                                                  baseline=tw(app.state.seen().get("baseline"), "%Y-%m-%d")))
+            if path == "/corrections":
+                return self._send(200, app.render("corrections.html", pending=list(reversed(app.state.pending())),
+                                                  overlay=snap.overlay, can_push=bool(app.settings.github_token)))
+            m = re.fullmatch(r"/corrections/([\w.-]+\.csv)", path)
+            if m:
+                p = next((p for p in app.state.pending() if p.get("csv") == m.group(1)), None)
+                if not p:
+                    return self._send(404, b"not found", "text/plain")
+                return self._send(200, ("\ufeff" + p["csv_text"]).encode("utf-8"), "text/csv; charset=utf-8",
+                                  {"Content-Disposition": f'attachment; filename="{p["csv"]}"'})
+            if path == "/status":
+                return self._send(200, app.render("status.html"))
+            return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一頁。"))
+
+        # POST --------------------------------------------------------------
+        def do_POST(self):
+            try:
+                self._post()
+            except ValueError as exc:
+                self._json(400, {"ok": False, "error": str(exc)})
+            except Exception:
+                log.exception("POST 錯誤")
+                self._json(500, {"ok": False, "error": "伺服器出錯了"})
+
+        def _post(self):
+            path = urlsplit(self.path).path
+            if not self._same_origin():
+                return self._json(403, {"ok": False, "error": "來源不對"})
+            if path == "/login":
+                form = {k: v[0] for k, v in parse_qs(self._body(4096).decode("utf-8", "replace")).items()}
+                token, err = app.auth.login(form.get("password", ""))
+                if not token:
+                    return self._redirect("/login?e=" + quote(err))
+                return self._redirect("/", {"Set-Cookie": app.auth.cookie(token)})
+            if not self._authed():
+                return self._json(401, {"ok": False, "error": "請重新登入"})
+            if self.headers.get("X-DI") != "1":
+                return self._json(403, {"ok": False, "error": "請從網頁操作"})
+            data = json.loads(self._body() or b"{}")
+            if path == "/api/seen":
+                snap = app.snap
+                if data.get("all") and snap:
+                    un = unseen(snap, app.state.seen())
+                    items = {"rec:" + r["k"]: None for r in un["new"] + un["updated"]}
+                    items.update({"sig:" + g["key"]: g.get("v") for g in un["signals"]})
+                    items.update({"issue:" + i["date"]: None for i in un["issues"]})
+                else:
+                    sig = {g["key"]: g.get("v") for g in (snap.signals if snap else [])}
+                    items = {}
+                    for k in (data.get("keys") or [])[:500]:
+                        k = str(k)
+                        if k.startswith("sig:"):
+                            items[k] = sig.get(k[4:])
+                        elif k.startswith(("rec:", "issue:")):
+                            items[k] = None
+                app.state.mark_seen(items)
+                return self._json(200, {"ok": True, "marked": len(items)})
+            if path == "/api/correct":
+                return self._json(*self._correct(data))
+            if path == "/api/push":
+                return self._json(*self._push(str(data.get("csv", ""))))
+            if path == "/api/withdraw":
+                rows = app.state.pending()
+                for p in rows:
+                    if p.get("csv") == data.get("csv") and p.get("status") != "pushed":
+                        p["status"] = "withdrawn"
+                app.state.save_pending(rows)
+                app.rebuild()
+                return self._json(200, {"ok": True})
+            if path == "/api/update":
+                res = app.sync("立即更新")
+                msg = ("已是最新版" if not res.get("changed") else
+                       ("有新程式，網頁會在幾秒內重開，請稍後重新整理" if res.get("code_changed") else "資料已更新"))
+                return self._json(200 if not res.get("error") else 502,
+                                  {"ok": not res.get("error"), "message": res.get("error") or msg, "commit": res.get("commit")})
+            return self._json(404, {"ok": False, "error": "沒有這個動作"})
+
+        def _correct(self, data: dict) -> tuple[int, dict]:
+            snap = app.snap
+            rec = snap.records.get(str(data.get("key", ""))) if snap else None
+            if not rec:
+                return 404, {"ok": False, "error": "找不到這個機型"}
+            text, errors = correction_csv(rec, data.get("values") or {}, bool(data.get("exclude")), str(data.get("note", "")))
+            if errors:
+                return 400, {"ok": False, "error": "；".join(errors)}
+            stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
+            name = f"web-{stamp}-{secrets.token_hex(2)}.csv"
+            label = f"{rec.spec.brand} {rec.spec.model}"
+            entry = {"csv": name, "key": rec.key, "label": label, "created": now_utc().isoformat(), "csv_text": text,
+                     "status": "nas", "note": str(data.get("note", ""))[:200]}
+            with app.state.lock:
+                rows = app.state.pending()
+                rows.append(entry)
+                app.state.save_pending(rows)
+                (app.state.root / "corrections" / name).write_text("\ufeff" + text, encoding="utf-8")
+            msg = "已存在 NAS，這個網站馬上套用"
+            if data.get("push"):
+                code, res = self._push(name)
+                msg += "；" + (res.get("message") or res.get("error", ""))
+            app.rebuild()
+            return 200, {"ok": True, "message": msg, "csv": name}
+
+        def _push(self, name: str) -> tuple[int, dict]:
+            with app.state.lock:
+                rows = app.state.pending()
+                p = next((p for p in rows if p.get("csv") == name), None)
+                if not p:
+                    return 404, {"ok": False, "error": "找不到這筆更正"}
+                if p.get("status") == "pushed":
+                    return 200, {"ok": True, "message": "已經送過了"}
+                res = push_to_github(app.settings, name, p["csv_text"], p.get("label", ""))
+                if res["ok"]:
+                    p.update(status="pushed", pushed=now_utc().isoformat(), commit=res.get("commit", ""), error="")
+                else:
+                    p["error"] = res["error"]
+                app.state.save_pending(rows)
+            if res["ok"]:
+                return 200, {"ok": True, "message": "已送到 GitHub，下次蒐集或週報就生效"}
+            return 502, {"ok": False, "error": res["error"]}
+
+    return Handler
+
+
+def _json_script(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def serve(cfg: dict, settings: Settings | None = None) -> int:
+    settings = settings or Settings.from_env()
+    if not settings.password:
+        log.error("沒有設定 WEB_PASSWORD（放在 web-state/.env）；為了只讓你看得到，沒有密碼不啟動")
+        return 2
+    app = App(settings, cfg)
+    if settings.git_sync:
+        app.sync("啟動")
+    if app.snap is None:
+        app.rebuild()
+    threading.Thread(target=app.background, daemon=True).start()
+    srv = ThreadingHTTPServer((settings.host, settings.port), make_handler(app))
+    srv.daemon_threads = True
+    log.info("周報網頁版 %s 在 http://%s:%d（commit %s）", WEB_VERSION, settings.host, settings.port, app.snap.commit or "—")
+    srv.serve_forever()
+    return 0
+
+
+def update_cli(cfg: dict, settings: Settings | None = None) -> dict:
+    """`web-update`：給 NAS 維運頁或手動用。拉最新 main，叫網頁服務重新讀資料或重開。"""
+    settings = settings or Settings.from_env()
+    state = State(settings.state_dir)
+    res = git_sync(settings.repo_dir, state.root)
+    res["at"] = now_utc().isoformat()
+    res["reason"] = "web-update"
+    state.save_sync(res)
+    if res.get("changed"):
+        (state.root / ".reload").write_text("restart" if res.get("code_changed") else "rebuild", encoding="utf-8")
+    return {"ok": not res.get("error"), "version": WEB_VERSION, "commit": res.get("commit"),
+            "changed": res.get("changed"), "message": res.get("error") or ("已更新" if res.get("changed") else "已是最新版")}

@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}歷期週報・顯示器情報{% endblock %}{% block body %}
+<h1>歷期週報</h1><input type="search" id="iq" value="{{ q }}" placeholder="搜尋全部期數：品牌、機型、面板廠、技術、廠區" aria-label="搜尋全部期數">
+<p id="in" class="muted"></p><ul id="ihits" class="list"></ul>
+<h2>每一期</h2><ul class="list">{% for i in issues %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>{% if ("issue:" ~ i.date) not in seen %} <span class="tag new">沒看過</span>{% endif %}
+<span class="muted">新機 {{ i.counts.new }}・更新 {{ i.counts.updated }}・傳聞證實 {{ i.counts.rumor_confirmed }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}・產業 {{ i.counts.industry }}</span></li>
+{% else %}<li>還沒有寄出過的週報。</li>{% endfor %}</ul>
+<script id="data" type="application/json">{{ data|safe }}</script>{% endblock %}

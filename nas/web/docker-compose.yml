@@ -1,0 +1,20 @@
+# 周報 NAS 網頁版。資料夾（Freddy 的 NAS）：
+#   /volume1/homes/display-intel/repo        ← 這個 repo 的複本（公開 repo，不用權杖）
+#   /volume1/homes/display-intel/web-state   ← 已看紀錄、網頁更正、登入、.env（不進 git）
+# 啟動：cd /volume1/homes/display-intel/repo/nas/web && sudo docker compose up -d --build
+# 只綁 127.0.0.1:8792，外面要走 Tailscale：sudo tailscale serve --bg --https=8447 http://127.0.0.1:8792
+services:
+  web:
+    build:
+      context: ../..
+      dockerfile: nas/web/Dockerfile
+    image: display-intel-web
+    container_name: display-intel-web
+    restart: unless-stopped
+    env_file: ../../../web-state/.env
+    volumes:
+      - ../..:/repo
+      - ../../../web-state:/state
+    ports:
+      - "127.0.0.1:8792:8792"
+    mem_limit: 768m

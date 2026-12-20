@@ -326,6 +326,18 @@ Google 新聞大多只給標題和摘要，Tavily 可以抓到文章全文，解
 - 網頁本身不連任何外部網站（只有你點「出處」才會開原文），也告訴搜尋引擎不要收錄
 - 只給你自己看：不做家人共用，也不開任何網址（12/18 決定）
 
+## NAS 網頁版（只給自己看，隨時查）
+
+週報信照舊寄出；另外在 NAS 開一個只有你連得到的網站（Tailscale 8447、要密碼）：
+
+- **查找**：依品牌、面板廠、技術、尺寸、刷新率、解析度、亮度、觸控、可信度、日期篩選，加全文搜尋；點機型看全部欄位、每個欄位的出處和原文依據、歷次變更
+- **歷期週報**：每一期的內容，和一次搜尋全部期數
+- **分析**：週對週、技術提及率、季度趨勢、價格帶、品牌×面板廠、91 組交叉分析、綜合比較、傳聞追蹤、規格最缺的機型（全部程式計算）
+- **沒看過的**：還沒打開過的週報、新機、規格有變的機型，和趨勢訊號（季度變化、提及率、第一次出現的品牌×面板廠、強關聯、新傳聞）；趨勢數字之後又變很多會再出現
+- **更正**：在機型頁填錯的欄位。「只存在 NAS」＝這個網站馬上套用，不公開；「送到 GitHub（公開）」＝寫成 `corrections/web-日期.csv`，下次蒐集和週報信也用、新聞不能覆蓋
+
+資料每 2 小時從 GitHub 拉一次（公開 repo，不用權杖），網頁版不會改 GitHub 上的資料庫。安裝步驟在 [docs/NAS網頁版安裝.md](docs/NAS網頁版安裝.md)。
+
 ## 進階：改在 NAS 執行（選用）
 
 目前全部在 GitHub 執行，不需要 NAS。若之後想改在 NAS 執行（資料留在自己手上），需要 NAS 支援 Docker（Synology 叫 Container Manager，QNAP 叫 Container Station）。
@@ -355,6 +367,7 @@ python -m display_intel check-sources   # 測試來源連線
 python -m display_intel collect         # 蒐集＋萃取
 python -m display_intel report --dry-run
 python -m display_intel archive         # 週報網頁存檔到 output/archive（只在本機）
+WEB_PASSWORD=至少10字 WEB_COOKIE_SECURE=0 python -m display_intel web   # NAS 網頁版，本機試跑 http://127.0.0.1:8792
 python -m pytest -q
 ```
 

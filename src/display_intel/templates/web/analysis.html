@@ -1,0 +1,58 @@
+{% extends "base.html" %}{% block title %}分析・顯示器情報{% endblock %}{% block body %}
+<h1>分析</h1><p class="muted">全部由程式計算，不經 AI。口徑和週報一樣；樣本少的列看看就好（n 小於 20 灰字）。</p>
+<nav class="toc"><a href="#wow">週對週</a><a href="#tech">技術提及率</a><a href="#qt">季度趨勢</a><a href="#price">價格帶</a><a href="#bm">品牌×面板廠</a>
+<a href="#cross">交叉分析</a><a href="#profile">綜合比較</a><a href="#median">尺寸×技術</a><a href="#rumor">傳聞追蹤</a><a href="#fill">規格最缺</a></nav>
+
+<h2 id="wow">週對週（最近 7 天 vs 前 7 天）</h2>
+{% if an.wow %}<table class="data"><tr><th>指標</th><th>本週</th><th>上週</th><th>變化</th></tr>{% for w in an.wow %}
+<tr><td>{{ w.metric }}</td><td>{{ w.now }}</td><td>{{ w.prev }}</td><td>{{ w.arrow }} {{ w.delta }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">資料不足。</p>{% endif %}
+
+<h2 id="tech">技術提及率（最近 7 天 vs 前 30 天）</h2>
+{% if an.tech %}<table class="data"><tr><th>技術</th><th>說明</th><th>本週款數</th><th>本週占比</th><th>前 30 天</th></tr>{% for t in an.tech %}
+<tr><td>{{ t.feature }}</td><td class="muted">{{ t.desc }}</td><td>{{ t.count }}</td><td>{{ t.share }}</td><td>{{ t.base_share }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">資料不足。</p>{% endif %}
+
+<h2 id="qt">季度趨勢（新機規格分布）</h2>
+{% if an.qt and an.qt.dims %}<p class="muted">只計入回溯找到的新機和文章寫明上市季度的機型，每款取資料最完整的選配。各季款數：{% for q in an.qt.quarters %}{{ q }} {{ an.qt.models[q] }} 款{% if not loop.last %}、{% endif %}{% endfor %}。</p>
+{% for d in an.qt.dims %}<h3>{{ d.name }}</h3>
+{% if d.legend %}<p class="legend">{% for l in d.legend %}<svg width="12" height="12" aria-hidden="true"><rect width="12" height="12" fill="{{ l.color }}"/></svg> {{ l.name }} {% endfor %}</p>{% endif %}
+<table class="data"><tr><th>季度</th><th>n</th><th>分布</th>{% for b in d.buckets %}<th>{{ b }}</th>{% endfor %}</tr>
+{% for r in d.rows %}<tr{% if r.n < 20 %} class="dim"{% endif %}><td>{{ r.quarter }}</td><td>{{ r.n }}</td>
+<td class="bar">{% if r.segments %}<svg viewBox="0 0 100 10" preserveAspectRatio="none" width="100%" height="14" role="img" aria-label="{{ r.quarter }} 分布">{% set ns = namespace(x=0) %}{% for s in r.segments %}<rect x="{{ ns.x }}" y="0" width="{{ s.pct }}" height="10" fill="{{ s.color }}"><title>{{ s.name }} {{ s.pct }}%</title></rect>{% set ns.x = ns.x + s.pct %}{% endfor %}</svg>{% endif %}</td>
+{% for b in d.buckets %}<td>{{ r.share[b]|pct }}</td>{% endfor %}</tr>{% endfor %}
+{% if d.shift %}<tr class="shift"><td colspan="3">季變化（百分點）</td>{% for b in d.buckets %}<td>{% if d.shift[b] is not none %}{{ "%+d"|format(d.shift[b]) }}{% endif %}</td>{% endfor %}</tr>{% endif %}</table>{% endfor %}
+{% else %}<p class="muted">資料不足。</p>{% endif %}
+
+<h2 id="price">價格帶 × 規格</h2>
+{% if an.price %}<p class="muted">{{ an.price.priced }} 款有起價（共 {{ an.price.models }} 款）。括號是有這項資料的款數。</p>
+<div class="scroll"><table class="data"><tr><th>價格帶</th><th>款數</th><th>OLED</th><th>≥120Hz</th><th>≥2.5K</th><th>觸控</th><th>SDR 中位數</th><th>例子</th></tr>
+{% for r in an.price.rows %}<tr{% if r.n < 20 %} class="dim"{% endif %}><td>{{ r.band }}</td><td>{{ r.n }}</td>
+{% for k in ["oled","hz120","res25","touch"] %}<td>{% if r[k][0] is not none %}{{ r[k][0] }}%（{{ r[k][1] }}）{% endif %}</td>{% endfor %}
+<td>{{ r.sdr or "" }}</td><td class="muted">{{ r.examples }}</td></tr>{% endfor %}</table></div>{% else %}<p class="muted">有標價的機型太少。</p>{% endif %}
+
+<h2 id="bm">品牌 × 面板廠（款數）</h2>
+{% if an.bm %}<p class="muted">共 {{ an.bm.total }} 款，其中 {{ an.bm.inferred }} 款的面板廠由面板型號推算。</p>
+<div class="scroll"><table class="data"><tr><th>品牌</th>{% for m in an.bm.makers %}<th>{{ m }}</th>{% endfor %}</tr>
+{% for r in an.bm.rows %}<tr><td>{{ r.brand }}</td>{% for c in r.cells %}<td>{{ c or "" }}</td>{% endfor %}</tr>{% endfor %}</table></div>{% else %}<p class="muted">資料不足。</p>{% endif %}
+
+<h2 id="cross">交叉分析（關聯最強的組合）</h2>
+{% if an.cross_tables %}<p class="muted">{{ an.cross_n }} 款新機（C 以上、每款一筆）。關聯強度是偏誤修正的 Cramér's V，0.3 以上算明顯。</p>
+<table class="data"><tr><th>組合</th><th>關聯</th><th>樣本</th><th>讀法</th></tr>
+{% for t in an.cross_tables|sort(attribute="v", reverse=True) %}{% if loop.index <= 25 and not t.insufficient %}
+<tr><td><a href="/analysis/cross?t={{ t.title|urlencode }}">{{ t.title }}</a></td><td>{{ "%.2f"|format(t.v) }}</td><td>{{ t.base }}</td><td>{{ t.finding }}</td></tr>{% endif %}{% endfor %}</table>
+<details><summary>全部 {{ an.cross_tables|length }} 組</summary><ul class="cols">{% for t in an.cross_tables %}<li><a href="/analysis/cross?t={{ t.title|urlencode }}">{{ t.title }}</a></li>{% endfor %}</ul></details>
+{% else %}<p class="muted">資料不足。</p>{% endif %}
+
+<h2 id="profile">綜合比較（每個分類值一列）</h2>
+{% if an.profile %}<div class="scroll"><table class="data"><tr><th>分類</th><th>值</th><th>n</th>{% for c in an.profile.cols %}<th>{{ c }}</th>{% endfor %}</tr>
+{% for r in an.profile.rows %}<tr{% if r.n < 20 %} class="dim"{% endif %}><td>{{ r.dim }}</td><td>{{ r.name }}</td><td>{{ r.n }}</td>{% for c in an.profile.cols %}<td>{{ "" if r[c] is none else r[c] }}</td>{% endfor %}</tr>{% endfor %}</table></div>{% endif %}
+
+<h2 id="median">尺寸 × 面板技術（中位數）</h2>
+{% if an.median %}<table class="data"><tr><th>尺寸</th><th>技術</th><th>款數</th><th>美元起價</th><th>SDR nits</th></tr>{% for r in an.median %}
+<tr{% if r.n < 20 %} class="dim"{% endif %}><td>{{ r.size }}</td><td>{{ r.tech }}</td><td>{{ r.n }}</td><td>{% if r.price %}{{ r.price }}（{{ r.price_n }}）{% endif %}</td><td>{% if r.sdr %}{{ r.sdr }}（{{ r.sdr_n }}）{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+
+<h2 id="rumor">傳聞追蹤（90 天內還沒證實）</h2>
+{% if an.rumor %}<ul class="list">{% for r in an.rumor %}<li>{{ r.name }}{% if r.detail %}：{{ r.detail }}{% endif %} <span class="muted">{{ r.first_seen }} 起，{{ r.days }} 天・{% if safe_url(r.source_url) %}<a href="{{ safe_url(r.source_url) }}" rel="noopener noreferrer" target="_blank">{{ r.source_name }}</a>{% else %}{{ r.source_name }}{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class="muted">沒有。</p>{% endif %}
+
+<h2 id="fill">規格最缺的機型（最近 45 天）</h2>
+{% if an.fill %}<table class="data"><tr><th>機型</th><th>完整度</th><th>缺</th></tr>{% for r in an.fill %}<tr><td>{{ r.name }}</td><td>{{ r.score }}</td><td class="muted">{{ r.missing }}</td></tr>{% endfor %}</table>{% endif %}
+{% endblock %}
