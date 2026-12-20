@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% block title %}{{ rec.spec.brand }} {{ rec.spec.model }}{% endblock %}{% block body %}
+<p><a href="/search">← 查找</a></p>
+<h1>{{ rec.spec.brand }} {{ rec.spec.model }} <span class="tag">{{ rec.confidence.label }}</span>{% if row.manual %}<span class="tag ok">有人工更正</span>{% endif %}</h1>
+<p>{{ card.screen }}{% if card.bright %}<br>{{ card.bright }}{% endif %}{% if card.gamut %}<br>{{ card.gamut }}{% endif %}<br>{{ card.panel }}{% if card.price %}・{{ card.price }}{% endif %}</p>
+<p class="muted">第一次看到 {{ row.fs }}・最後更新 {{ row.lu }}・規格完整度 {{ row.done }}%{% if row.q %}・{{ row.q }}{% endif %}
+{% if rec.source_url and safe_url(rec.source_url) %}・<a href="{{ safe_url(rec.source_url) }}" rel="noopener noreferrer" target="_blank">建立紀錄的文章</a>{% endif %}</p>
+{% if rec.flags %}<div class="notice warn"><b>查核提醒</b><ul>{% for f in rec.flags %}<li>{{ f }}</li>{% endfor %}</ul></div>{% endif %}
+{% if same %}<p class="muted">同機型其他螢幕選配：{% for s in same %}<a href="/model?k={{ s.k|urlencode }}">{{ s.sz|num }}" {{ s.t }} {{ s.r }} {{ s.hz|num }}Hz</a>{% if not loop.last %}、{% endif %}{% endfor %}</p>{% endif %}
+<h2>全部欄位</h2><div class="scroll"><table class="data"><tr><th>欄位</th><th>數值</th><th>出處</th><th>原文依據</th></tr>
+{% for f in fields %}<tr{% if f.manual %} class="manual"{% endif %}><td>{{ f.label }}</td><td>{{ f.v }}</td>
+<td>{% if f.url %}<a href="{{ f.url }}" rel="noopener noreferrer" target="_blank">{{ f.src }}</a>{% else %}{{ f.src }}{% endif %}{% if f.corroborated %}<div class="muted">一致：{{ f.corroborated }}</div>{% endif %}</td>
+<td class="muted">{{ f.evidence }}</td></tr>{% endfor %}</table></div>
+{% if rec.ppi or rec.aspect_ratio %}<p class="muted">程式計算：{% if rec.ppi %}{{ rec.ppi|num }} PPI{% endif %} {{ rec.aspect_ratio or "" }} {% if rec.density_class %}像素密度{{ rec.density_class }}{% endif %}</p>{% endif %}
+<h2>歷次變更</h2>{% if events %}<ul class="list">{% for e in events %}<li><span class="tag">{{ e.kind }}</span>{% if e.tag %}<span class="tag">{{ e.tag }}</span>{% endif %}{{ e.at }}
+{% if e.sent %}<span class="muted">（{{ e.sent }} 週報）</span>{% endif %}{% if e.changes %}<div>{{ e.changes }}</div>{% endif %}
+{% if e.url %}<div class="muted"><a href="{{ e.url }}" rel="noopener noreferrer" target="_blank">{{ e.src or "出處" }}</a></div>{% elif e.src %}<div class="muted">{{ e.src }}</div>{% endif %}</li>{% endfor %}</ul>
+{% else %}<p class="muted">沒有變更紀錄。</p>{% endif %}
+<h2 id="fix">更正這個機型</h2>
+{% if pending %}<p>這個機型已有 {{ pending|length }} 筆網頁更正，見<a href="/corrections">更正</a>。</p>{% endif %}
+<p class="muted">只填錯的欄位；空白＝不動；填「清空」＝確認原本的數值錯了、保持空白。觸控填「是／否」，解析度寫 2560x1600。人工更正以你為準，之後的新聞不會覆蓋。
+這筆更正只對這個螢幕選配（自動帶入尺寸、解析度比對）。</p>
+<form id="fixform" class="fix" data-key="{{ rec.key }}">
+<div class="grid">{% for h, f in edit_fields %}<label>{{ h }}<input name="{{ f }}" placeholder="{{ edit[f] or '（空白）' }}" maxlength="200"></label>{% endfor %}</div>
+<label><input type="checkbox" name="exclude"> 排除：這筆不是筆電或不該列入週報</label>
+<label>來源說明（必填，會顯示在週報出處）<input name="note" value="網頁更正 {{ today }}" maxlength="200" required></label>
+<p class="warn">送到 GitHub 前想一下：周報 repo 是<b>公開</b>的，送出的數值和來源說明任何人都看得到。供應商或公司內部、還沒公開的資料請選「只存在 NAS」。</p>
+<div class="row"><button type="submit" name="act" value="nas">只存在 NAS</button>
+<button type="submit" name="act" value="push" {% if not can_push %}disabled title="NAS 沒有設定 WEB_GITHUB_TOKEN"{% endif %}>存並送到 GitHub（公開）</button></div>
+<p id="fixmsg" class="muted" role="status"></p></form>
+{% endblock %}

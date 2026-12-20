@@ -47,6 +47,7 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           REPORT_RECIPIENTS: ${{ secrets.REPORT_RECIPIENTS }}
+          WEB_URL: ${{ secrets.WEB_URL }}   # 選用：NAS 網頁版的 Tailscale 網址，週報信頂端會放連結（不設就不顯示）
         run: |
           if [ "${{ inputs.mode }}" = "test" ]; then
             python -m display_intel report --dry-run

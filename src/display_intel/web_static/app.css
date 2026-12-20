@@ -1,0 +1,30 @@
+:root{--bg:#f6f7f9;--fg:#1f2933;--muted:#627d98;--line:#d9e2ec;--card:#fff;--accent:#0b6bcb;--warn:#b45309;--ok:#15803d}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e4e7eb;--muted:#9aa5b1;--line:#323f4b;--card:#1b2026;--accent:#5aa9ff;--warn:#f59e0b;--ok:#4ade80}}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--fg);line-height:1.55}
+a{color:var(--accent)}main{max-width:1180px;margin:0 auto;padding:12px 16px 40px}footer{max-width:1180px;margin:0 auto;padding:12px 16px 30px;font-size:.85rem}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.top .brand{font-weight:700;text-decoration:none;color:var(--fg)}.top nav{display:flex;flex-wrap:wrap;gap:4px 14px}.top nav a{text-decoration:none;padding:6px 2px;min-height:44px;display:inline-flex;align-items:center}
+.badge{background:#dc2626;color:#fff;border-radius:10px;padding:0 7px;font-size:.78rem;margin-left:4px}
+h1{font-size:1.4rem;margin:.6em 0 .4em}h2{font-size:1.12rem;margin:1.5em 0 .5em;border-bottom:2px solid var(--line);padding-bottom:4px}h3{font-size:1rem;margin:1.2em 0 .3em}
+.muted{color:var(--muted);font-size:.9rem}.err{color:#dc2626}.warn{color:var(--warn)}
+.notice{background:var(--card);border:1px solid var(--accent);border-left:5px solid var(--accent);border-radius:8px;padding:10px 14px;margin:10px 0}.notice.warn{border-color:var(--warn)}
+.cards4{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;text-decoration:none;color:var(--fg);display:flex;flex-direction:column}.stat b{font-size:1.6rem}
+.list{list-style:none;padding:0;margin:0}.list li{background:var(--card);border:1px solid var(--line);border-radius:8px;margin:6px 0;padding:9px 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0;font-size:.93rem}
+.tag{display:inline-block;background:rgba(11,107,203,.12);border-radius:4px;padding:0 6px;font-size:.78rem;margin:0 6px 0 0}.tag.new{background:rgba(220,38,38,.15)}.tag.ok{background:rgba(21,128,61,.15)}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.data{border-collapse:collapse;width:100%;background:var(--card);font-size:.88rem}table.data td,table.data th{border:1px solid var(--line);padding:6px 7px;vertical-align:top;text-align:left}
+table.data th[data-s]{cursor:pointer;white-space:nowrap}table.data th[data-s]:after{content:" ↕";color:var(--muted)}tr.dim td{color:var(--muted)}tr.shift td{font-weight:600}tr.manual td{background:rgba(21,128,61,.07)}
+td.bar{min-width:160px}
+input,select,button{font:inherit;color:inherit}input[type=search],input[type=password],.fix input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+input[type=number]{width:6em;padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--card)}input[type=date],select{padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--card)}
+button{min-height:44px;padding:8px 14px;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:8px;cursor:pointer}button[disabled]{opacity:.45;cursor:not-allowed}
+button.small{min-height:34px;padding:3px 10px;font-size:.85rem;background:transparent;color:var(--accent);margin-left:6px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row input[type=search]{flex:1;min-width:220px}
+.filters{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px}
+.filters #fq{flex:1 1 100%}
+.fix .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px 12px;margin-bottom:10px}.fix label{display:block;font-size:.85rem}
+.toc,.pager{display:flex;flex-wrap:wrap;gap:6px 14px;margin:8px 0}.legend{font-size:.85rem}.cols{columns:3 220px}
+.login{max-width:360px;margin:12vh auto}.login form{display:flex;flex-direction:column;gap:12px}
+@media (max-width:640px){main{padding:10px}table.data{font-size:.82rem}.top{position:static}}

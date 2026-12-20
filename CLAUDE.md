@@ -30,7 +30,13 @@ ihv.py      平台適配性：cpu/gpu 廠商推算、五項評比（✓/✗/?/�
 panel_decode.py 面板型號前綴 → 面板廠與尺寸（標示「推算」）、面板廠名稱統一
 mailer.py   Gmail SMTP（應用程式密碼）
 archive.py  週報網頁存檔（`archive` 指令）：已寄出事件依 reported_at 的台灣日期分期，build_issue 與週報同規則（回溯、E、關注清單建檔不列），規格用目前資料庫最新紀錄；輸出 index.html（期數＋全期搜尋，資料放 application/json、< > & 轉義，CSP script-src 用 sha256）與 issue-日期.html（CSP script-src 'none'）；出處只收 http/https；noindex；只寫 output/archive 或 --out。**公開 repo：不得接到 Pages、Actions artifact 或寄信**（使用者 12/18 決定只給自己看，不做家人共用）
-__main__.py 總控：collect / report / run / check-sources / test-email / demo
+web.py      NAS 網頁版（`web`、`web-update` 指令，12/20）：只給 Freddy 看，NAS /volume1/homes/display-intel，本機 8792、Tailscale 8447、WEB_PASSWORD 登入（連錯 5 次鎖 10 分鐘、SameSite=Strict、POST 要 X-DI 標頭）。
+            資料：容器每 WEB_SYNC_HOURS（2）小時 git fetch --depth 1 + reset 到 origin/main（公開 repo 不用權杖），src/、requirements.txt、nas/web/ 有變就重開（os._exit(3)，docker restart 接手），只有資料變就重建快照。
+            快照：把 data/intel.sqlite 複製成 web-state/view.sqlite，套用 repo corrections/ 加網頁更正（corrections.apply），GitHub 的資料庫不動；分析、訊號、歷期（archive.build_issue）都在快照時算好。
+            沒看過的：web-state/seen.json（rec:機型 key、issue:日期、sig:訊號 key＋數值；數值變超過 thr 再出現；第一次開以 7 天前為基準）；機型以「套更正前」的 last_updated 判斷。
+            更正：機型頁 → correction_csv（SHEET_COLUMNS 格式、自動帶比對尺寸／解析度，改尺寸或解析度時不帶）→ web-state/corrections；選「送到 GitHub」才用 WEB_GITHUB_TOKEN（只限本 repo、Contents 讀寫）PUT 到 corrections/web-*.csv。**公開 repo**：預設只存 NAS，送出前要確認。
+            模板 templates/web/、靜態檔 web_static/（CSP script-src 'self'，不用 inline script／style；季度橫條用 SVG rect）；NAS 檔案在 nas/web/（Dockerfile、compose、entry.sh、setup.sh、start.sh、set-token.sh）；安裝 docs/NAS網頁版安裝.md
+__main__.py 總控：collect / report / run / check-sources / test-email / demo / archive / web / web-update
 demo.py     虛構範例資料，不需金鑰即可產生報告
 ```
 
@@ -115,7 +121,9 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 面板廠世代線尚未有獨立的能力檔案資料表（目前以 fab 事件記錄），每月對照表未實作
 - 爆料者命中率統計未實作
 - 圖表目前只有季度趨勢（Email 用表格畫 100% 堆疊橫條、Excel 原生圖表）
-- 網頁版：只有本機的週報存檔（archive.py）；不做公開的 GitHub Pages，也不做家人共用（使用者 12/18：週報、投資、VideoManager 不考慮家人）
+- 網頁版：本機週報存檔（archive.py）＋ NAS 網頁版（web.py，12/20 使用者要「隨時可以查找」）；都不做公開的 GitHub Pages，也不做家人共用（使用者 12/18：週報、投資、VideoManager 不考慮家人）
+- 週報信頂端的網頁版連結來自 GitHub Secret WEB_URL（只收 https；網址不放 config.yaml，因為 repo 公開）
+- 若資料庫移出 repo（DI-015），NAS 網頁版的同步要改成另外下載資料庫
 - 價格只收文章寫出的上市起價；匯率為 config 中的概略值
 
 設計文件（完整 Schema、來源清單、路線圖）在使用者的 claude.ai「筆電顯示器情報 AI Agent 系統設計」文件中。

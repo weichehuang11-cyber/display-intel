@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block title %}查找・顯示器情報{% endblock %}{% block body %}
+<h1>查找機型</h1>
+<form id="filters" class="filters" autocomplete="off">
+<input type="search" id="fq" value="{{ q }}" placeholder="全文：品牌、機型、面板廠、型號、處理器、技術" aria-label="全文">
+<select id="fb" aria-label="品牌"><option value="">全部品牌</option></select>
+<select id="fm" aria-label="面板廠"><option value="">全部面板廠</option></select>
+<select id="ft" aria-label="面板技術"><option value="">全部技術</option></select>
+<label>尺寸 <input type="number" id="fs1" step="0.1" min="0" placeholder="從"> – <input type="number" id="fs2" step="0.1" min="0" placeholder="到"></label>
+<label>刷新率 ≥ <input type="number" id="fhz" min="0" placeholder="Hz"></label>
+<label>水平解析度 ≥ <input type="number" id="frw" min="0" placeholder="例 2560"></label>
+<label>SDR ≥ <input type="number" id="fsdr" min="0" placeholder="nits"></label>
+<select id="ftc" aria-label="觸控"><option value="">觸控不限</option><option>是</option><option>否</option></select>
+<select id="fc" aria-label="可信度"><option value="">可信度不限</option><option value="A">A 官方</option><option value="AB">A–B</option><option value="ABC">A–C</option><option value="D">D 傳聞</option></select>
+<label>第一次看到 <input type="date" id="fd1"> – <input type="date" id="fd2"></label>
+<label><input type="checkbox" id="fman"> 只看有人工更正的</label>
+<button type="button" id="freset">清除條件</button></form>
+<p id="fn" class="muted"></p>
+<div class="scroll"><table id="ftable" class="data"><thead><tr>
+<th data-s="b">品牌</th><th data-s="m">機型</th><th data-s="sz">尺寸</th><th data-s="t">技術</th><th data-s="rw">解析度</th><th data-s="hz">Hz</th>
+<th data-s="sdr">SDR</th><th data-s="p3">P3%</th><th data-s="mk">面板廠</th><th data-s="usd">美元起價</th><th data-s="c">可信度</th><th data-s="fs">第一次看到</th><th data-s="lu">更新</th></tr></thead><tbody></tbody></table></div>
+<p class="muted">點表頭排序；點機型看全部欄位、出處、歷次變更和更正。最多顯示 500 筆，再加條件縮小。</p>
+<script id="data" type="application/json">{{ data|safe }}</script>
+{% endblock %}

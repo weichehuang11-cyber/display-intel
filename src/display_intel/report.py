@@ -737,6 +737,10 @@ def build_report(db: DB, cfg: dict, llm=None) -> tuple[dict, str, Path, list[int
     events = db.unreported_events()
     ctx = build_context(events, db, cfg, today)
     ctx["_cfg"] = cfg
+    # NAS 網頁版的私人網址（GitHub Secret WEB_URL，Tailscale 才連得到；沒設就不顯示，網址不放進公開 repo）
+    from .archive import safe_url
+    from .config import env
+    ctx["web_url"] = safe_url(env("WEB_URL")) if env("WEB_URL").lower().startswith("https://") else ""
     ctx["highlights"] = highlights(ctx, llm)
     ctx["glossary"] = []
     html = render_html(ctx)

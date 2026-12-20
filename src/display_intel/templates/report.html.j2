@@ -104,6 +104,7 @@
   <div style="font-size:21px;font-weight:bold;margin:0 0 2px;">{{ title }}</div>
   <div style="color:#777;font-size:13px;margin-bottom:14px;">{{ date }}（週{{ weekday }}）・{{ period }}</div>
   {% if health %}<div style="font-size:13px;margin:-8px 0 14px;color:#555;">系統狀態：{{ health.icon }} {{ health.summary }}{% if health.level != "ok" %}（見文末「系統健康與資料查核」）{% endif %}</div>{% endif %}
+  {% if web_url %}<div style="font-size:13px;margin:-8px 0 14px;color:#555;">網頁版（查歷期、更正、分析、沒看過的趨勢）：<a href="{{ web_url }}" style="color:#0b6bcb;">打開 NAS 網頁版</a>（只有你的 Tailscale 裝置連得到）</div>{% endif %}
 
   {#- 關鍵數字：2 欄 × 2 列，手機也排得下 -#}
   <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:separate;border-spacing:6px;">

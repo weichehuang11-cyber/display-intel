@@ -88,7 +88,7 @@ def build_issue(db: DB, events: list[dict]) -> dict:
         kind = "rumor" if rec.confidence == Confidence.D and g["kind"] != "rumor_confirmed" else g["kind"]
         c = report.panel_card(rec, g["changes"] if kind != "new" else None)
         sections.setdefault(kind, []).append({
-            "brand": c["brand"], "model": c["model"], "screen": c["screen"], "bright": c["bright"],
+            "key": rec.key, "brand": c["brand"], "model": c["model"], "screen": c["screen"], "bright": c["bright"],
             "gamut": c["gamut"], "panel": c["panel"], "touch": c["touch"], "price": c["price"],
             "derived": c["derived"], "changes": c["changes"], "confidence": c["confidence"],
             "source_name": c["source_name"] or "", "source_url": safe_url(c["source_url"]), "kind": kind})

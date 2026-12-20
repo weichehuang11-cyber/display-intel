@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}沒看過的・顯示器情報{% endblock %}{% block body %}
+<h1>你還沒看過的</h1>
+<p class="muted">從 {{ baseline }} 起算。打開機型頁或那一期週報就算看過；趨勢按「知道了」。趨勢的數字之後又變很多，會再出現。</p>
+{% if un.count %}<p><button type="button" id="seeall">全部標為已看（{{ un.count }}）</button></p>{% else %}<p>都看過了。</p>{% endif %}
+{% if un.issues %}<h2>週報（{{ un.issues|length }}）</h2><ul class="list">{% for i in un.issues %}<li><a href="/issue/{{ i.date }}">{{ i.date }} 週報</a>
+<span class="muted">新機 {{ i.counts.new }}・更新 {{ i.counts.updated }}・傳聞證實 {{ i.counts.rumor_confirmed }}</span></li>{% endfor %}</ul>{% endif %}
+{% if un.signals %}<h2>趨勢與變化（{{ un.signals|length }}）</h2><ul class="list">{% for g in un.signals %}
+<li data-seen="sig:{{ g.key }}"><span class="tag">{{ g.kind }}</span>{% if g.again %}<span class="tag new">又變了</span>{% endif %}<a href="{{ g.link }}">{{ g.title }}</a>
+<button type="button" class="small seen">知道了</button><div class="muted">{{ g.detail }}</div></li>{% endfor %}</ul>{% endif %}
+{% macro rows(list) %}<div class="scroll"><table class="data"><tr><th>機型</th><th>螢幕</th><th>面板廠</th><th>可信度</th><th>更新</th></tr>
+{% for r in list %}<tr><td><a href="/model?k={{ r.k|urlencode }}">{{ r.b }} {{ r.m }}</a>{% if r.manual %} <span class="tag ok">更正</span>{% endif %}</td>
+<td>{{ r.sz|num }}{% if r.sz %}"{% endif %} {{ r.t }} {{ r.r }} {% if r.hz %}{{ r.hz|num }}Hz{% endif %}</td><td>{{ r.mk }}</td><td>{{ r.c }}</td><td>{{ r.lu }}</td></tr>{% endfor %}</table></div>{% endmacro %}
+{% if un.new %}<h2>新機型（{{ un.new|length }}）</h2>{{ rows(un.new) }}{% endif %}
+{% if un.updated %}<h2>規格有變的機型（{{ un.updated|length }}）</h2>{{ rows(un.updated) }}{% endif %}
+{% endblock %}

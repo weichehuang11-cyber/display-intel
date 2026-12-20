@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import time
@@ -423,10 +424,25 @@ def cmd_archive(cfg: dict, args) -> int:
     return 0
 
 
+def cmd_web(cfg: dict, args) -> int:
+    """NAS 網頁版：只有你連得到（Tailscale），要密碼登入。蒐集和週報照舊在 GitHub Actions。"""
+    from .web import serve
+    return serve(cfg)
+
+
+def cmd_web_update(cfg: dict, args) -> int:
+    """給 NAS 維運頁或手動用：拉最新 main，網頁服務會重新讀資料或用新程式重開。"""
+    from .web import update_cli
+    res = update_cli(cfg)
+    print(json.dumps(res, ensure_ascii=False))
+    return 0 if res["ok"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     p = argparse.ArgumentParser(prog="display_intel", description="筆電顯示器情報 agent")
-    p.add_argument("command", choices=["collect", "report", "run", "check-sources", "test-email", "demo", "doctor", "archive"])
+    p.add_argument("command", choices=["collect", "report", "run", "check-sources", "test-email", "demo", "doctor", "archive", "web",
+                                        "web-update"])
     p.add_argument("--config", default=None)
     p.add_argument("--out", default=None, help="archive：網頁存檔要寫到哪個資料夾（預設 output/archive）")
     p.add_argument("--dry-run", action="store_true", help="不寄信，只產生報告檔案")
@@ -439,7 +455,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(args.config)
     handler = {"collect": cmd_collect, "report": cmd_report, "run": cmd_run,
                "check-sources": cmd_check_sources, "test-email": cmd_test_email, "demo": cmd_demo,
-               "doctor": cmd_doctor, "archive": cmd_archive}[args.command]
+               "doctor": cmd_doctor, "archive": cmd_archive,
+               "web": cmd_web, "web-update": cmd_web_update}[args.command]
     return handler(cfg, args)
 
 

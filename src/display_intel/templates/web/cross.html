@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}{{ t.title }}{% endblock %}{% block body %}
+<p><a href="/analysis#cross">← 交叉分析</a></p><h1>{{ t.title }}</h1>
+<p>關聯 {{ "%.2f"|format(t.v) if t.v is not none else "—" }}・{{ t.base }} 款。{{ t.finding }}</p>
+<div class="scroll"><table class="data"><tr><th>{{ t.rname }} ＼ {{ t.cname }}</th><th>n</th>{% for c in t.cols %}<th>{{ c }}</th>{% endfor %}</tr>
+{% for r in t.rows %}<tr{% if r.n < 20 %} class="dim"{% endif %}><td>{{ r.name }}</td><td>{{ r.n }}</td>{% for c in t.cols %}<td>{{ r.pct[c] }}%</td>{% endfor %}</tr>{% endfor %}
+<tr class="shift"><td>整體</td><td>{{ t.base }}</td>{% for c in t.cols %}<td>{{ t.overall[c] }}%</td>{% endfor %}</tr></table></div>
+<p class="muted">每列加起來是 100%；和「整體」那列差越多，代表這個分類越偏向那一欄。</p>{% endblock %}
