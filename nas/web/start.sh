@@ -1,5 +1,5 @@
 #!/bin/sh
-# DSM「開機」觸發的任務用（root）：確保網頁服務在跑。容器本身是 restart: unless-stopped，這是保險。
+# DSM「開機」觸發的任務用：確保網頁服務在跑。開機任務請用非 root 的專用帳號（見 docs/NAS網頁版安裝.md 第 5 步）；該帳號要能執行 docker，否則這個腳本會失敗。容器本身是 restart: unless-stopped，這是保險。
 cd "$(dirname "$0")" || exit 1
 DOCKER=$(command -v docker || true)
 [ -z "$DOCKER" ] && [ -x /usr/local/bin/docker ] && DOCKER=/usr/local/bin/docker

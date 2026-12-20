@@ -34,7 +34,7 @@ web.py      NAS 網頁版（`web`、`web-update` 指令，12/20）：只給 Fred
             資料：容器每 WEB_SYNC_HOURS（2）小時 git fetch --depth 1 + reset 到 origin/main（公開 repo 不用權杖），src/、requirements.txt、nas/web/ 有變就重開（os._exit(3)，docker restart 接手），只有資料變就重建快照。
             快照：把 data/intel.sqlite 複製成 web-state/view.sqlite，套用 repo corrections/ 加網頁更正（corrections.apply），GitHub 的資料庫不動；分析、訊號、歷期（archive.build_issue）都在快照時算好。
             沒看過的：web-state/seen.json（rec:機型 key、issue:日期、sig:訊號 key＋數值；數值變超過 thr 再出現；第一次開以 7 天前為基準）；機型以「套更正前」的 last_updated 判斷。
-            更正：機型頁 → correction_csv（SHEET_COLUMNS 格式、自動帶比對尺寸／解析度，改尺寸或解析度時不帶）→ web-state/corrections；選「送到 GitHub」才用 WEB_GITHUB_TOKEN（只限本 repo、Contents 讀寫）PUT 到 corrections/web-*.csv。**公開 repo**：預設只存 NAS，送出前要確認。
+            更正：機型頁 → correction_csv（SHEET_COLUMNS 格式、自動帶比對尺寸／解析度，改尺寸或解析度時不帶）→ web-state/corrections；選「送到 GitHub」才用 WEB_GITHUB_TOKEN（只限本 repo 的 fine-grained github_pat_*，Contents 讀寫＋Pull requests 讀寫）從 main 建 corrections/web-* 分支、在分支上建立 corrections/web-*.csv、開 PR 到 main，由 Wei Che 手動合併；不直接寫 main。**公開 repo**：預設只存 NAS，送出前要確認。
             模板 templates/web/、靜態檔 web_static/（CSP script-src 'self'，不用 inline script／style；季度橫條用 SVG rect）；NAS 檔案在 nas/web/（Dockerfile、compose、entry.sh、setup.sh、start.sh、set-token.sh）；安裝 docs/NAS網頁版安裝.md
 __main__.py 總控：collect / report / run / check-sources / test-email / demo / archive / web / web-update
 demo.py     虛構範例資料，不需金鑰即可產生報告

@@ -3,7 +3,8 @@
 - 資料：NAS 上的 repo 複本（公開 repo，不用權杖）每隔幾小時 git 拉一次；蒐集和週報照舊在 GitHub Actions 跑。
 - 頁面：首頁（最新一期、週報通知）、查找（機型篩選、全文）、歷期週報、分析、「我沒看過的」、更正。
 - 更正：在機型頁填，存在 NAS（web-state/corrections），網頁馬上套用；選「送到 GitHub」才會以
-  CSV 檔 commit 到 corrections/（公開 repo），下次蒐集與週報就生效，網路新聞不能覆蓋。
+  CSV 檔放上 corrections/web-* 分支並開 Pull Request（公開 repo），Wei Che 在 GitHub 手動合併到 main 後，
+  下次蒐集與週報才生效，網路新聞不能覆蓋。不直接寫 main。
 - 已看紀錄存在 NAS（web-state/seen.json），不上傳。
 - 登入：.env 的 WEB_PASSWORD；連錯 5 次鎖 10 分鐘；cookie 只給同網站、JS 讀不到。
 - 不接 GitHub Pages、不寄信、不載入外部檔案；只有「出處」連結指向原文網站。
@@ -628,26 +629,71 @@ def correction_csv(rec: PanelRecord, values: dict, exclude: bool, note: str) -> 
     return text, errors
 
 
+GITHUB_API = "https://api.github.com"
+PR_BRANCH_PREFIX = "corrections/web-"
+_CSV_NAME = re.compile(r"web-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\.csv")
+
+
 def push_to_github(settings: Settings, name: str, text: str, label: str) -> dict:
-    """把一個更正 CSV commit 到 repo 的 corrections/（只在 Freddy 選「送到 GitHub」時）。"""
+    """把一個更正 CSV 放到新的 corrections/web-* 分支，再開 Pull Request 請 Wei Che 手動合併（不直接寫 main）。
+
+    步驟：讀 main 的 commit → 從 main 建分支 corrections/web-<時間>-<亂數> → 在分支上建立 CSV → 開 PR（base=main）。
+    權杖：只限本 repo 的 fine-grained token（github_pat_*），需要 Contents: Read and write 和 Pull requests: Read and write。
+    """
     if not settings.github_token:
         return {"ok": False, "error": "NAS 沒有設定 WEB_GITHUB_TOKEN，請下載 CSV 自己上傳，或回覆週報信附上"}
+    if not settings.github_token.startswith("github_pat_"):
+        return {"ok": False, "error": "WEB_GITHUB_TOKEN 不是 fine-grained 權杖（github_pat_ 開頭），沒有送出"}
+    if not _CSV_NAME.fullmatch(name or ""):
+        return {"ok": False, "error": "更正檔名格式不對，沒有送出"}
     import httpx
-    url = f"https://api.github.com/repos/{settings.github_repo}/contents/corrections/{quote(name)}"
-    body = {"message": f"corrections: 網頁更正 {label}"[:120], "branch": "main",
-            "content": base64.b64encode(("\ufeff" + text).encode("utf-8")).decode()}
+    repo = settings.github_repo
+    headers = {"Authorization": f"Bearer {settings.github_token}", "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "display-intel-web"}
+    branch = PR_BRANCH_PREFIX + name[len("web-"):-len(".csv")]
+
+    def call(method: str, path: str, body: dict | None = None):
+        return httpx.request(method, f"{GITHUB_API}/repos/{repo}{path}", json=body, timeout=30, headers=headers)
+
     try:
-        r = httpx.put(url, json=body, timeout=30, headers={
-            "Authorization": f"Bearer {settings.github_token}", "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "display-intel-web"})
+        r = call("GET", "/git/ref/heads/main")
+        if r.status_code != 200:
+            return {"ok": False, "error": _gh_error(r.status_code, "讀取 main")}
+        base_sha = ((r.json() or {}).get("object") or {}).get("sha") or ""
+        if not re.fullmatch(r"[0-9a-f]{40}", base_sha):
+            return {"ok": False, "error": "GitHub 回的 main commit 格式不對，沒有送出"}
+        r = call("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": base_sha})
+        if r.status_code == 422:  # 同一秒重送：分支名已存在，換一個亂數
+            branch = f"{branch}-{secrets.token_hex(2)}"
+            r = call("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": base_sha})
+        if r.status_code != 201:
+            return {"ok": False, "error": _gh_error(r.status_code, "建立分支")}
+        body = {"message": f"corrections: 網頁更正 {label}"[:120], "branch": branch,
+                "content": base64.b64encode(("\ufeff" + text).encode("utf-8")).decode()}
+        r = call("PUT", f"/contents/corrections/{quote(name)}", body)
+        if r.status_code not in (200, 201):
+            return {"ok": False, "error": _gh_error(r.status_code, "寫入分支") + f"（分支 {branch} 留在 GitHub，可刪除）"}
+        commit = (((r.json() or {}).get("commit") or {}).get("sha") or "")[:7]
+        pr_body = (f"NAS 網頁版送出的人工更正：{label}。\n\n"
+                   "檔案：`corrections/" + name + "`。合併到 main 後，下次蒐集或週報才會套用。\n"
+                   "請先看內容再合併；不要的話直接關閉這個 PR 並刪除分支。")
+        r = call("POST", "/pulls", {"title": f"corrections: 網頁更正 {label}"[:120], "head": branch,
+                                   "base": "main", "body": pr_body})
+        if r.status_code != 201:
+            return {"ok": False, "error": _gh_error(r.status_code, "開 Pull Request")
+                    + f"（分支 {branch} 已有這個檔案，可在 GitHub 手動開 PR 或刪除分支）"}
+        pr = r.json() or {}
+        return {"ok": True, "commit": commit, "branch": branch, "pr": pr.get("number"),
+                "pr_url": pr.get("html_url") or ""}
     except Exception as exc:
         return {"ok": False, "error": f"連不到 GitHub：{type(exc).__name__}"}
-    if r.status_code in (200, 201):
-        sha = ((r.json().get("commit") or {}).get("sha") or "")[:7]
-        return {"ok": True, "commit": sha}
-    msg = {401: "權杖無效或過期", 403: "權杖沒有寫入權限", 404: "找不到 repo（權杖沒有這個 repo 的權限）",
-           409: "GitHub 衝突，稍後再試", 422: "檔名已存在"}.get(r.status_code, f"GitHub 回 {r.status_code}")
-    return {"ok": False, "error": msg}
+
+
+def _gh_error(status: int, step: str) -> str:
+    msg = {401: "權杖無效或過期", 403: "權杖權限不夠（需要 Contents 和 Pull requests 都是 Read and write）",
+           404: "找不到 repo 或分支（權杖沒有這個 repo 的權限）", 409: "GitHub 衝突，稍後再試",
+           422: "GitHub 不接受這個請求（分支或檔名已存在，或 PR 已開過）"}.get(status, f"GitHub 回 {status}")
+    return f"{step}失敗：{msg}"
 
 
 # ---------------------------------------------------------------- 網頁
@@ -991,12 +1037,16 @@ def make_handler(app: App):
                     return 200, {"ok": True, "message": "已經送過了"}
                 res = push_to_github(app.settings, name, p["csv_text"], p.get("label", ""))
                 if res["ok"]:
-                    p.update(status="pushed", pushed=now_utc().isoformat(), commit=res.get("commit", ""), error="")
+                    p.update(status="pushed", pushed=now_utc().isoformat(), commit=res.get("commit", ""), error="",
+                             branch=res.get("branch", ""), pr=res.get("pr"), pr_url=res.get("pr_url", ""))
                 else:
                     p["error"] = res["error"]
                 app.state.save_pending(rows)
             if res["ok"]:
-                return 200, {"ok": True, "message": "已送到 GitHub，下次蒐集或週報就生效"}
+                pr = f"PR #{res['pr']}" if res.get("pr") else "Pull Request"
+                return 200, {"ok": True, "message": f"已開 {pr}（分支 {res.get('branch', '')}），"
+                                                   "Wei Che 在 GitHub 合併後，下次蒐集或週報才生效",
+                             "pr_url": res.get("pr_url", "")}
             return 502, {"ok": False, "error": res["error"]}
 
     return Handler
