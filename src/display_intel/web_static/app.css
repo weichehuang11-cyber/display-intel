@@ -28,3 +28,5 @@ button.small{min-height:34px;padding:3px 10px;font-size:.85rem;background:transp
 .toc,.pager{display:flex;flex-wrap:wrap;gap:6px 14px;margin:8px 0}.legend{font-size:.85rem}.cols{columns:3 220px}
 .login{max-width:360px;margin:12vh auto}.login form{display:flex;flex-direction:column;gap:12px}
 @media (max-width:640px){main{padding:10px}table.data{font-size:.82rem}.top{position:static}}
+/* polish-0012 排版：手機、平板（手指點）時小按鈕、選單、日期、數字欄至少 44px 高；桌機滑鼠維持原本的緊湊大小 */
+@media (pointer:coarse),(max-width:640px){button.small,select,input[type=date],input[type=number]{min-height:44px}}
