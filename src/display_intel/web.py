@@ -772,6 +772,98 @@ class App:
         return html.encode("utf-8")
 
 
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _parse_origin(value: str):
+    """把 Origin 解析成 (scheme, hostname, 有效埠)；不合法回 None。不丟例外。"""
+    try:
+        if not value or "*" in value:
+            return None
+        parts = urlsplit(value.strip())
+        scheme = parts.scheme.lower()
+        if scheme not in _DEFAULT_PORTS or "@" in parts.netloc or not parts.hostname:
+            return None
+        if parts.path not in ("", "/") or parts.query or parts.fragment:
+            return None
+        port = parts.port if parts.port is not None else _DEFAULT_PORTS[scheme]
+        return scheme, parts.hostname.lower(), port
+    except ValueError:
+        return None
+
+
+def _origin_key(scheme: str, hostname: str, port: int) -> str:
+    h = f"[{hostname}]" if ":" in hostname else hostname
+    return f"{scheme}://{h}" + ("" if port == _DEFAULT_PORTS[scheme] else f":{port}")
+
+
+def _parse_host(raw: str):
+    """把 Host / X-Forwarded-Host 的值解析成 (hostname, 明寫的埠或 None)；不合法回 None。"""
+    try:
+        raw = (raw or "").strip()
+        if not raw or "@" in raw or any(c in raw for c in "/?#\\ "):
+            return None
+        parts = urlsplit("//" + raw)
+        if not parts.hostname:
+            return None
+        return parts.hostname.lower(), parts.port
+    except ValueError:
+        return None
+
+
+def _allowed_origins(env_value: str) -> set[str]:
+    out = set()
+    for item in (env_value or "").split(","):
+        item = item.strip().rstrip("/")
+        if not item or "*" in item:
+            continue
+        parsed = _parse_origin(item)
+        if parsed:
+            out.add(_origin_key(*parsed))
+    return out
+
+
+def same_origin_ok(origin: str | None, xf_host: str | None, host: str | None,
+                   xf_port: str | None = None, allowed_env: str = "") -> bool:
+    """CSRF 來源檢查。全部是完整主機名／來源的相等比對，不用萬用字元、不比後綴或子字串。"""
+    if not origin:
+        return True
+    try:
+        if "@" in origin:
+            return False
+        o = _parse_origin(origin)
+        if not o:
+            return False
+        o_scheme, o_host, o_port = o
+        netloc = urlsplit(origin.strip()).netloc
+        # (a) 原本的完全相符
+        host_hdr = xf_host or host or ""
+        if host_hdr and netloc.lower() == host_hdr.strip().lower():
+            return True
+        # (b) 主機名相等 + 埠（有寫才比）
+        cand = None
+        from_xfh = False
+        if xf_host:
+            cand = _parse_host(xf_host.split(",", 1)[0])
+            from_xfh = True
+        elif host:
+            h = _parse_host(host)
+            if h and h[0] not in _LOOPBACK_HOSTS:
+                cand = h
+        if cand and cand[0] == o_host:
+            ok = cand[1] is None or cand[1] == o_port
+            if ok and from_xfh and xf_port is not None:
+                p = xf_port.split(",", 1)[0].strip()
+                ok = p.isascii() and p.isdigit() and 1 <= int(p) <= 65535 and int(p) == o_port
+            if ok:
+                return True
+        # (c) WEB_ALLOWED_ORIGINS 精確清單
+        return _origin_key(o_scheme, o_host, o_port) in _allowed_origins(allowed_env)
+    except (ValueError, TypeError):
+        return False
+
+
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
                                "connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
@@ -818,11 +910,9 @@ def make_handler(app: App):
             return app.auth.check(self.headers.get("Cookie"))
 
         def _same_origin(self) -> bool:
-            origin = self.headers.get("Origin")
-            if not origin:
-                return True
-            host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
-            return urlsplit(origin).netloc == host
+            return same_origin_ok(self.headers.get("Origin"), self.headers.get("X-Forwarded-Host"),
+                                  self.headers.get("Host"), self.headers.get("X-Forwarded-Port"),
+                                  os.environ.get("WEB_ALLOWED_ORIGINS", ""))
 
         # GET ---------------------------------------------------------------
         def do_HEAD(self):

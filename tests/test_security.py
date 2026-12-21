@@ -436,3 +436,139 @@ def test_branch_protection_wording_is_complete_and_conditional():
             assert need in t, (f, need)
         assert "這樣就算權杖外洩，也不能直接改" not in t, f
         assert "才會擋住" in t, f
+
+
+# ---- 登入 POST 的同源檢查（Tailscale Serve 非 443 埠）-------------------------
+# 只用虛構主機名：nas.example.ts.net、evil.example.com。
+
+@pytest.fixture
+def login_site(tmp_path, monkeypatch):
+    import threading
+    from http.server import ThreadingHTTPServer
+    monkeypatch.delenv("WEB_ALLOWED_ORIGINS", raising=False)
+    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+           "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
+    (tmp_path / "corr").mkdir()
+    st = web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="correct horse", cookie_secure=False)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_handler(web.App(st, cfg)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv.server_address[1]
+    srv.shutdown()
+
+
+def post_login(port, headers):
+    """直接用 http.client 送，才能自訂 Host 標頭。回傳 (狀態碼, 內文)。"""
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    body = b"password=wrong"
+    conn.putrequest("POST", "/login", skip_host=True, skip_accept_encoding=True)
+    hdrs = {"Host": "127.0.0.1:8792", "Content-Type": "application/x-www-form-urlencoded",
+            "Content-Length": str(len(body)), **headers}
+    for k, v in hdrs.items():
+        if v is not None:
+            conn.putheader(k, v)
+    conn.endheaders(body)
+    resp = conn.getresponse()
+    data = resp.read().decode("utf-8", "replace")
+    conn.close()
+    return resp.status, data
+
+
+def assert_allowed(port, headers):
+    code, data = post_login(port, headers)
+    assert code != 403 and "來源不對" not in data, (headers, code, data)
+    assert code == 303          # 密碼錯 → 導回登入頁，代表通過了來源檢查
+
+
+def assert_forbidden(port, headers):
+    code, data = post_login(port, headers)
+    assert code == 403 and "來源不對" in data, (headers, code, data)
+
+
+TS = "https://nas.example.ts.net:8447"
+
+
+@pytest.mark.parametrize("headers", [
+    {},                                                                   # 沒有 Origin：維持原行為
+    {"Origin": "http://127.0.0.1:8792"},                                  # 本機直連
+    {"Origin": TS, "X-Forwarded-Host": "nas.example.ts.net"},
+    {"Origin": TS, "X-Forwarded-Host": "nas.example.ts.net", "X-Forwarded-Port": "8447"},
+    {"Origin": TS, "X-Forwarded-Host": "NAS.Example.ts.net, proxy.internal", "X-Forwarded-Port": " 8447 , 80"},
+    {"Origin": TS, "X-Forwarded-Host": "nas.example.ts.net:8447"},
+    {"Origin": TS, "Host": "nas.example.ts.net"},
+    {"Origin": TS, "Host": "nas.example.ts.net:8447"},
+    {"Origin": "https://nas.example.ts.net", "Host": "nas.example.ts.net"},
+])
+def test_same_origin_allows(login_site, headers):
+    assert_allowed(login_site, headers)
+
+
+@pytest.mark.parametrize("headers", [
+    {"Origin": TS, "X-Forwarded-Host": "nas.example.ts.net", "X-Forwarded-Port": "9999"},
+    {"Origin": TS, "X-Forwarded-Host": "nas.example.ts.net", "X-Forwarded-Port": "abc"},
+    {"Origin": TS, "X-Forwarded-Host": "nas.example.ts.net", "X-Forwarded-Port": "0"},
+    {"Origin": TS, "X-Forwarded-Host": "nas.example.ts.net", "X-Forwarded-Port": "70000"},
+    {"Origin": TS, "X-Forwarded-Host": "nas.example.ts.net:9999"},
+    {"Origin": TS, "X-Forwarded-Host": "user@nas.example.ts.net"},
+    {"Origin": TS, "Host": "nas.example.ts.net:9999"},
+    {"Origin": "https://evil.example.com", "X-Forwarded-Host": "nas.example.ts.net"},
+    {"Origin": "https://evil.example.com"},
+    {"Origin": "https://nas.example.ts.net.evil.com", "X-Forwarded-Host": "nas.example.ts.net"},
+    {"Origin": "https://evil-nas.example.ts.net", "X-Forwarded-Host": "nas.example.ts.net"},
+    {"Origin": "https://evil.nas.example.ts.net", "Host": "nas.example.ts.net"},
+    {"Origin": "null", "X-Forwarded-Host": "nas.example.ts.net"},
+    {"Origin": "null"},
+    {"Origin": "javascript:alert(1)"},
+    {"Origin": "not-a-url"},
+    {"Origin": "http://127.0.0.1:9999"},                                  # loopback Host 不放行任意埠
+    {"Origin": "http://localhost:8792"},
+    {"Origin": "https://user@nas.example.ts.net:8447", "X-Forwarded-Host": "nas.example.ts.net"},
+    {"Origin": "https://[::1", "X-Forwarded-Host": "nas.example.ts.net"},   # 壞掉的 IPv6 括號
+    {"Origin": "https://nas.example.ts.net:99999", "X-Forwarded-Host": "nas.example.ts.net"},  # 壞掉的埠
+    {"Origin": "https://nas.example.ts.net:abc", "X-Forwarded-Host": "nas.example.ts.net"},
+    {"Origin": "ftp://nas.example.ts.net", "X-Forwarded-Host": "nas.example.ts.net"},
+    {"Origin": "http://nas.example.ts.net:8447", "X-Forwarded-Host": "nas.example.ts.net", "X-Forwarded-Port": "443"},
+])
+def test_same_origin_blocks_cross_site(login_site, headers):
+    assert_forbidden(login_site, headers)
+
+
+def test_allowed_origins_env(login_site, monkeypatch):
+    monkeypatch.setenv("WEB_ALLOWED_ORIGINS", " https://nas.example.ts.net:8447/ , https://other.example.ts.net ")
+    assert_allowed(login_site, {"Origin": TS})                            # Host: 127.0.0.1:8792、無 X-Forwarded-Host
+    assert_allowed(login_site, {"Origin": "HTTPS://NAS.example.ts.net:8447"})
+    assert_allowed(login_site, {"Origin": "https://other.example.ts.net:443"})
+    assert_forbidden(login_site, {"Origin": "https://evil.example.com"})
+    assert_forbidden(login_site, {"Origin": "https://nas.example.ts.net"})          # 埠不同
+    assert_forbidden(login_site, {"Origin": "https://nas.example.ts.net:9999"})
+    assert_forbidden(login_site, {"Origin": "http://nas.example.ts.net:8447"})      # scheme 不同
+    assert_forbidden(login_site, {"Origin": "https://nas.example.ts.net.evil.com:8447"})
+    assert_forbidden(login_site, {"Origin": "null"})
+
+
+@pytest.mark.parametrize("value", ["*", "https://*", "https://*.example.ts.net:8447", "*, https://evil.example.com"])
+def test_allowed_origins_wildcard_ignored(login_site, monkeypatch, value):
+    monkeypatch.setenv("WEB_ALLOWED_ORIGINS", value)
+    assert_forbidden(login_site, {"Origin": TS})
+    assert_forbidden(login_site, {"Origin": "https://nas.example.ts.net.evil.com"})
+
+
+@pytest.mark.parametrize("value", ["https://nas.example.ts.net:8447/path", "https://nas.example.ts.net:8447?x=1",
+                                   "https://nas.example.ts.net:8447#f", "https://u@nas.example.ts.net:8447",
+                                   "ftp://nas.example.ts.net:8447", "nas.example.ts.net:8447", "https://[::1"])
+def test_allowed_origins_bad_entries_ignored(login_site, monkeypatch, value):
+    monkeypatch.setenv("WEB_ALLOWED_ORIGINS", value)
+    assert_forbidden(login_site, {"Origin": TS})
+
+
+def test_same_origin_helper_never_raises():
+    for origin in ["https://[::1", "https://h:99999", "https://h:-1", "http://[", "https://%zz", "\x00", "https://:80"]:
+        assert web.same_origin_ok(origin, "nas.example.ts.net", "127.0.0.1:8792", "x", "https://[") is False
+    assert web.same_origin_ok(None, None, None) is True
+    assert web.same_origin_ok("", None, None) is True
+
+
+def test_docs_mention_allowed_origins():
+    doc = (ROOT / "docs" / "NAS網頁版安裝.md").read_text(encoding="utf-8")
+    assert "WEB_ALLOWED_ORIGINS=https://nas.example.ts.net:8447" in doc
+    assert "web-secrets/.env" in doc
