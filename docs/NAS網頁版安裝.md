@@ -110,6 +110,10 @@ sudo tailscale serve --bg --https=8447 http://127.0.0.1:8792
 - ✅ 首頁有「沒看過的」「機型」「期週報」四個數字，上方選單有查找、歷期週報、分析、沒看過的、更正。
 - 加到主畫面：iPhone Safari 分享 → 加入主畫面。
 - ↩ 不用退回，關掉分頁就好。
+- ⚠️ 登入時出現「來源不對」（403）才看這條，平常不用設：在 `web-secrets/.env` 加一行（選用）
+  `WEB_ALLOWED_ORIGINS=https://nas.example.ts.net:8447`（換成你自己網址列上的 `https://…:8447`，可用逗號列多個，不可用 `*`）。
+  只有在代理只轉 `Host: 127.0.0.1:8792`、沒有帶 `X-Forwarded-Host` 時才需要。
+  `nas/web/docker-compose.yml` 用 `env_file` 讀整個 `.env`，改完重啟容器即可，其他設定不用動。
 
 ## 5. 設開機自己起來【DSM 網頁：控制台 → 任務排程表】（非 root）
 
