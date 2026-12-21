@@ -210,10 +210,17 @@ def matches(c: dict, rec: PanelRecord) -> bool:
         return False
     if model_norm(s) != model_norm(PanelSpec(brand=str(c["brand"]), model=str(c["model"]))):
         return False
+    note = str(c.get("note") or "").strip()
     for k, v in (c.get("match") or {}).items():
         cur = getattr(s, k, None)
-        if cur is None or (str(cur).lower() != str(v).lower() and not (isinstance(cur, (int, float)) and _num(v) == cur)):
-            return False
+        if cur is not None and (str(cur).lower() == str(v).lower() or (isinstance(cur, (int, float)) and _num(v) == cur)):
+            continue
+        # 這筆更正自己改了比對欄位（例如比對 13 吋、改成 13.6 吋）：套用過後，只要那個欄位是這筆更正寫的就算對到，
+        # 不然下次就會被當成「找不到機型」（12/20 週報健康檢查 6 筆誤報）
+        fs = rec.field_sources.get(k)
+        if k in (c.get("set") or {}) and fs is not None and fs.kind == "manual" and fs.source == note:
+            continue
+        return False
     return True
 
 
