@@ -1015,6 +1015,30 @@ def test_manual_corrections(tmp_path):
     assert chk["level"] == "warn" and any("不存在" in n for n in chk["notes"])
 
 
+def test_correction_that_changes_its_match_field_still_matches(tmp_path):
+    """12/20 週報：比對 13 吋、改成 13.6 吋的更正，套用後第二次套用不能變成「找不到機型」（6 筆誤報）。"""
+    from display_intel import corrections, health
+    from display_intel.db import DB
+    db = DB(tmp_path / "c.sqlite")
+    for size in (13, 15):
+        verify.merge_panel(db, PanelSpec(brand="Apple", model="MacBook Air M5", size_inch=size, evidence={"size_inch": str(size)}),
+                           Confidence.C, art(url=f"https://a.com/{size}"), [])
+    (tmp_path / "corr").mkdir()
+    cfg = {"corrections_dir": str(tmp_path / "corr"), "corrections": [
+        {"brand": "Apple", "model": "MacBook Air M5", "match": {"size_inch": "13"}, "set": {"size_inch": "13.6", "price": "1099"},
+         "note": "Apple 官方"}]}
+    st = corrections.apply(db, cfg)
+    assert st["changed"] == 1 and not st["unmatched"]
+    st = corrections.apply(db, cfg)
+    assert st["changed"] == 0 and not st["unmatched"] and st["matched"] == 1  # 還是只對到改過的那一筆
+    sizes = sorted(r.spec.size_inch for r in db.all_panels())
+    assert sizes == [13.6, 15.0]
+    assert health.corrections_check(db.all_panels(), cfg)["level"] != "warn"
+    # 別的更正說明寫的不算：同一欄位被另一筆人工更正改過時，這筆還是對不到
+    other = {"brand": "Apple", "model": "MacBook Air M5", "match": {"size_inch": "13"}, "set": {"size_inch": "13.6"}, "note": "別人"}
+    assert not any(corrections.matches(other, r) for r in db.all_panels())
+
+
 def test_panel_ids_from_page_text(tmp_path):
     from display_intel.db import DB
     from display_intel.enrich import assign_panel_ids
