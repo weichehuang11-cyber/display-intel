@@ -572,3 +572,103 @@ def test_docs_mention_allowed_origins():
     doc = (ROOT / "docs" / "NAS網頁版安裝.md").read_text(encoding="utf-8")
     assert "WEB_ALLOWED_ORIGINS=https://nas.example.ts.net:8447" in doc
     assert "web-secrets/.env" in doc
+
+
+# ---- Referrer-Policy：same-origin（避免 Chrome 對同源表單 POST 送 Origin: null）----
+# 只用虛構主機名：nas.example.ts.net。
+
+def get_headers(port, path):
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("GET", path, headers={"Host": "nas.example.ts.net"})
+    resp = conn.getresponse()
+    resp.read()
+    conn.close()
+    return resp.status, resp
+
+
+def test_security_headers_referrer_policy_value():
+    assert web.SECURITY_HEADERS["Referrer-Policy"] == "same-origin"
+
+
+def test_login_page_referrer_policy_same_origin(login_site):
+    code, resp = get_headers(login_site, "/login")
+    assert code == 200
+    assert resp.getheader("Referrer-Policy") == "same-origin"
+
+
+def test_static_referrer_policy_same_origin(login_site):
+    code, resp = get_headers(login_site, "/static/app.css")
+    assert code == 200
+    assert resp.getheader("Referrer-Policy") == "same-origin"
+
+
+def test_unauthed_redirect_referrer_policy_same_origin(login_site):
+    code, resp = get_headers(login_site, "/")
+    assert code == 303 and resp.getheader("Location") == "/login"
+    assert resp.getheader("Referrer-Policy") == "same-origin"
+
+
+def test_login_origin_null_still_403(login_site):
+    code, data = post_login(login_site, {"Origin": "null"})
+    assert code == 403 and "來源不對" in data
+    code, data = post_login(login_site, {"Origin": "null", "X-Forwarded-Host": "nas.example.ts.net"})
+    assert code == 403 and "來源不對" in data
+
+
+# ---- base.html 的 <meta name="referrer">：meta 會覆寫 HTTP 標頭，須與 Referrer-Policy 一致（same-origin）----
+
+BASE_HTML = ROOT / "src" / "display_intel" / "templates" / "web" / "base.html"
+META_SAME_ORIGIN = '<meta name="referrer" content="same-origin">'
+
+
+def test_base_template_meta_referrer_same_origin():
+    html = BASE_HTML.read_text(encoding="utf-8")
+    assert META_SAME_ORIGIN in html
+    assert "no-referrer" not in html
+
+
+@pytest.fixture
+def authed_site(tmp_path, monkeypatch):
+    """同 login_site，但先 rebuild() 建好快照（空資料庫即可），登入後的頁面才不會回 503。"""
+    import threading
+    from http.server import ThreadingHTTPServer
+    monkeypatch.delenv("WEB_ALLOWED_ORIGINS", raising=False)
+    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+           "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
+    (tmp_path / "corr").mkdir()
+    st = web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="correct horse", cookie_secure=False)
+    app = web.App(st, cfg)
+    app.rebuild()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_handler(app))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv.server_address[1]
+    srv.shutdown()
+
+
+def test_authed_page_meta_referrer_same_origin(authed_site):
+    """登入後 GET /（home.html 繼承 base.html），頁面 meta 應為 same-origin，不得有 no-referrer。"""
+    import http.client
+    login_site = authed_site
+    from urllib.parse import quote
+    body = ("password=" + quote("correct horse")).encode()
+    conn = http.client.HTTPConnection("127.0.0.1", login_site, timeout=10)
+    conn.request("POST", "/login", body=body, headers={
+        "Host": "nas.example.ts.net", "Origin": "http://nas.example.ts.net",
+        "Content-Type": "application/x-www-form-urlencoded"})
+    resp = conn.getresponse()
+    resp.read()
+    conn.close()
+    assert resp.status == 303
+    cookie = (resp.getheader("Set-Cookie") or "").split(";")[0]
+    assert cookie.startswith("di_s=")
+
+    conn = http.client.HTTPConnection("127.0.0.1", login_site, timeout=10)
+    conn.request("GET", "/", headers={"Host": "nas.example.ts.net", "Cookie": cookie})
+    resp = conn.getresponse()
+    page = resp.read().decode("utf-8", "replace")
+    conn.close()
+    assert resp.status == 200
+    assert resp.getheader("Referrer-Policy") == "same-origin"
+    assert META_SAME_ORIGIN in page
+    assert "no-referrer" not in page
