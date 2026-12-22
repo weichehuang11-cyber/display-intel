@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.1.1"
+WEB_VERSION = "1.2.0"
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
@@ -130,6 +130,10 @@ def _write_json(path: Path, obj, mode: int = 0o600):
     os.replace(tmp, path)
 
 
+UNDO_SECONDS = 30 * 60
+UNDO_KEEP = 30
+
+
 class State:
     """NAS 上的狀態檔（不進 git）：已看紀錄、登入、更正、同步結果。"""
 
@@ -153,19 +157,64 @@ class State:
             s.setdefault("items", {})
             return s
 
-    def mark_seen(self, items: dict[str, object]):
-        """items：key → 當時的數值（沒有數值用 None）。"""
+    def mark_seen(self, items: dict[str, object]) -> dict[str, object]:
+        """items：key → 當時的數值（沒有數值用 None）。回傳每個 key 原本的紀錄（沒看過是 None），復原用。"""
         if not items:
-            return
+            return {}
         with self.lock:
             s = self.seen()
             at = now_utc().isoformat()
+            prev = {}
             for k, v in items.items():
-                s["items"][str(k)[:300]] = {"at": at, "v": v}
+                k = str(k)[:300]
+                prev[k] = s["items"].get(k)
+                s["items"][k] = {"at": at, "v": v}
             if len(s["items"]) > 20000:  # 太舊的刪掉，檔案不會一直長大
                 keep = sorted(s["items"].items(), key=lambda kv: kv[1].get("at", ""))[-15000:]
                 s["items"] = dict(keep)
             _write_json(self.seen_path, s)
+            return prev
+
+    def restore_seen(self, prev: dict[str, object]):
+        """把 mark_seen 回傳的原本紀錄放回去：原本沒看過的刪掉。"""
+        with self.lock:
+            s = self.seen()
+            for k, old in prev.items():
+                if old is None:
+                    s["items"].pop(k, None)
+                else:
+                    s["items"][k] = old
+            _write_json(self.seen_path, s)
+
+    # 復原 -------------------------------------------------------------
+    # 只記在記憶體：網站重開就不能復原（30 分鐘內、最近 UNDO_KEEP 個動作）
+    def push_undo(self, kind: str, data: dict, label: str) -> str:
+        with self.lock:
+            if not hasattr(self, "undos"):
+                self.undos = {}
+            now = time.time()
+            self.undos = {k: v for k, v in self.undos.items() if now - v["t"] < UNDO_SECONDS}
+            while len(self.undos) >= UNDO_KEEP:
+                self.undos.pop(min(self.undos, key=lambda k: self.undos[k]["t"]))
+            uid = secrets.token_urlsafe(9)
+            self.undos[uid] = {"kind": kind, "data": data, "label": label, "t": now}
+            return uid
+
+    def undo(self, uid: str) -> tuple[bool, str]:
+        with self.lock:
+            u = getattr(self, "undos", {}).pop(str(uid), None)
+            if not u or time.time() - u["t"] >= UNDO_SECONDS:
+                return False, "這個動作已經不能復原了（超過 30 分鐘或網站重開過）"
+            if u["kind"] == "seen":
+                self.restore_seen(u["data"])
+            elif u["kind"] in ("pending", "pending_new"):
+                rows = self.pending()
+                for p in rows:
+                    old = u["data"].get(p.get("csv"))
+                    if old and p.get("status") != "pushed":
+                        p["status"] = old
+                self.save_pending(rows)
+            return True, "已復原：" + u["label"]
 
     # 更正 -------------------------------------------------------------
     @property
@@ -630,6 +679,72 @@ def resolve_key(snap: "Snapshot", key: str) -> list[str]:
     return sorted(cands)
 
 
+# ---------------------------------------------------------------- 本期 3 個重點
+
+
+def issue_top3(snap: "Snapshot", d: str) -> list[dict]:
+    """一期週報的 3 個重點（程式挑，不經 AI）：傳聞證實 → 新機最高刷新率、最亮、最高 PPI → 首見面板技術 → 面板廠、平台。
+    每個重點：title、detail、link。同一款只出現一次。"""
+    iss = snap.issue_by_date.get(d)
+    if not iss:
+        return []
+    out: list[dict] = []
+    used: set[str] = set()
+
+    def add(title, detail, link, key=""):
+        if len(out) < 3 and (not key or key not in used):
+            out.append({"title": title, "detail": detail, "link": link})
+            used.add(key)
+
+    def mlink(k):
+        return "/model?k=" + quote(k, safe="")
+
+    sec = iss["sections"]
+    rc = sec.get("rumor_confirmed") or []
+    if rc:
+        c = rc[0]
+        more = f" 等 {len(rc)} 款" if len(rc) > 1 else ""
+        add(f"傳聞證實：{c['brand']} {c['model']}{more}", c["screen"], mlink(c["key"]), c["key"])
+    new = [(c, snap.records[c["key"]]) for c in sec.get("new") or [] if c.get("key") in snap.records]
+    picks = [
+        ("最高刷新率", lambda r: r.spec.refresh_hz, lambda v: f"{v:g}Hz"),
+        ("最亮", lambda r: analytics._brightness(r.spec), lambda v: f"{v:g} nits"),
+        ("像素密度最高", lambda r: r.ppi, lambda v: f"{v:g} PPI"),
+    ]
+    for label, get, fmt in picks:
+        vals = [(get(r), c) for c, r in new if get(r)]
+        if vals:
+            v, c = max(vals, key=lambda x: x[0])
+            detail = c["screen"] if fmt(v) in c["screen"] else "・".join(x for x in [fmt(v), c["screen"]] if x)
+            add(f"新機{label}：{c['brand']} {c['model']}", detail, mlink(c["key"]), c["key"])
+    techs: dict[str, dict] = {}
+    for c, r in new:
+        if r.spec.panel_tech:
+            techs.setdefault(r.spec.panel_tech, c)
+    if new and len(out) < 3:
+        n = len(new)
+        top = ", ".join(f"{t} {sum(1 for _, r in new if r.spec.panel_tech == t)}" for t in list(techs)[:3])
+        add(f"新機 {n} 款", top or "技術未知", f"/issue/{d}", "_count")
+    for r in iss["fab"][:1]:
+        add(f"面板廠：{r['maker']} {r['site']}".strip(), r["summary"][:80], f"/issue/{d}#fab", "_fab")
+    for r in iss["platform"][:1]:
+        add(f"平台：{r['vendor']} {r['tech']}".strip(), r["summary"][:80], f"/issue/{d}#platform", "_platform")
+    upd = sec.get("updated") or []
+    if upd:
+        add(f"規格更新 {len(upd)} 款", "、".join(f"{c['brand']} {c['model']}" for c in upd[:3]), f"/issue/{d}#updated", "_upd")
+    return out
+
+
+def palette_items(snap: "Snapshot") -> dict:
+    """Ctrl+K 指令面板的清單：機型（key、名稱、短規格）與歷期週報日期。頁面清單寫在 app.js。"""
+    models = []
+    for r in snap.rows:
+        short = " ".join(x for x in [f'{r["sz"]:g}"' if r["sz"] else "", r["t"], r["r"], f'{r["hz"]:g}Hz' if r["hz"] else ""] if x)
+        models.append([r["k"], f'{r["b"]} {r["m"]}'.strip(), short])
+    models.sort(key=lambda m: m[1].lower())
+    return {"models": models, "issues": [i["date"] for i in snap.issues]}
+
+
 # ---------------------------------------------------------------- 還沒看過的
 
 
@@ -1066,6 +1181,7 @@ def make_handler(app: App):
                 un = unseen(snap, app.state.seen())
                 latest = snap.issues[0] if snap.issues else None
                 return self._send(200, app.render("home.html", un=un, latest=latest,
+                                                  top3=issue_top3(snap, latest["date"]) if latest else [],
                                                   latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"]))
             if path == "/search":
                 return self._send(200, app.render("search.html", q=q.get("q", ""),
@@ -1130,6 +1246,8 @@ def make_handler(app: App):
                     return self._send(404, b"not found", "text/plain")
                 return self._send(200, ("\ufeff" + p["csv_text"]).encode("utf-8"), "text/csv; charset=utf-8",
                                   {"Content-Disposition": f'attachment; filename="{p["csv"]}"'})
+            if path == "/api/palette":
+                return self._json(200, palette_items(snap))
             if path == "/status":
                 return self._send(200, app.render("status.html", external=self._external(), client=self._client()))
             return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一頁。"))
@@ -1183,20 +1301,31 @@ def make_handler(app: App):
                             items[k] = sig.get(k[4:])
                         elif k.startswith(("rec:", "issue:")):
                             items[k] = None
-                app.state.mark_seen(items)
-                return self._json(200, {"ok": True, "marked": len(items)})
+                prev = app.state.mark_seen(items)
+                label = f"{len(items)} 項標為已看" if data.get("all") else "標為已看"
+                uid = app.state.push_undo("seen", prev, label) if prev else ""
+                return self._json(200, {"ok": True, "marked": len(items), "undo": uid})
+            if path == "/api/undo":
+                ok, msg = app.state.undo(str(data.get("id", "")))
+                if ok:
+                    app.rebuild()
+                return self._json(200 if ok else 410, {"ok": ok, "message": msg, "error": "" if ok else msg})
             if path == "/api/correct":
                 return self._json(*self._correct(data))
             if path == "/api/push":
                 return self._json(*self._push(str(data.get("csv", ""))))
             if path == "/api/withdraw":
-                rows = app.state.pending()
-                for p in rows:
-                    if p.get("csv") == data.get("csv") and p.get("status") != "pushed":
-                        p["status"] = "withdrawn"
-                app.state.save_pending(rows)
+                with app.state.lock:
+                    rows = app.state.pending()
+                    prev = {}
+                    for p in rows:
+                        if p.get("csv") == data.get("csv") and p.get("status") not in ("pushed", "withdrawn"):
+                            prev[p["csv"]] = p.get("status") or "nas"
+                            p["status"] = "withdrawn"
+                    app.state.save_pending(rows)
                 app.rebuild()
-                return self._json(200, {"ok": True})
+                uid = app.state.push_undo("pending", prev, "撤回更正") if prev else ""
+                return self._json(200, {"ok": True, "undo": uid})
             if path == "/api/update":
                 res = app.sync("立即更新")
                 msg = ("已是最新版" if not res.get("changed") else
@@ -1228,7 +1357,9 @@ def make_handler(app: App):
                 code, res = self._push(name)
                 msg += "；" + (res.get("message") or res.get("error", ""))
             app.rebuild()
-            return 200, {"ok": True, "message": msg, "csv": name}
+            # 只在 NAS 的更正可以復原（等於撤回）；已送到 GitHub 的不行
+            uid = "" if data.get("push") else app.state.push_undo("pending_new", {name: "withdrawn"}, "存這筆更正")
+            return 200, {"ok": True, "message": msg, "csv": name, "undo": uid}
 
         def _push(self, name: str) -> tuple[int, dict]:
             if self._external():
