@@ -2208,3 +2208,64 @@ def test_correction_already_applied_values_count_as_match():
     assert corrections.matches(c, rec)
     c2 = dict(c, set={"size_inch": 18.0, "sdr_nits": 500})  # 還有沒寫進去的值：仍要對原本的 13 吋
     assert not corrections.matches(c2, rec)
+
+
+# ---------- 12-22 資料正確（DI-017、DI-019、DI-021） ----------
+
+def test_parts_pages_and_portable_screens_are_not_laptops():
+    from display_intel.derive import non_laptop_reason
+    from display_intel.schema import PanelSpec
+    sp = PanelSpec(brand="Dell", model="XPS 17 9700", size_inch=17.3)
+    assert "零件" in non_laptop_reason(sp, "https://www.ebay.com/b/Dell-Laptop-Screens-LCD-Panels-17-3-in-Screen/31569")
+    assert "零件" in non_laptop_reason(sp, "msi-thin-15-lcd-screen-complete-assembly")
+    assert non_laptop_reason(PanelSpec(brand="LG Philips", model="LP154WP1"), "")
+    assert non_laptop_reason(PanelSpec(brand="ASUS", model="ZenScreen OLED"), "") == "攜帶式螢幕"
+    # 新聞說「是 XPS 13 的 replacement」不算零件
+    assert non_laptop_reason(PanelSpec(brand="Dell", model="XPS 14"), "Dell XPS 14 is the replacement for the XPS 13") is None
+
+
+def test_price_weight_conversion_and_price_cut_dropped():
+    from display_intel.derive import clean_price, price_quote_problem
+    from display_intel.schema import PanelSpec
+    def sp(p, cur, q):
+        return PanelSpec(brand="X", model="Y", price=p, price_currency=cur, evidence={"price": q})
+    assert price_quote_problem(1399, "weighs just 1,399 g") == "那個數字是重量"
+    assert clean_price(sp(1399, "USD", "weighs just 1,399 g"))[0].price is None
+    assert clean_price(sp(4700, "USD", "£3,699 (about $4,700)"))[0].price is None  # 換算值
+    assert clean_price(sp(3699, "GBP", "£3,699 (about $4,700)"))[0].price == 3699  # 原幣別那個數字留著
+    assert clean_price(sp(4999, "CNY", "价格约4999元"))[0].price == 4999  # 只是「約」不是換算
+    assert clean_price(sp(8499, "CNY", "价格也随之降到了8499"))[0].price is None
+    assert clean_price(sp(800, "USD", "down from $800"))[0].price is None
+    assert clean_price(sp(2000, "USD", "2,000달러"))[0].price_currency == "USD"
+
+
+def test_sdr_hdr_mixups():
+    from display_intel.derive import clean_brightness
+    from display_intel.schema import PanelSpec
+    s, fl, mv = clean_brightness(PanelSpec(brand="HP", model="OmniBook Ultra 16", sdr_nits=1100,
+                                           evidence={"sdr_nits": "1,100 nits peak brightness"}))
+    assert s.sdr_nits is None and s.hdr_peak_nits == 1100 and mv == {"sdr_nits": "hdr_peak_nits"}
+    s, _, mv = clean_brightness(PanelSpec(brand="HP", model="Omen 15", hdr_peak_nits=500, sdr_nits=300,
+                                          evidence={"hdr_peak_nits": "500 nits", "sdr_nits": "300 nits"}))
+    assert s.hdr_peak_nits is None and s.sdr_nits == 300 and mv == {"hdr_peak_nits": None}
+    # 300 nits peak 是一般筆電的最高 SDR，留著；寫了 SDR 的也留著；manual 欄位不動
+    s, _, mv = clean_brightness(PanelSpec(brand="L", model="IdeaPad", sdr_nits=300, evidence={"sdr_nits": "300 nits peak brightness"}))
+    assert s.sdr_nits == 300 and not mv
+    s, _, mv = clean_brightness(PanelSpec(brand="A", model="MBP", sdr_nits=1000, evidence={"sdr_nits": "1000 nits SDR, 1600 peak HDR"}))
+    assert not mv
+    s, _, mv = clean_brightness(PanelSpec(brand="H", model="O", sdr_nits=1100, evidence={"sdr_nits": "1100 peak"}), keep={"sdr_nits"})
+    assert not mv
+
+
+def test_recheck_brightness_moves_field_source(tmp_path):
+    from display_intel import verify
+    from display_intel.schema import FieldSource, PanelRecord, PanelSpec, Confidence
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    fs = FieldSource(url="https://a.example/x", source="A", conf=Confidence.C, at=now)
+    rec = PanelRecord(key="h|o|16|oled|?", spec=PanelSpec(brand="HP", model="O", sdr_nits=1100, evidence={"sdr_nits": "1100 nits peak"}),
+                      confidence=Confidence.C, source_url="https://a.example/x", source_name="A", first_seen=now, last_updated=now,
+                      field_sources={"sdr_nits": fs})
+    assert verify.recheck_brightness(rec)
+    assert rec.spec.hdr_peak_nits == 1100 and "hdr_peak_nits" in rec.field_sources and "sdr_nits" not in rec.field_sources
+    assert not verify.recheck_brightness(rec)  # 第二次不再變（idempotent）

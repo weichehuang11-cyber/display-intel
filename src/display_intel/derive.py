@@ -50,8 +50,8 @@ DEFAULT_FX_TO_USD = {"USD": 1.0, "TWD": 0.031, "CNY": 0.14, "EUR": 1.08, "JPY": 
                      "INR": 0.012, "AUD": 0.66, "CAD": 0.73, "HKD": 0.128, "SGD": 0.74}
 _CURRENCY_HINTS = [  # (正規表示式, 幣別)；順序重要：NT$、US$、HK$ 要在 $ 之前
     (r"nt\$|ntd|twd|新台幣|新臺幣|台幣|臺幣", "TWD"), (r"hk\$|hkd|港幣|港元", "HKD"), (r"(?<![a-z])s\$|sgd", "SGD"),
-    (r"(?<![a-z])a\$|aud", "AUD"), (r"(?<![a-z])c\$|cad", "CAD"), (r"us\$|usd|美元|美金", "USD"),
-    (r"rmb|cny|人民币|人民幣|元", "CNY"), (r"jpy|円|税込", "JPY"), (r"eur|€|欧元|歐元", "EUR"),
+    (r"(?<![a-z])a\$|aud", "AUD"), (r"(?<![a-z])c\$|cad", "CAD"), (r"us\$|usd|美元|美金|달러|\bdollars?\b", "USD"),
+    (r"rmb|cny|人民币|人民幣|\byuan\b|元", "CNY"), (r"jpy|円|税込", "JPY"), (r"eur|€|欧元|歐元", "EUR"),
     (r"gbp|£|英镑|英鎊", "GBP"), (r"krw|₩|원", "KRW"), (r"inr|₹|rs\.", "INR"), (r"\$", "USD"),
 ]
 
@@ -274,8 +274,14 @@ _MONITOR_MODEL_RE = re.compile(r"\bodyssey\b|\bpredator x\d|\baw\d{4}|\bultragea
 # 面板廠自己的面板產品（例如 BOE「16英寸LTPS 3.1K笔记本产品」）不是筆電機型；
 # Samsung、LG、Sharp 也賣筆電，所以不列入
 PANEL_MAKER_BRANDS = {"boe", "京东方", "京東方", "csot", "tcl csot", "华星", "華星", "auo", "友達", "友达", "innolux", "群創", "群创",
-                      "tianma", "天马", "天馬", "visionox", "维信诺", "維信諾", "everdisplay", "和辉", "和輝", "hkc", "惠科"}
+                      "tianma", "天马", "天馬", "visionox", "维信诺", "維信諾", "everdisplay", "和辉", "和輝", "hkc", "惠科",
+                      "lg philips", "lg display", "lgd", "samsung display", "sdc", "japan display", "jdi"}
 MONITOR_ONLY_BRANDS = {"innocn", "ktc", "aoc", "benq", "viewsonic", "eizo", "koorui", "titan army", "泰坦军团", "huntkey", "jsaux"}
+# 12/19 查核（DI-017）：零件網站與 eBay 分類頁的替換面板、螢幕總成被當成筆電機型。只看網址或標題，用明確的零件字樣，
+# 不用單獨的「replacement」（新聞常寫「XPS 14 是 XPS 13 的 replacement」）
+_PARTS_RE = re.compile(r"lcd[-_ ]?(?:screen|panel)s?\b|laptop[-_ ]screens?\b|replacement[-_ ](?:parts?|laptop|screens?|lcd|display|panel)|"
+                       r"screen[-_ ](?:complete[-_ ])?assembly|display[-_ ]assembly|digitizer|屏幕总成|螢幕總成|面板總成|替換螢幕|替换屏|液晶屏幕?更换", re.I)
+_PORTABLE_NAME_RE = re.compile(r"zenscreen|portable[\s-]?monitor|mobile[\s-]?monitor|flipgo|便携显示器|便攜螢幕|攜帶式螢幕", re.I)
 _PORTABLE_RE = re.compile(r"portable[\s-]?monitor|screen[\s-]?extender|螢幕擴展|屏幕扩展|/monitors?/|攜帶式螢幕|便携屏|便攜螢幕|モバイルモニター", re.I)
 
 
@@ -295,6 +301,10 @@ def non_laptop_reason(spec: PanelSpec, context: str = "") -> Optional[str]:
         return None
     if _TABLET_RE.search(name):
         return "平板電腦"
+    if _PARTS_RE.search(context or "") or _PARTS_RE.search(name):
+        return "替換面板或螢幕總成（零件頁），不是筆電機型"
+    if _PORTABLE_NAME_RE.search(name):
+        return "攜帶式螢幕"
     if (spec.brand or "").strip().lower() in PANEL_MAKER_BRANDS:
         return "面板廠的面板產品，不是筆電機型"
     if (spec.brand or "").strip().lower() in MONITOR_ONLY_BRANDS:
@@ -371,6 +381,33 @@ def not_new_reason(spec: PanelSpec, url: Optional[str], title: Optional[str], to
     return None
 
 
+_WEIGHT_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:g|kg|grams?|公克|克|公斤|lbs?|pounds)(?![a-z])", re.I)
+_CONVERT_RE = re.compile(r"≈|\bapprox(?:imately)?\b|\broughly\b|\babout\b|\baround\b|equivalent|\bconverts?\b|"
+                         r"約合|约合|折合|相當於|相当于|換算|换算", re.I)
+
+
+def _amounts(text: str) -> list[float]:
+    return [float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", text or "") if x.replace(",", "")]
+
+
+def price_quote_problem(price: Optional[float], quote: str) -> Optional[str]:
+    """價格原文片段的問題（DI-019）：那個數字其實是重量；或是另一種幣別的換算值（例如「£3,699（約 $4,700）」取了後面）。
+    沒問題回傳 None。只看片段本身，不猜。"""
+    if not price or not quote:
+        return None
+    for m in _WEIGHT_RE.finditer(quote):
+        if abs(float(m.group(1).replace(",", "")) - price) < 0.5:
+            return "那個數字是重量"
+    c = _CONVERT_RE.search(quote)
+    if c:
+        before, after = quote[:c.start()], quote[c.end():]
+        # 換算字前後各有一種幣別，而且價格是換算字後面的數字 → 換算值
+        if normalize_currency(before) and normalize_currency(after) and normalize_currency(before) != normalize_currency(after) \
+                and any(abs(a - price) < 0.5 for a in _amounts(after)) and not any(abs(a - price) < 0.5 for a in _amounts(before)):
+            return "是另一種幣別的換算值"
+    return None
+
+
 def clean_price(spec: PanelSpec) -> tuple[PanelSpec, list[str]]:
     """統一幣別；認不得幣別或換算後不合理（低於 US$150 或高於 US$10,000）就移除價格。"""
     if not spec.price:
@@ -381,12 +418,19 @@ def clean_price(spec: PanelSpec) -> tuple[PanelSpec, list[str]]:
             return PanelSpec(**data), []
         return spec, []
     quote = str(spec.evidence.get("price") or "")
-    if re.search(r"\bdeals?\b|\bsale\b|\bsave\b|\boff\b|discount|\bat (?:best buy|amazon|walmart|newegg|costco|target)\b|"
+    if re.search(r"\bdeals?\b|\bsale\b|\bsave\b|\boff\b|discount|\bcheaper\b|\breduced\b|down from|\bwas \$|marked down|"
+                 r"降到|降至|降价|降價|立减|立減|省下?\d|\bat (?:best buy|amazon|walmart|newegg|costco|target)\b|"
                  r"cyber monday|black friday|prime day|折扣|優惠|特價|特价|促銷|促销|到手價|到手价|券後|券后|直降|限時|限时|セール", quote, re.I):
         data = spec.model_dump()
         data["price"] = data["price_currency"] = None
         data["evidence"].pop("price", None)
         return PanelSpec(**data), [f"促銷價不收（只收上市起價）：{quote[:40]}"]
+    why = price_quote_problem(spec.price, quote)
+    if why:
+        data = spec.model_dump()
+        data["price"] = data["price_currency"] = None
+        data["evidence"].pop("price", None)
+        return PanelSpec(**data), [f"{why}，價格不收：{quote[:40]}"]
     # 原文寫的幣別（例如「USD 2,999.99」）優先於 AI 判斷
     cur = normalize_currency(quote) or normalize_currency(spec.price_currency)
     usd = price_usd(spec.price, cur)
@@ -399,12 +443,57 @@ def clean_price(spec: PanelSpec) -> tuple[PanelSpec, list[str]]:
     return PanelSpec(**data), []
 
 
+_PEAK_WORDS = re.compile(r"peak|\bhdr|峰值|最高亮度|max(?:imum)?\s+brightness|highlight", re.I)
+_SDR_WORDS = re.compile(r"\bsdr\b|typ(?:ical)?\b|典型|標準|标准|average|平均|sustained|full[\s-]?screen|全屏|全螢幕", re.I)
+_HDR_WORDS = re.compile(r"hdr|peak|峰值|最高|max|highlight|dolby|vesa|true\s*black", re.I)
+SDR_PEAK_LIMIT = 600  # 筆電 SDR 很少超過 600 nits；寫 peak 又超過就當成 HDR 峰值
+
+
+def clean_brightness(spec: PanelSpec, keep: set | frozenset = frozenset()) -> tuple[PanelSpec, list[str], dict]:
+    """SDR 與 HDR 峰值混用（DI-021）。回傳（新規格, 問題標記, 欄位搬移 {舊欄位: 新欄位 或 None＝刪除}）。keep 裡的欄位不動。
+    - SDR 的原文寫「peak／HDR／峰值」、沒寫 SDR／典型，而且數值 >600 → 不是 SDR：HDR 空著就搬過去，否則刪除
+    - HDR 峰值的原文完全沒有 HDR／peak／峰值這類字，數值 ≤600 → 是一般亮度：SDR 空著就搬過去，否則刪除"""
+    data = spec.model_dump()
+    ev = data["evidence"]
+    flags, moves = [], {}
+    sdr, hdr = data.get("sdr_nits"), data.get("hdr_peak_nits")
+    if sdr and "sdr_nits" not in keep:
+        q = str(ev.get("sdr_nits") or "")
+        if _PEAK_WORDS.search(q) and not _SDR_WORDS.search(q) and sdr > SDR_PEAK_LIMIT:
+            if not hdr and "hdr_peak_nits" not in keep:
+                data["hdr_peak_nits"], ev["hdr_peak_nits"] = sdr, ev.get("sdr_nits")
+                moves["sdr_nits"] = "hdr_peak_nits"
+                flags.append(f"原文寫的是峰值亮度，從 SDR 改到 HDR 峰值：{sdr:g} nits")
+            else:
+                moves["sdr_nits"] = None
+                flags.append(f"原文寫的是峰值亮度，不是 SDR，已移除：SDR {sdr:g} nits")
+            data["sdr_nits"] = None
+            ev.pop("sdr_nits", None)
+            sdr = None
+    hdr = data.get("hdr_peak_nits")
+    if hdr and "hdr_peak_nits" not in keep and moves.get("sdr_nits") != "hdr_peak_nits":
+        q = str(ev.get("hdr_peak_nits") or "")
+        if q and not _HDR_WORDS.search(q) and hdr <= SDR_PEAK_LIMIT:
+            if not sdr and "sdr_nits" not in keep:
+                data["sdr_nits"], ev["sdr_nits"] = hdr, ev.get("hdr_peak_nits")
+                moves["hdr_peak_nits"] = "sdr_nits"
+                flags.append(f"原文沒寫 HDR 或峰值，從 HDR 峰值改到 SDR：{hdr:g} nits")
+            else:
+                moves["hdr_peak_nits"] = None
+                flags.append(f"原文沒寫 HDR 或峰值，已移除：HDR 峰值 {hdr:g} nits")
+            data["hdr_peak_nits"] = None
+            ev.pop("hdr_peak_nits", None)
+    return (PanelSpec(**data), flags, moves) if moves else (spec, [], {})
+
+
 def clean_spec(spec: PanelSpec, text: str) -> tuple[PanelSpec, list[str]]:
     """依序執行：原文依據檢查 → 價格幣別 → 合理性檢查。回傳清理後的規格與問題標記。"""
     spec, dropped = enforce_evidence(spec, text)
     flags = [f"無原文依據已移除：{f}" for f in dropped]
     spec, pf = clean_price(spec)
     flags += pf
+    spec, bf, _ = clean_brightness(spec)
+    flags += bf
     bad = plausibility_issues(spec)
     if bad:
         data = spec.model_dump()
