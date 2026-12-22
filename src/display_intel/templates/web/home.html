@@ -3,12 +3,12 @@
 <a href="/issue/{{ latest.date }}">打開這一期</a></div>{% endif %}
 <section class="cards4">
 <a class="stat" href="/unseen"><b>{{ un.count }}</b><span>沒看過的</span></a>
-<a class="stat" href="/search"><b>{{ snap.rows|length }}</b><span>機型（不含待確認）</span></a>
+<a class="stat" href="/search"><b>{{ snap.rows|length }}</b><span>機型</span></a>
 <a class="stat" href="/issues"><b>{{ snap.issues|length }}</b><span>期週報</span></a>
-<a class="stat" href="/corrections"><b>{{ snap.overlay.pending }}</b><span>還沒進週報的更正</span></a></section>
-<h2>查找</h2><form action="/search" method="get" class="row"><input type="search" name="q" placeholder="品牌、機型、面板廠、技術，例如：ASUS OLED 120" aria-label="查找"><button>查</button></form>
+<a class="stat" href="/corrections"><b>{{ snap.overlay.pending }}</b><span>待送更正</span></a></section>
+<h2>查找</h2><form action="/search" method="get" class="row"><input type="search" name="q" placeholder="例如 ASUS OLED 120" aria-label="查找"><button>查</button></form>
 {% if un.signals %}<h2>你還沒看過的趨勢</h2><ul class="list">{% for g in un.signals[:6] %}
-<li><span class="tag">{{ g.kind }}</span><a href="{{ g.link }}">{{ g.title }}</a><div class="muted">{{ g.detail }}</div></li>{% endfor %}</ul>
+<li class="sig"><span class="tag">{{ g.kind }}</span><a href="{{ g.link }}">{{ g.title }}</a><div class="muted">{{ g.detail }}</div></li>{% endfor %}</ul>
 {% if un.signals|length > 6 %}<p><a href="/unseen">全部 {{ un.signals|length }} 則</a></p>{% endif %}{% endif %}
 {% if un.new %}<h2>沒看過的新機（{{ un.new|length }}）</h2><ul class="list">{% for r in un.new[:8] %}
 <li><a href="/model?k={{ r.k|urlencode }}">{{ r.b }} {{ r.m }}</a> <span class="muted">{{ r.sz|num }}" {{ r.t }} {{ r.r }} {{ r.hz|num }}{% if r.hz %}Hz{% endif %}・{{ r.lu }}</span></li>{% endfor %}</ul>{% endif %}

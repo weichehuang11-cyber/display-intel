@@ -195,3 +195,18 @@ cd /volume1/homes/display-intel/repo/nas/web && sudo sh set-token.sh
 - **不要備份**：`web-state/sessions.json`（登入紀錄）和整個 `web-secrets/`（`.env`：登入密碼和 GitHub 權杖）。
 - 【NAS・DSM 網頁】Hyper Backup → 選備份任務 → 編輯 → 在資料夾清單取消勾選 `display-intel/web-secrets`；檔案篩選（如果有）排除 `sessions.json`。Hyper Backup 能不能排除單一檔案、畫面名稱【未實測】。不能排除單一檔案時，`sessions.json` 會一起備份：它只存登入代碼的 SHA-256 雜湊，拿到也無法直接登入（推論），但所有異地備份都必須加密。
 - 密碼忘了可以重設，權杖可以重建，所以不備份 `web-secrets/` 不會失去資料。
+
+## 7.（選用）外網也能開：Tailscale Funnel【NAS 的 SSH】
+
+沒裝 Tailscale 的電腦也要能開時才做。網頁版 1.1.1 起，從 Funnel 進來的連線：密碼要 16 字以上才能登入、登入只維持 7 天、不能「送到 GitHub」；連錯鎖定以來源分開算，別人亂試不會把你在家裡（Tailscale）也鎖住；所有外網合計 10 分鐘連錯 30 次會暫停外網登入 10 分鐘。
+
+1. 密碼改成 16 字以上：編輯 `web-secrets/.env` 的 `WEB_PASSWORD=`，存檔後
+   `cd /volume1/homes/display-intel/repo/nas/web && sudo docker compose up -d`（`docker restart` 不會重讀 .env）。
+   - ✅ 用 Tailscale 網址以新密碼登入成功。
+2. 開 Funnel（只能用 443、8443、10000，443 給投資、8443 留給小手畫畫，所以用 10000）：
+   `sudo tailscale funnel --bg --https=10000 http://127.0.0.1:8792`
+   - 第一次會印出一個 Tailscale 網址，要你在管理頁允許這台用 Funnel，照著按允許再跑一次。
+   - ✅ `sudo tailscale funnel status` 看到 `https://<你的 NAS>.ts.net:10000 (Funnel on)`。
+   - ✅ 手機關掉 Tailscale、用 5G 打開 `https://<你的 NAS>.ts.net:10000`，登入後「狀態與更新」頁寫「外網（Tailscale Funnel）」。
+3. ↩ 關掉外網：`sudo tailscale funnel --https=10000 off`（Tailscale 的 8447 不受影響）。
+- ⚠️ 網址（xxx.ts.net:10000）會出現在公開的憑證紀錄，等於別人找得到；安全靠的是密碼，所以第 1 步不能省。
