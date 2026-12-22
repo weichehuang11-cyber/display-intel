@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.2.0"
+WEB_VERSION = "1.3.0"
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
@@ -679,6 +679,113 @@ def resolve_key(snap: "Snapshot", key: str) -> list[str]:
     return sorted(cands)
 
 
+# ---------------------------------------------------------------- 並排比較、排行榜
+
+COMPARE_MAX = 4
+HIGHER_BETTER = {"sdr_nits", "hdr_peak_nits", "srgb_pct", "dci_p3_pct", "adobe_rgb_pct", "ntsc_pct", "refresh_hz",
+                 "color_depth_bit", "mini_led_zones", "pwm_hz", "screen_to_body_pct", "uniformity_pct", "res_w", "res_h",
+                 "_ppi", "_done"}
+LOWER_BETTER = {"response_ms", "delta_e", "reflectance_pct", "panel_power_w", "vrr_min_hz", "panel_thickness_mm", "_usd"}
+
+
+def compare_table(snap: "Snapshot", keys: list[str]) -> dict:
+    """2～4 款逐欄對照：只列至少一款有值的欄位；值不一樣的列標出來，數值欄位標最好的（越大越好或越小越好）。
+    找不到的 key 先用 resolve_key 換成目前的紀錄，還是找不到就略過並列在 missing。"""
+    recs, missing = [], []
+    for k in keys[:COMPARE_MAX]:
+        rec = snap.records.get(k)
+        if not rec:
+            alt = resolve_key(snap, k)
+            rec = snap.records.get(alt[0]) if len(alt) == 1 else None
+        if rec and rec.confidence != Confidence.E and rec.key not in [r.key for r in recs]:
+            recs.append(rec)
+        elif not rec:
+            missing.append(k)
+    rows = []
+
+    def add(f, label, vals, raw):
+        shown = [("" if v in (None, "", []) else v) for v in vals]
+        if not any(x != "" for x in shown):
+            return
+        best = set()
+        nums = [(i, x) for i, x in enumerate(raw) if isinstance(x, (int, float)) and not isinstance(x, bool)]
+        if len(nums) >= 2 and (f in HIGHER_BETTER or f in LOWER_BETTER):
+            target = (max if f in HIGHER_BETTER else min)(x for _, x in nums)
+            if len({x for _, x in nums}) > 1:
+                best = {i for i, x in nums if x == target}
+        rows.append({"f": f, "label": label, "vals": shown, "diff": len({str(x) for x in shown}) > 1, "best": best})
+
+    dumps = [r.spec.model_dump() for r in recs]
+    rows_meta = [model_row(r) for r in recs]
+    add("_conf", "可信度", [r.confidence.label for r in recs], [None] * len(recs))
+    add("_ppi", "像素密度 PPI", [_num(r.ppi) if r.ppi else "" for r in recs], [r.ppi for r in recs])
+    add("_usd", "美元起價（約）", [f"${m['usd']:,.0f}" if m["usd"] else "" for m in rows_meta], [m["usd"] for m in rows_meta])
+    add("_done", "規格完整度 %", [m["done"] for m in rows_meta], [m["done"] for m in rows_meta])
+    for f, label in report.FIELD_LABELS.items():
+        if f in ("brand", "model", "price", "price_currency"):
+            continue
+        vals, raw = [], []
+        for d in dumps:
+            v = d.get(f)
+            raw.append(v)
+            if isinstance(v, bool):
+                v = "是" if v else "否"
+            elif isinstance(v, list):
+                v = "、".join(map(str, v))
+            vals.append(_num(v) if v not in (None, "", []) else "")
+        if f == "panel_maker":
+            vals = [r.maker or v for r, v in zip(recs, vals)]
+        add(f, label, vals, raw)
+    add("_fs", "第一次看到", [m["fs"] for m in rows_meta], [None] * len(recs))
+    add("_lu", "最後更新", [m["lu"] for m in rows_meta], [None] * len(recs))
+    return {"recs": recs, "rows": rows, "missing": missing, "sel": [r.key for r in recs]}
+
+
+RANK_METRICS = [
+    ("refresh_hz", "刷新率", "Hz", True), ("sdr_nits", "SDR 亮度", "nits", True), ("hdr_peak_nits", "HDR 峰值亮度", "nits", True),
+    ("dci_p3_pct", "DCI-P3", "%", True), ("ppi", "像素密度", "PPI", True), ("response_ms", "反應時間", "ms", False),
+    ("pwm_hz", "PWM 頻率", "Hz", True), ("usd", "美元起價（低到高）", "US$", False),
+]
+RANK_SIZES = {"": ("全部尺寸", 0, 99), "13": ("13–14.9 吋", 13, 14.95), "15": ("15–16.9 吋", 15, 16.95), "17": ("17 吋以上", 17, 99),
+              "12": ("13 吋以下", 0, 12.95)}
+RANK_TOP = 30
+
+
+def rank_rows(snap: "Snapshot", metric: str, size: str = "", tech: str = "", rumor: bool = False) -> list[dict]:
+    """排行榜：同一個數值由好到壞，前 RANK_TOP 款。預設不含 D 傳聞；同值時最近更新的在前。"""
+    m = next((x for x in RANK_METRICS if x[0] == metric), RANK_METRICS[0])
+    lo, hi = RANK_SIZES.get(size, RANK_SIZES[""])[1:]
+    out = []
+    for rec in snap.records.values():
+        if rec.confidence == Confidence.E or (rec.confidence == Confidence.D and not rumor):
+            continue
+        sz = rec.spec.size_inch or rec.size_inferred or 0
+        if size and not (lo <= sz <= hi):
+            continue
+        t = rec.spec.panel_tech or ""
+        if tech == "OLED" and "OLED" not in t.upper():
+            continue
+        if tech == "LCD" and ("OLED" in t.upper() or not t):
+            continue
+        if m[0] == "ppi":
+            v = rec.ppi
+        elif m[0] == "usd":
+            v = _price_usd(rec)
+        else:
+            v = getattr(rec.spec, m[0], None)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            out.append((v, rec))
+    out.sort(key=lambda x: (-x[0] if m[3] else x[0], -(x[1].last_updated.timestamp() if x[1].last_updated else 0)))
+    rows, place, prev = [], 0, None
+    for i, (v, rec) in enumerate(out[:RANK_TOP]):
+        if v != prev:
+            place, prev = i + 1, v
+        r = model_row(rec)
+        r.update(place=place, v=_num(round(v, 1)), unit=m[2])
+        rows.append(r)
+    return rows
+
+
 # ---------------------------------------------------------------- 本期 3 個重點
 
 
@@ -1246,6 +1353,18 @@ def make_handler(app: App):
                     return self._send(404, b"not found", "text/plain")
                 return self._send(200, ("\ufeff" + p["csv_text"]).encode("utf-8"), "text/csv; charset=utf-8",
                                   {"Content-Disposition": f'attachment; filename="{p["csv"]}"'})
+            if path == "/compare":
+                keys = [k for k in parse_qs(urlsplit(self.path).query).get("k", []) if k][:COMPARE_MAX]
+                return self._send(200, app.render("compare.html", cmp=compare_table(snap, keys), limit=COMPARE_MAX))
+            if path == "/rank":
+                metric = q.get("f", RANK_METRICS[0][0])
+                if metric not in {m[0] for m in RANK_METRICS}:
+                    metric = RANK_METRICS[0][0]
+                size = q.get("sz", "") if q.get("sz", "") in RANK_SIZES else ""
+                tech = q.get("t", "") if q.get("t", "") in ("OLED", "LCD") else ""
+                rumor = q.get("d") == "1"
+                return self._send(200, app.render("rank.html", rows=rank_rows(snap, metric, size, tech, rumor), metrics=RANK_METRICS,
+                                                  sizes=RANK_SIZES, f=metric, sz=size, t=tech, d=rumor, top=RANK_TOP))
             if path == "/api/palette":
                 return self._json(200, palette_items(snap))
             if path == "/status":

@@ -9,9 +9,29 @@ function el(tag,text,attrs){var e=document.createElement(tag);if(text!=null)e.te
 // 目前這頁的選單項目標出來
 $$('.top nav a').forEach(function(a){var p=a.getAttribute('href');if(p!=='/'&&location.pathname.indexOf(p)===0)a.setAttribute('aria-current','page')});
 
+// ---------- 並排比較 ----------
+// 選的機型記在這台裝置（localStorage），最多 4 款；比較頁網址帶 k=，可以加書籤。
+var CMP_MAX=4;
+function cmpGet(){try{var v=JSON.parse(localStorage.getItem('di-cmp')||'[]');return Array.isArray(v)?v.filter(function(x){return typeof x==='string'}).slice(0,CMP_MAX):[]}catch(e){return []}}
+function cmpSet(v){try{localStorage.setItem('di-cmp',JSON.stringify(v.slice(0,CMP_MAX)))}catch(e){}cmpShow()}
+function cmpUrl(v){return '/compare?'+v.map(function(k){return 'k='+encodeURIComponent(k)}).join('&')}
+function cmpShow(){var v=cmpGet(),bar=$('#cmpbar');if(bar){bar.hidden=!v.length||location.pathname==='/compare';$('#cmpn').textContent=v.length;bar.setAttribute('href',cmpUrl(v))}
+  $$('button.cmpadd').forEach(function(b){var on=v.indexOf(b.getAttribute('data-k'))>=0;b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'已加入比較':'加入比較'})}
+function cmpToggle(k){var v=cmpGet(),i=v.indexOf(k);
+  if(i>=0){v.splice(i,1);cmpSet(v);return}
+  if(v.length>=CMP_MAX){toast('最多比較 '+CMP_MAX+' 款，先移除一款');return}
+  v.push(k);cmpSet(v);if(v.length>=2)toast('已選 '+v.length+' 款，按右下角「比較」看對照')}
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button.cmpadd');if(b){cmpToggle(b.getAttribute('data-k'))}});
+var ck=$('#cmpkeys');
+if(ck){var keys=JSON.parse(ck.textContent);if(keys.length)cmpSet(keys);
+  var cd=$('#cmpdiff');if(cd)cd.addEventListener('change',function(){$('#cmptable').classList.toggle('onlydiff',cd.checked)});
+  $$('button.cmpdel').forEach(function(b){b.addEventListener('click',function(){var v=cmpGet().filter(function(k){return k!==b.getAttribute('data-k')});cmpSet(v);location.href=cmpUrl(v)})});
+  var cc=$('#cmpclear');if(cc)cc.addEventListener('click',function(){cmpSet([]);location.href='/compare'})}
+cmpShow();
+
 // ---------- Ctrl+K 指令面板 ----------
 // 任何一頁按 Ctrl+K／⌘K 或右上角「⌕」：打字找頁面、機型（品牌、機型、尺寸、技術）、期數（日期），Enter 打開。
-var PAGES=[['首頁','/'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
+var PAGES=[['首頁','/'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
 var pal=null,palData=null,palSel=0,palHits=[];
 function palLoad(){if(palData)return Promise.resolve(palData);
   return fetch('/api/palette',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){palData=j;return j})}
@@ -85,7 +105,8 @@ if(table&&DATA){
       var a=el('a',r.m||'（無機型名）',{href:'/model?k='+encodeURIComponent(r.k)});
       [r.b,null,r.sz?r.sz+'"':'',r.t,r.r,r.hz||'',r.sdr||'',r.p3||'',r.mk,r.usd?'$'+r.usd:'',r.c,r.fs,r.lu].forEach(function(v,i){
         var td=document.createElement('td');if(i===1){td.appendChild(a);if(r.manual)td.appendChild(el('span',' 更正',{'class':'tag ok'}))}else td.textContent=v;tr.appendChild(td)});
-      tb.appendChild(tr)})}
+      var tdc=document.createElement('td');tdc.appendChild(el('button','加入比較',{type:'button','class':'small cmpadd','data-k':r.k}));tr.appendChild(tdc);
+      tb.appendChild(tr)});if(typeof cmpShow==='function')cmpShow()}
   $$('th[data-s]',table).forEach(function(th){th.addEventListener('click',function(){var k=th.getAttribute('data-s');if(sortKey===k)sortDir=-sortDir;else{sortKey=k;sortDir=1}run()})});
   $$('#filters input,#filters select').forEach(function(e){e.addEventListener('input',run);e.addEventListener('change',run)});
   $('#fcsv').addEventListener('click',function(){

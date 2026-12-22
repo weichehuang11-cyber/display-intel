@@ -143,3 +143,8 @@ python -m display_intel demo # 產生 output/report-日期.html
 - Ctrl+K／⌘K（手機按右上角「⌕」）指令面板：頁面、機型（`/api/palette`，登入才給）、期數；Enter 打開，最後一列「在查找頁搜」
 - 動作可復原：「知道了」、「全部標為已看」、存更正（只在 NAS 的）、撤回更正 → 回應帶 `undo` id，畫面下方提示「復原」→ `/api/undo`；只記在記憶體（`State.push_undo`，30 分鐘、最近 30 個），網站重開就不能復原；已送到 GitHub 的不能復原。因為能復原，「全部標為已看」「撤回」不再跳確認框（送到 GitHub 仍要確認）
 - 首頁「本期 3 個重點」：`web.issue_top3`（程式挑，不經 AI）：傳聞證實 → 新機最高刷新率／最亮／最高 PPI → 新機數 → 面板廠 → 平台 → 規格更新，同一款不重複
+
+## 12-22 並排比較與排行榜（display-intel-0020，web 1.3.0）
+
+- `/compare?k=…&k=…`（最多 4 款，`web.compare_table`）：只列至少一款有值的欄位，值不同的列標出，數值欄位依 HIGHER_BETTER／LOWER_BETTER 標最好的；找不到的 key 先 resolve_key；選擇記在瀏覽器 localStorage（di-cmp），查找、排行、機型頁都有「加入比較」
+- `/rank`（`web.rank_rows`）：刷新率、SDR、HDR、DCI-P3、PPI、反應時間、PWM、美元起價，依尺寸（13 以下／13–14.9／15–16.9／17+）與 OLED／LCD 篩選，前 30 款，同值同名次，預設不含 D 傳聞與 E
