@@ -670,7 +670,10 @@ def resolve_key(snap: "Snapshot", key: str) -> list[str]:
     parts = (key or "").split("|")
     if len(parts) < 2 or not parts[0] or not parts[1]:
         return []
-    cands = [k for k, r in snap.records.items() if r.confidence != Confidence.E and k.split("|")[:2] == parts[:2]]
+    from .verify import model_core
+    # 同品牌、同機型；機型也比對 model_core（DI-027 合併後，「Zenbook Duo 2026」的舊連結要找得到「Zenbook Duo (2026)」）
+    cands = [k for k, r in snap.records.items() if r.confidence != Confidence.E and k.split("|")[0] == parts[0]
+             and (k.split("|")[1] == parts[1] or (getattr(r, "spec", None) is not None and model_core(r.spec) == parts[1]))]
     for i in (2, 3, 4):  # 逐項收窄，收到沒有就停在上一層
         if len(parts) > i and parts[i] not in ("", "?"):
             narrower = [k for k in cands if len(k.split("|")) > i and k.split("|")[i] == parts[i]]

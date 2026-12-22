@@ -2269,3 +2269,23 @@ def test_recheck_brightness_moves_field_source(tmp_path):
     assert verify.recheck_brightness(rec)
     assert rec.spec.hdr_peak_nits == 1100 and "hdr_peak_nits" in rec.field_sources and "sdr_nits" not in rec.field_sources
     assert not verify.recheck_brightness(rec)  # 第二次不再變（idempotent）
+
+
+# ---------- 12-22 同款重複合併（DI-027） ----------
+
+def test_model_core_and_compatible_merge_sku_paren_korean():
+    from display_intel.verify import compatible, model_core
+    from display_intel.schema import PanelSpec
+    P = lambda b, m, **k: PanelSpec(brand=b, model=m, **k)
+    assert compatible(P("Acer", "EXO14-72-N56U", size_inch=14, res_w=1920, res_h=1200),
+                      P("Acer", "EXO14-72-N76U", size_inch=14, res_w=1920, res_h=1200))
+    assert compatible(P("ASUS", "ROG Zephyrus Duo (2026)"), P("ASUS", "ROG Zephyrus Duo 2026"))
+    assert compatible(P("ASUS", "Zenbook S 14 (UX5406)"), P("ASUS", "Zenbook S14 UX5406"))
+    assert model_core(P("HP", "옴니북5 에어 14-mh0276TU")) == model_core(P("HP", "OmniBook 5 Air")) == "omnibook5air"
+    # 不同世代、不同尺寸、不同解析度、不同品牌照樣分開
+    assert not compatible(P("ASUS", "ROG Zephyrus Duo 2026"), P("ASUS", "ROG Zephyrus Duo 2025"))
+    assert not compatible(P("Acer", "EXO14-72-N56U", size_inch=14), P("Acer", "EXO15-71-A56U", size_inch=15.6))
+    assert not compatible(P("Acer", "SFA14-61M-A56Y", res_w=1920), P("Acer", "SFA14-61M-A76Y", res_w=2880))
+    assert not compatible(P("HP", "OmniBook 5 Air"), P("Dell", "OmniBook 5 Air"))
+    # 括號裡是料號的舊規則還在
+    assert compatible(P("ASUS", "ProArt P16 (H7607)"), P("ASUS", "ProArt P16"))
