@@ -94,7 +94,7 @@ def test_login_required_and_lockout(site):
         assert "Set-Cookie" not in h
     _, h, _ = req(base + "/login", data=b"password=correct%20horse")
     assert "太多次" in urllib.request.unquote(h["Location"])  # 連錯 5 次後，對的密碼也要等
-    app.auth.locked_until = 0
+    app.auth.unlock_all()
     cookie = login(base, "correct%20horse")
     assert cookie.startswith("di_s=")
     code, h, body = req(base + "/", headers={"Cookie": cookie})
@@ -289,3 +289,54 @@ def test_status_and_corrections_show_taipei_time(site):
     c = login(base, "correct%20horse")
     _, _, body = req(base + "/status", headers={"Cookie": c})
     assert " UTC" not in body and "（）" not in body and "WEB_GIT_SYNC=0" in body
+
+
+# ---------------------------------------------------------------- 12-22 外網（Tailscale Funnel）加強（display-intel-0017）
+
+
+def test_lockout_is_per_client_so_attacker_cannot_lock_owner(site):
+    app, base, _ = site
+    app.auth.pw_len = 20  # 外網要 16 字以上的密碼；這裡假裝夠長，才測得到鎖定
+    bad = {"X-Forwarded-For": "203.0.113.9", "Tailscale-Funnel-Request": "?1"}
+    for _ in range(5):
+        req(base + "/login", data=b"password=nope", headers=bad)
+    _, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=bad)
+    assert "太多次" in urllib.request.unquote(h["Location"])
+    # 家裡（tailnet）的 Freddy 照樣登得進去
+    code, h, _ = req(base + "/login", data=b"password=correct%20horse", headers={"X-Forwarded-For": "100.64.0.2"})
+    assert code == 303 and h["Location"] == "/" and "di_s=" in h.get("Set-Cookie", "")
+
+
+def test_external_login_needs_long_password_and_short_session(site):
+    app, base, _ = site
+    ext = {"X-Forwarded-For": "198.51.100.7", "Tailscale-Funnel-Request": "?1"}
+    _, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=ext)  # 13 字
+    assert "16" in urllib.request.unquote(h["Location"]) and "Set-Cookie" not in h
+    app.auth.pw_len = 20  # 假裝密碼夠長
+    code, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=ext)
+    assert code == 303 and "Max-Age=604800" in h["Set-Cookie"]
+
+
+def test_external_cannot_push_to_github(site):
+    app, base, _ = site
+    app.auth.pw_len = 20
+    ext = {"X-Forwarded-For": "198.51.100.7", "Tailscale-Funnel-Request": "?1"}
+    _, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=ext)
+    c = h["Set-Cookie"].split(";")[0]
+    code, _, body = req(base + "/api/push", data=json.dumps({"csv": "x.csv"}).encode(),
+                        headers={"Cookie": c, "X-DI": "1", "Content-Type": "application/json", **ext})
+    assert code == 403 and "外網" in json.loads(body)["error"]
+    _, _, page = req(base + "/status", headers={"Cookie": c, **ext})
+    assert "外網（Tailscale Funnel）" in page
+
+
+def test_external_global_pause_after_many_fails(site):
+    app, base, _ = site
+    app.auth.pw_len = 20
+    for i in range(30):
+        req(base + "/login", data=b"password=nope", headers={"X-Forwarded-For": f"192.0.2.{i}", "Tailscale-Funnel-Request": "?1"})
+    _, h, _ = req(base + "/login", data=b"password=correct%20horse",
+                  headers={"X-Forwarded-For": "192.0.2.200", "Tailscale-Funnel-Request": "?1"})
+    assert "外網登入暫停" in urllib.request.unquote(h["Location"])
+    code, h, _ = req(base + "/login", data=b"password=correct%20horse", headers={"X-Forwarded-For": "100.64.0.2"})
+    assert code == 303 and h["Location"] == "/"

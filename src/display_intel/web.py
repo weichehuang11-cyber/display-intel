@@ -51,6 +51,7 @@ HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
 SESSION_DAYS = 30
 LOCK_FAILS, LOCK_MINUTES = 5, 10
+EXT_MIN_PW, EXT_SESSION_DAYS, EXT_LOCK_FAILS = 16, 7, 30  # 外網（Tailscale Funnel）：密碼至少 16 字、登入 7 天、全外網 10 分鐘連錯 30 次暫停
 CODE_PATHS = ("src/", "requirements.txt", "nas/web/")
 EDIT_FIELDS = [(h, f) for h, f in corrections.SHEET_COLUMNS
                if f not in ("brand", "model", "match_size", "match_res", "exclude", "note")]
@@ -193,10 +194,14 @@ class State:
 class Auth:
     def __init__(self, password: str, state: State, secure: bool):
         self._pw = hashlib.sha256(password.encode("utf-8")).digest()
+        self.pw_len = len(password)
         self.state = state
         self.secure = secure
-        self.fails: list[float] = []
-        self.locked_until = 0.0
+        # 連錯鎖定以來源（IP）分開算：外網有人亂試，不會把 Freddy 自己（tailnet）也鎖在外面
+        self.fails: dict[str, list[float]] = {}
+        self.locked: dict[str, float] = {}
+        self.ext_fails: list[float] = []  # 所有外網（Funnel）來源合計，太多就暫停外網登入
+        self.ext_locked_until = 0.0
         self.lock = threading.Lock()
 
     @property
@@ -208,23 +213,44 @@ class Auth:
         now = now_utc().isoformat()
         return {k: v for k, v in data.items() if v > now}
 
-    def login(self, password: str) -> tuple[str | None, str]:
+    def unlock_all(self):
+        with self.lock:
+            self.fails.clear(); self.locked.clear(); self.ext_fails = []; self.ext_locked_until = 0.0
+
+    def login(self, password: str, client: str = "", external: bool = False) -> tuple[str | None, str]:
+        """client：來源 IP（代理轉來的最後一個 X-Forwarded-For）；external：從 Tailscale Funnel（外網）進來。"""
         with self.lock:
             t = time.time()
-            if t < self.locked_until:
-                return None, f"連錯太多次，請 {int((self.locked_until - t) // 60) + 1} 分鐘後再試"
+            until = self.locked.get(client, 0.0)
+            if t < until:
+                return None, f"連錯太多次，請 {int((until - t) // 60) + 1} 分鐘後再試"
+            if external:
+                if t < self.ext_locked_until:
+                    return None, f"外網登入暫停中（有人一直試密碼），請 {int((self.ext_locked_until - t) // 60) + 1} 分鐘後再試，或改用 Tailscale"
+                if self.pw_len < EXT_MIN_PW:
+                    return None, f"外網登入要 {EXT_MIN_PW} 字以上的密碼：請在 NAS 的 web-secrets/.env 改 WEB_PASSWORD，或改用 Tailscale"
             ok = hmac.compare_digest(hashlib.sha256((password or "").encode("utf-8")).digest(), self._pw)
             if not ok:
-                self.fails = [f for f in self.fails if t - f < LOCK_MINUTES * 60] + [t]
-                if len(self.fails) >= LOCK_FAILS:
-                    self.locked_until = t + LOCK_MINUTES * 60
-                    self.fails = []
+                f = [x for x in self.fails.get(client, []) if t - x < LOCK_MINUTES * 60] + [t]
+                self.fails[client] = f
+                if external:
+                    self.ext_fails = [x for x in self.ext_fails if t - x < LOCK_MINUTES * 60] + [t]
+                    if len(self.ext_fails) >= EXT_LOCK_FAILS:
+                        self.ext_locked_until = t + LOCK_MINUTES * 60
+                        self.ext_fails = []
+                        log.warning("外網 %d 分鐘內連錯 %d 次，暫停外網登入 %d 分鐘", LOCK_MINUTES, EXT_LOCK_FAILS, LOCK_MINUTES)
+                if len(self.fails) > 2000:  # 防止記太多來源
+                    self.fails = {k: v for k, v in self.fails.items() if v and t - v[-1] < LOCK_MINUTES * 60}
+                if len(f) >= LOCK_FAILS:
+                    self.locked[client] = t + LOCK_MINUTES * 60
+                    self.fails.pop(client, None)
                     return None, f"連錯 {LOCK_FAILS} 次，鎖 {LOCK_MINUTES} 分鐘"
                 return None, "密碼不對"
-            self.fails = []
+            self.fails.pop(client, None)
             token = secrets.token_urlsafe(32)
             s = self._sessions()
-            s[hashlib.sha256(token.encode()).hexdigest()] = (now_utc() + timedelta(days=SESSION_DAYS)).isoformat()
+            days = EXT_SESSION_DAYS if external else SESSION_DAYS
+            s[hashlib.sha256(token.encode()).hexdigest()] = (now_utc() + timedelta(days=days)).isoformat()
             _write_json(self.path, s)
             return token, ""
 
@@ -967,6 +993,15 @@ def make_handler(app: App):
         def _authed(self) -> bool:
             return app.auth.check(self.headers.get("Cookie"))
 
+        def _client(self) -> str:
+            # 服務只聽 127.0.0.1（docker 只對本機開埠），進來的都經過 Tailscale；它把真正的來源加在 X-Forwarded-For 最後面
+            xff = [x.strip() for x in (self.headers.get("X-Forwarded-For") or "").split(",") if x.strip()]
+            return xff[-1] if xff else self.client_address[0]
+
+        def _external(self) -> bool:
+            # Tailscale Funnel（外網）轉進來的請求帶 Tailscale-Funnel-Request；tailnet 裡的不帶
+            return bool((self.headers.get("Tailscale-Funnel-Request") or "").strip())
+
         def _same_origin(self) -> bool:
             # 瀏覽器自己加的 Sec-Fetch-Site（網頁的程式改不了，代理也不會動）：same-origin 就是同一個網站送的。
             # Tailscale Serve 等代理把 Host 改成 127.0.0.1、或 Chrome 送 Origin: null 時，靠這個也能判斷；
@@ -1054,7 +1089,7 @@ def make_handler(app: App):
                 return self._send(200, app.render("model.html", rec=rec, row=model_row(rec), fields=field_rows(rec), flags=visible_flags(rec),
                                                   events=list(reversed(snap.events.get(rec.key, []))), same=same,
                                                   edit=edit_values(rec), edit_fields=EDIT_FIELDS, pending=pend,
-                                                  can_push=bool(app.settings.github_token),
+                                                  can_push=bool(app.settings.github_token) and not self._external(),
                                                   today=datetime.now(TZ).strftime("%Y-%m-%d"),
                                                   card=report.panel_card(rec)))
             if path == "/issues":
@@ -1087,7 +1122,7 @@ def make_handler(app: App):
                                                   baseline=tw(app.state.seen().get("baseline"), "%Y-%m-%d")))
             if path == "/corrections":
                 return self._send(200, app.render("corrections.html", pending=list(reversed(app.state.pending())),
-                                                  overlay=snap.overlay, can_push=bool(app.settings.github_token)))
+                                                  overlay=snap.overlay, can_push=bool(app.settings.github_token) and not self._external()))
             m = re.fullmatch(r"/corrections/([\w.-]+\.csv)", path)
             if m:
                 p = next((p for p in app.state.pending() if p.get("csv") == m.group(1)), None)
@@ -1096,7 +1131,7 @@ def make_handler(app: App):
                 return self._send(200, ("\ufeff" + p["csv_text"]).encode("utf-8"), "text/csv; charset=utf-8",
                                   {"Content-Disposition": f'attachment; filename="{p["csv"]}"'})
             if path == "/status":
-                return self._send(200, app.render("status.html"))
+                return self._send(200, app.render("status.html", external=self._external(), client=self._client()))
             return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一頁。"))
 
         # POST --------------------------------------------------------------
@@ -1122,10 +1157,11 @@ def make_handler(app: App):
                 return self._json(403, {"ok": False, "error": "來源不對"})
             if path == "/login":
                 form = {k: v[0] for k, v in parse_qs(self._body(4096).decode("utf-8", "replace")).items()}
-                token, err = app.auth.login(form.get("password", ""))
+                ext = self._external()
+                token, err = app.auth.login(form.get("password", ""), self._client(), ext)
                 if not token:
                     return self._redirect("/login?e=" + quote(err))
-                return self._redirect("/", {"Set-Cookie": app.auth.cookie(token)})
+                return self._redirect("/", {"Set-Cookie": app.auth.cookie(token, (EXT_SESSION_DAYS if ext else SESSION_DAYS) * 86400)})
             if not self._authed():
                 return self._json(401, {"ok": False, "error": "請重新登入"})
             if self.headers.get("X-DI") != "1":
@@ -1195,6 +1231,8 @@ def make_handler(app: App):
             return 200, {"ok": True, "message": msg, "csv": name}
 
         def _push(self, name: str) -> tuple[int, dict]:
+            if self._external():
+                return 403, {"ok": False, "error": "從外網不能送到 GitHub（權杖只在家裡網路用）；先存在 NAS，回到 Tailscale 再送"}
             with app.state.lock:
                 rows = app.state.pending()
                 p = next((p for p in rows if p.get("csv") == name), None)
