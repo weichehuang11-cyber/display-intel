@@ -672,3 +672,23 @@ def test_authed_page_meta_referrer_same_origin(authed_site):
     assert resp.getheader("Referrer-Policy") == "same-origin"
     assert META_SAME_ORIGIN in page
     assert "no-referrer" not in page
+
+
+# ---- 12-22：Sec-Fetch-Site（display-intel-0015）----
+
+
+def test_login_sec_fetch_site_same_origin_accepted_even_with_null_origin(login_site):
+    """代理把 Host 改成 127.0.0.1、Chrome 又送 Origin: null 時，瀏覽器的 Sec-Fetch-Site: same-origin 仍可判斷是同站。"""
+    code, _ = post_login(login_site, {"Origin": "null", "Sec-Fetch-Site": "same-origin"})
+    assert code != 403
+
+
+@pytest.mark.parametrize("sfs", ["cross-site", "same-site", "none", "SAME-ORIGIN-ish", ""])
+def test_login_other_sec_fetch_site_still_checked(login_site, sfs):
+    code, data = post_login(login_site, {"Origin": "https://evil.example", "Sec-Fetch-Site": sfs})
+    assert code == 403 and "來源不對" in data
+
+
+def test_login_origin_block_shows_help_page(login_site):
+    code, data = post_login(login_site, {"Origin": "null"})
+    assert code == 403 and "version.json" in data and "<form" in data

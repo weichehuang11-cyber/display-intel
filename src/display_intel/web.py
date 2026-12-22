@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.1.0"
+WEB_VERSION = "1.1.1"
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
@@ -55,6 +55,8 @@ CODE_PATHS = ("src/", "requirements.txt", "nas/web/")
 EDIT_FIELDS = [(h, f) for h, f in corrections.SHEET_COLUMNS
                if f not in ("brand", "model", "match_size", "match_res", "exclude", "note")]
 _BAD_LEAD = ("=", "+", "@", "\t", "\r")
+LOGIN_ORIGIN_HELP = ("來源不對：瀏覽器送來的網址和 NAS 看到的對不上，所以沒有登入。先重新整理這頁再登入一次；"
+                     "還是不行，打開這個網站的 /version.json 看 commit，再把 commit 告訴 Claude。")
 GZIP_MIN = 1400
 GZIP_TYPES = {"text/html", "text/css", "application/javascript", "text/javascript", "application/json", "text/csv"}
 
@@ -966,6 +968,11 @@ def make_handler(app: App):
             return app.auth.check(self.headers.get("Cookie"))
 
         def _same_origin(self) -> bool:
+            # 瀏覽器自己加的 Sec-Fetch-Site（網頁的程式改不了，代理也不會動）：same-origin 就是同一個網站送的。
+            # Tailscale Serve 等代理把 Host 改成 127.0.0.1、或 Chrome 送 Origin: null 時，靠這個也能判斷；
+            # 其他值（cross-site、same-site、none）或沒有這個標頭，照原本的 Origin 與 Host 比對。
+            if (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "same-origin":
+                return True
             return same_origin_ok(self.headers.get("Origin"), self.headers.get("X-Forwarded-Host"),
                                   self.headers.get("Host"), self.headers.get("X-Forwarded-Port"),
                                   os.environ.get("WEB_ALLOWED_ORIGINS", ""))
@@ -1105,6 +1112,13 @@ def make_handler(app: App):
         def _post(self):
             path = urlsplit(self.path).path
             if not self._same_origin():
+                # 記下判斷用的標頭（不含 cookie、密碼），NAS 上 docker logs 看得到原因
+                log.warning("來源檢查擋下 %s：Origin=%r Host=%r X-Forwarded-Host=%r X-Forwarded-Port=%r Sec-Fetch-Site=%r",
+                            path, self.headers.get("Origin"), self.headers.get("Host"), self.headers.get("X-Forwarded-Host"),
+                            self.headers.get("X-Forwarded-Port"), self.headers.get("Sec-Fetch-Site"))
+                if path == "/login":
+                    return self._send(403, app.env.get_template("login.html").render(
+                        error=LOGIN_ORIGIN_HELP, version=WEB_VERSION).encode("utf-8"))
                 return self._json(403, {"ok": False, "error": "來源不對"})
             if path == "/login":
                 form = {k: v[0] for k, v in parse_qs(self._body(4096).decode("utf-8", "replace")).items()}
