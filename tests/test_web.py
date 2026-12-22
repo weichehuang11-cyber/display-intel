@@ -226,3 +226,66 @@ def test_git_sync_detects_code_and_data(tmp_path):
 def test_serve_refuses_without_password(tmp_path):
     st = web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "s", password="")
     assert web.serve({"report": {"database": str(tmp_path / "x")}}, st) == 2
+
+
+# ---------------------------------------------------------------- 12-22 徹底修好（display-intel-0013）
+
+
+def test_old_model_key_redirects_to_current_record(site):
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    cur = next(k for k in app.snap.records if k.startswith("bolt|"))
+    old = "bolt|bar16|?|lcd|?"  # 歷期週報裡的舊 key（後來更正過尺寸）
+    assert old not in app.snap.records
+    code, h, _ = req(base + "/model?k=" + urllib.request.quote(old, safe=""), headers={"Cookie": c})
+    assert code == 303 and h["Location"] == "/model?k=" + urllib.request.quote(cur, safe="")
+    assert req(base + "/model?k=nobody%7Cnothing%7C14", headers={"Cookie": c})[0] == 404
+
+
+def test_resolve_key_narrows_by_size():
+    class R:
+        def __init__(self, k):
+            self.key, self.confidence = k, web.Confidence.C
+    snap = type("S", (), {})()
+    snap.records = {k: R(k) for k in ["acme|foo|14|oled|2880x1800", "acme|foo|16|oled|3200x2000", "acme|bar|14|lcd|?"]}
+    assert web.resolve_key(snap, "acme|foo|16|lcd|?") == ["acme|foo|16|oled|3200x2000"]
+    assert web.resolve_key(snap, "acme|foo|?|?|?") == ["acme|foo|14|oled|2880x1800", "acme|foo|16|oled|3200x2000"]
+    assert web.resolve_key(snap, "acme") == []
+
+
+def test_big_pages_are_gzipped_and_static_versioned(site):
+    import gzip
+    _, base, _ = site
+    c = login(base, "correct%20horse")
+    code, h, _ = req(base + "/search", headers={"Cookie": c})
+    assert "Content-Encoding" not in h  # 沒說收 gzip 就不壓
+    r = urllib.request.Request(base + "/search", headers={"Cookie": c, "Accept-Encoding": "gzip"})
+    resp = opener.open(r, timeout=20)
+    assert resp.headers["Content-Encoding"] == "gzip" and resp.headers["Vary"] == "Accept-Encoding"
+    body = gzip.decompress(resp.read()).decode("utf-8")
+    assert "查找機型" in body and 'src="/static/app.js?v=' in body and 'id="fcsv"' in body and 'id="fp1"' in body
+    assert req(base + "/static/app.js?v=abc")[0] == 200
+
+
+def test_case_only_source_conflict_is_hidden():
+    rec = type("R", (), {})()
+    rec.flags = ["來源數值不一致：model（Gram Book vs gram Book，bestbuy.com vs lg.com）",
+                 "來源數值不一致：sdr_nits（400 vs 500，a.com vs b.com）", "其他提醒"]
+    assert web.visible_flags(rec) == rec.flags[1:]
+
+
+def test_trivial_cross_signals_dropped():
+    an = {"cross_tables": [
+        {"title": "品牌 × 處理器平台", "rname": "品牌", "cname": "處理器平台", "v": 0.9, "base": 200, "finding": "「Apple」的「Apple」占 100%"},
+        {"title": "表面處理 × 面板廠", "rname": "表面處理", "cname": "面板廠", "v": 0.6, "base": 10, "finding": "x"},
+        {"title": "長寬比 × 面板廠", "rname": "長寬比", "cname": "面板廠", "v": 0.5, "base": 80, "finding": "「其他」的「BOE」占 9%"},
+        {"title": "刷新率 × 解析度", "rname": "刷新率", "cname": "解析度", "v": 0.5, "base": 80, "finding": "「60Hz」的「FHD 級」占 78%"}]}
+    sig = [s for s in web.build_signals([], an, datetime.now(timezone.utc)) if s["kind"] == "交叉分析"]
+    assert [s["title"].split("（")[0] for s in sig] == ["刷新率 × 解析度"]
+
+
+def test_status_and_corrections_show_taipei_time(site):
+    _, base, _ = site
+    c = login(base, "correct%20horse")
+    _, _, body = req(base + "/status", headers={"Cookie": c})
+    assert " UTC" not in body and "（）" not in body and "WEB_GIT_SYNC=0" in body

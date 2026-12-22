@@ -1,10 +1,10 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="same-origin">
-<title>{% block title %}顯示器情報{% endblock %}</title><link rel="stylesheet" href="/static/app.css"></head>
+<title>{% block title %}顯示器情報{% endblock %}</title><link rel="stylesheet" href="/static/app.css?v={{ static_v }}"></head>
 <body><header class="top"><a class="brand" href="/">顯示器情報</a>
 <nav><a href="/search">查找</a><a href="/issues">歷期週報</a><a href="/analysis">分析</a>
 <a href="/unseen">沒看過的{% if unseen_count %}<span class="badge">{{ unseen_count }}</span>{% endif %}</a><a href="/corrections">更正</a></nav></header>
 <main>{% block body %}{% endblock %}</main>
 <footer class="muted">網頁版 {{ version }}{% if snap %}・程式 {{ snap.commit or "—" }}・資料 {{ snap.data_at or "—" }}{% endif %}{% if sync_at %}・上次同步 {{ sync_at }}{% endif %}
 ・<a href="/status">狀態與更新</a>・<a href="/logout">登出</a></footer>
-<script src="/static/app.js"></script></body></html>
+<script src="/static/app.js?v={{ static_v }}"></script></body></html>

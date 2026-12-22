@@ -14,22 +14,30 @@ if(table&&DATA){
   var sortKey='lu',sortDir=-1;
   function fill(sel,key){var c={};DATA.forEach(function(r){if(r[key])c[r[key]]=(c[r[key]]||0)+1});
     Object.keys(c).sort(function(a,b){return c[b]-c[a]}).forEach(function(v){sel.appendChild(el('option',v+'（'+c[v]+'）',{value:v}))})}
-  fill($('#fb'),'b');fill($('#fm'),'mk');fill($('#ft'),'t');
+  fill($('#fb'),'b');fill($('#fm'),'mk');fill($('#ft'),'t');fill($('#fcv'),'cv');
   var params=new URLSearchParams(location.search);
-  ['fb','fm','ft','fs1','fs2','fhz','frw','fsdr','ftc','fc','fd1','fd2'].forEach(function(id){if(params.get(id))$('#'+id).value=params.get(id)});
+  var IDS=['fq','fb','fm','ft','fs1','fs2','fhz','frw','fsdr','fp1','fp2','fcv','ftc','fc','fd1','fd2'];
+  IDS.forEach(function(id){if(params.get(id))$('#'+id).value=params.get(id)});
+  if(params.get('fman'))$('#fman').checked=true;if(params.get('s')){sortKey=params.get('s');sortDir=params.get('d')==='1'?1:-1}
+  var last=[];
   function num(id){var v=parseFloat($('#'+id).value);return isNaN(v)?null:v}
   function run(){
     var words=norm($('#fq').value).split(/\s+/).filter(Boolean),b=$('#fb').value,m=$('#fm').value,t=$('#ft').value,
-      s1=num('fs1'),s2=num('fs2'),hz=num('fhz'),rw=num('frw'),sdr=num('fsdr'),tc=$('#ftc').value,c=$('#fc').value,d1=$('#fd1').value,d2=$('#fd2').value,man=$('#fman').checked;
+      s1=num('fs1'),s2=num('fs2'),hz=num('fhz'),rw=num('frw'),sdr=num('fsdr'),p1=num('fp1'),p2=num('fp2'),cv=$('#fcv').value,tc=$('#ftc').value,c=$('#fc').value,d1=$('#fd1').value,d2=$('#fd2').value,man=$('#fman').checked;
     var hits=DATA.filter(function(r){
       if(b&&r.b!==b)return false;if(m&&r.mk!==m)return false;if(t&&r.t!==t)return false;
       if(s1!=null&&!(r.sz>=s1))return false;if(s2!=null&&!(r.sz<=s2))return false;
       if(hz!=null&&!(r.hz>=hz))return false;if(rw!=null&&!(r.rw>=rw))return false;if(sdr!=null&&!(r.sdr>=sdr))return false;
+      if(p1!=null&&!(r.usd>=p1))return false;if(p2!=null&&!(r.usd<=p2))return false;if(cv&&r.cv!==cv)return false;
       if(tc&&r.tc!==tc)return false;if(c&&c.indexOf(r.c)<0)return false;if(d1&&r.fs<d1)return false;if(d2&&r.fs>d2)return false;
       if(man&&!r.manual)return false;
       if(words.length){var s=norm(r.x+' '+r.r+' '+(r.sz||'')+' '+(r.hz?r.hz+'hz':''));for(var i=0;i<words.length;i++)if(s.indexOf(words[i])<0)return false}
       return true});
     hits.sort(function(a,x){var p=a[sortKey],q=x[sortKey];if(p==null||p==='')return 1;if(q==null||q==='')return -1;return (p>q?1:p<q?-1:0)*sortDir});
+    last=hits;
+    var u=new URLSearchParams();IDS.forEach(function(id){var v=$('#'+id).value;if(v)u.set(id==='fq'?'q':id,v)});if(man)u.set('fman','1');
+    if(sortKey!=='lu'||sortDir!==-1){u.set('s',sortKey);u.set('d',String(sortDir))}
+    history.replaceState(null,'',location.pathname+(u.toString()?'?'+u.toString():''));
     $('#fn').textContent='符合 '+hits.length+' 款'+(hits.length>500?'（只列前 500）':'');
     var tb=$('tbody',table);tb.textContent='';
     hits.slice(0,500).forEach(function(r){var tr=document.createElement('tr');
@@ -39,6 +47,12 @@ if(table&&DATA){
       tb.appendChild(tr)})}
   $$('th[data-s]',table).forEach(function(th){th.addEventListener('click',function(){var k=th.getAttribute('data-s');if(sortKey===k)sortDir=-sortDir;else{sortKey=k;sortDir=1}run()})});
   $$('#filters input,#filters select').forEach(function(e){e.addEventListener('input',run);e.addEventListener('change',run)});
+  $('#fcsv').addEventListener('click',function(){
+    var cols=[['b','品牌'],['m','機型'],['sz','尺寸'],['t','技術'],['r','解析度'],['hz','Hz'],['sdr','SDR'],['p3','P3%'],['mk','面板廠'],['pm','面板型號'],['tc','觸控'],['cpu','處理器'],['gpu','GPU'],['usd','美元起價'],['c','可信度'],['fs','第一次看到'],['lu','更新'],['k','key']];
+    function cell(v){v=v==null?'':String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
+    var lines=[cols.map(function(c){return c[1]}).join(',')];last.forEach(function(r){lines.push(cols.map(function(c){return cell(r[c[0]])}).join(','))});
+    var a=el('a',null,{href:URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv'})),download:'顯示器情報-查找-'+new Date().toISOString().slice(0,10)+'.csv'});
+    document.body.appendChild(a);a.click();a.remove()});
   $('#freset').addEventListener('click',function(){$$('#filters input').forEach(function(e){if(e.type==='checkbox')e.checked=false;else e.value=''});$$('#filters select').forEach(function(e){e.value=''});run()});
   run();
 }

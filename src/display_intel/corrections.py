@@ -211,6 +211,9 @@ def matches(c: dict, rec: PanelRecord) -> bool:
     if model_norm(s) != model_norm(PanelSpec(brand=str(c["brand"]), model=str(c["model"]))):
         return False
     note = str(c.get("note") or "").strip()
+    sets = c.get("set") or {}
+    # 這筆更正要寫的欄位，紀錄裡已經全部是那些值（更正套用過，之後又被合併、重建）：比對欄位改過也算對到
+    done = bool(sets) and all(_same(getattr(s, f, None), v) for f, v in sets.items())
     for k, v in (c.get("match") or {}).items():
         cur = getattr(s, k, None)
         if cur is not None and (str(cur).lower() == str(v).lower() or (isinstance(cur, (int, float)) and _num(v) == cur)):
@@ -218,10 +221,18 @@ def matches(c: dict, rec: PanelRecord) -> bool:
         # 這筆更正自己改了比對欄位（例如比對 13 吋、改成 13.6 吋）：套用過後，只要那個欄位是這筆更正寫的就算對到，
         # 不然下次就會被當成「找不到機型」（12/20 週報健康檢查 6 筆誤報）
         fs = rec.field_sources.get(k)
-        if k in (c.get("set") or {}) and fs is not None and fs.kind == "manual" and fs.source == note:
+        if k in sets and (done or (fs is not None and fs.kind == "manual" and fs.source == note)):
             continue
         return False
     return True
+
+
+def _same(cur, v) -> bool:
+    if cur is None or v is None:
+        return cur is None and v is None
+    if isinstance(cur, (int, float)) and not isinstance(cur, bool):
+        return _num(v) == float(cur)
+    return str(cur).strip().lower() == str(v).strip().lower()
 
 
 def _num(v):

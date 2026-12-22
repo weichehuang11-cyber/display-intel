@@ -16,6 +16,7 @@ import base64
 import copy
 import csv
 import fcntl
+import gzip
 import hashlib
 import hmac
 import io
@@ -44,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.0.0"
+WEB_VERSION = "1.1.0"
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
@@ -54,6 +55,8 @@ CODE_PATHS = ("src/", "requirements.txt", "nas/web/")
 EDIT_FIELDS = [(h, f) for h, f in corrections.SHEET_COLUMNS
                if f not in ("brand", "model", "match_size", "match_res", "exclude", "note")]
 _BAD_LEAD = ("=", "+", "@", "\t", "\r")
+GZIP_MIN = 1400
+GZIP_TYPES = {"text/html", "text/css", "application/javascript", "text/javascript", "application/json", "text/csv"}
 
 
 def now_utc() -> datetime:
@@ -303,6 +306,14 @@ def _price_usd(rec: PanelRecord):
         return None
 
 
+def _cpu_vendor(rec: PanelRecord) -> str:
+    try:
+        from .ihv import cpu_vendor
+        return cpu_vendor(rec.spec) or ""
+    except Exception:
+        return ""
+
+
 def model_row(rec: PanelRecord) -> dict:
     s = rec.spec
     size = s.size_inch or rec.size_inferred
@@ -313,6 +324,7 @@ def model_row(rec: PanelRecord) -> dict:
         "rw": s.res_w or 0, "hz": s.refresh_hz or None, "sdr": s.sdr_nits or None, "p3": s.dci_p3_pct or None,
         "mk": rec.maker or "", "pm": s.panel_model or "", "tc": "是" if s.touch is True else ("否" if s.touch is False else ""),
         "usd": _price_usd(rec), "c": rec.confidence.value, "cpu": s.cpu_platform or "", "gpu": s.gpu or "",
+        "cv": _cpu_vendor(rec),
         "fs": tw(rec.first_seen, "%Y-%m-%d"), "lu": tw(rec.last_updated, "%Y-%m-%d"),
         "q": analytics.quarter_of(rec) or "", "done": round(known / total * 100) if total else 0,
         "manual": any(fs.kind == "manual" for fs in rec.field_sources.values()),
@@ -321,6 +333,20 @@ def model_row(rec: PanelRecord) -> dict:
                                        " ".join(s.certifications or []), " ".join(s.vrr_tech or []),
                                        " ".join(s.low_power_tech or []), " ".join(s.display_power_tech or [])] if x),
     }
+
+
+_DIFF = re.compile(r"來源數值不一致：\w+（(.+?) vs (.+?)，")
+
+
+def visible_flags(rec: PanelRecord) -> list[str]:
+    """查核提醒：只差大小寫、空白的「來源數值不一致」（Gram Book vs gram Book）不是真的不一致，不顯示。"""
+    out = []
+    for f in rec.flags or []:
+        m = _DIFF.search(str(f))
+        if m and re.sub(r"\s+", "", m.group(1)).lower() == re.sub(r"\s+", "", m.group(2)).lower():
+            continue
+        out.append(f)
+    return out
 
 
 def field_rows(rec: PanelRecord) -> list[dict]:
@@ -355,6 +381,12 @@ def edit_values(rec: PanelRecord) -> dict:
             v = _num(v) if v is not None else ""
         out[f] = str(v)
     return out
+
+
+# 「沒看過的」只放值得看的：一看就知道的組合（Apple 用 Apple 處理器）、樣本少於 30 款、「其他」類別都不算趨勢
+TRIVIAL_PAIRS = {frozenset(p) for p in [("品牌", "處理器平台"), ("長寬比", "處理器平台"), ("品牌", "長寬比")]}
+CROSS_MIN_BASE = 30
+CROSS_MAX_SIGNALS = 5
 
 
 def _signal(key, kind, title, detail, link, v=None, thr=None) -> dict:
@@ -401,10 +433,12 @@ def build_signals(records: list[PanelRecord], an: dict, now: datetime) -> list[d
         if now - at <= timedelta(days=30):
             sig.append(_signal(f"bm:{b}:{m}", "品牌 × 面板廠", f"第一次看到 {b} 用 {m} 的面板",
                                f"最早出現 {tw(at, '%Y-%m-%d')}", "/search?q=" + quote(f"{b} {m}"), None))
-    for t in sorted(an.get("cross_tables") or [], key=lambda t: -(t.get("v") or 0))[:10]:
-        if (t.get("v") or 0) >= 0.3 and not t.get("insufficient"):
-            sig.append(_signal(f"cross:{t['title']}", "交叉分析", f"{t['title']}（關聯 {t['v']:.2f}）", t.get("finding") or "",
-                               f"/analysis/cross?t={quote(t['title'])}", round(t["v"], 2), 0.05))
+    cross = [t for t in an.get("cross_tables") or []
+             if (t.get("v") or 0) >= 0.3 and not t.get("insufficient") and (t.get("base") or 0) >= CROSS_MIN_BASE
+             and frozenset((t.get("rname"), t.get("cname"))) not in TRIVIAL_PAIRS and "「其他」" not in (t.get("finding") or "")]
+    for t in sorted(cross, key=lambda t: -(t.get("v") or 0))[:CROSS_MAX_SIGNALS]:
+        sig.append(_signal(f"cross:{t['title']}", "交叉分析", f"{t['title']}（關聯 {t['v']:.2f}）", t.get("finding") or "",
+                           f"/analysis/cross?t={quote(t['title'])}", round(t["v"], 2), 0.05))
     for r in an.get("rumor") or []:
         try:
             fresh = int(r.get("days", 999)) <= 14
@@ -552,6 +586,20 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
                     data_at=tw(data_at) if code == 0 else "", last_run=last_run,
                     overlay={"changed": stats.get("changed", 0), "pending": len(extra), "errors": stats.get("errors", []),
                              "unmatched": stats.get("unmatched", []), "in_repo": sorted(in_repo)})
+
+
+def resolve_key(snap: "Snapshot", key: str) -> list[str]:
+    """找不到的機型 key（品牌|機型|尺寸|技術|解析度）→ 目前同品牌、同機型、還在報告裡的紀錄。尺寸、技術、解析度對得上的優先。"""
+    parts = (key or "").split("|")
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        return []
+    cands = [k for k, r in snap.records.items() if r.confidence != Confidence.E and k.split("|")[:2] == parts[:2]]
+    for i in (2, 3, 4):  # 逐項收窄，收到沒有就停在上一層
+        if len(parts) > i and parts[i] not in ("", "?"):
+            narrower = [k for k in cands if len(k.split("|")) > i and k.split("|")[i] == parts[i]]
+            if narrower:
+                cands = narrower
+    return sorted(cands)
 
 
 # ---------------------------------------------------------------- 還沒看過的
@@ -712,7 +760,10 @@ class App:
                                autoescape=select_autoescape(default=True, default_for_string=True))
         self.env.filters["pct"] = lambda v: "" if v is None else f"{v * 100:.0f}%"
         self.env.filters["num"] = _num
-        self.env.globals.update(version=WEB_VERSION, safe_url=archive.safe_url)
+        self.env.filters["tw"] = tw
+        # 靜態檔換版就換網址，瀏覽器快取 1 小時也不會拿到舊的 app.js
+        static_v = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(STATIC.glob("*")) if p.is_file())).hexdigest()[:10]
+        self.env.globals.update(version=WEB_VERSION, safe_url=archive.safe_url, static_v=static_v)
 
     # 資料 ---------------------------------------------------------------
     def rebuild(self) -> Snapshot:
@@ -767,7 +818,7 @@ class App:
         snap = self.snap
         un = unseen(snap, self.state.seen()) if snap else {"count": 0}
         sync = self.state.sync_info()
-        html = self.env.get_template(name).render(snap=snap, unseen_count=un["count"], sync=sync,
+        html = self.env.get_template(name).render(snap=snap, unseen_count=un["count"], sync=sync, settings=self.settings,
                                                   sync_at=tw(sync.get("at")), **ctx)
         return html.encode("utf-8")
 
@@ -887,6 +938,11 @@ def make_handler(app: App):
             for k, v in SECURITY_HEADERS.items():
                 self.send_header(k, v)
             self.send_header("Content-Type", ctype)
+            if len(body) >= GZIP_MIN and ctype.split(";")[0] in GZIP_TYPES \
+                    and "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+                body = gzip.compress(body, compresslevel=6, mtime=0)  # 查找頁 400 KB → 約 50 KB，手機走 Tailscale 快很多
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
@@ -975,13 +1031,20 @@ def make_handler(app: App):
             if path == "/model":
                 rec = snap.records.get(q.get("k", ""))
                 if not rec:
-                    return self._send(404, app.render("msg.html", title="找不到", msg="找不到這個機型，可能已被合併。"))
+                    # 舊連結（歷期週報、已看紀錄）的機型後來被更正或合併，key 變了：同品牌同機型只剩一款就直接帶過去
+                    alt = resolve_key(snap, q.get("k", ""))
+                    if len(alt) == 1:
+                        return self._redirect("/model?k=" + quote(alt[0], safe=""))
+                    if alt:
+                        return self._redirect("/search?q=" + quote(" ".join(
+                            x for x in [snap.records[alt[0]].spec.brand, snap.records[alt[0]].spec.model] if x)))
+                    return self._send(404, app.render("msg.html", title="找不到", msg="找不到這個機型，可能已被排除。"))
                 app.state.mark_seen({"rec:" + rec.key: None})
                 same = [model_row(r) for r in snap.records.values() if r.key != rec.key and r.confidence != Confidence.E
                         and (r.spec.brand or "").lower() == (rec.spec.brand or "").lower()
                         and (r.spec.model or "").lower() == (rec.spec.model or "").lower()]
                 pend = [p for p in app.state.pending() if p.get("key") == rec.key]
-                return self._send(200, app.render("model.html", rec=rec, row=model_row(rec), fields=field_rows(rec),
+                return self._send(200, app.render("model.html", rec=rec, row=model_row(rec), fields=field_rows(rec), flags=visible_flags(rec),
                                                   events=list(reversed(snap.events.get(rec.key, []))), same=same,
                                                   edit=edit_values(rec), edit_fields=EDIT_FIELDS, pending=pend,
                                                   can_push=bool(app.settings.github_token),
