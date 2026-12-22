@@ -148,3 +148,9 @@ python -m display_intel demo # 產生 output/report-日期.html
 
 - `/compare?k=…&k=…`（最多 4 款，`web.compare_table`）：只列至少一款有值的欄位，值不同的列標出，數值欄位依 HIGHER_BETTER／LOWER_BETTER 標最好的；找不到的 key 先 resolve_key；選擇記在瀏覽器 localStorage（di-cmp），查找、排行、機型頁都有「加入比較」
 - `/rank`（`web.rank_rows`）：刷新率、SDR、HDR、DCI-P3、PPI、反應時間、PWM、美元起價，依尺寸（13 以下／13–14.9／15–16.9／17+）與 OLED／LCD 篩選，前 30 款，同值同名次，預設不含 D 傳聞與 E
+
+## 12-22 資料正確第 1 批（display-intel-0021：DI-017、DI-019、DI-021）
+
+- 零件頁不收（DI-017）：`derive._PARTS_RE` 看網址／標題／名稱（laptop-screens、lcd-panel、replacement-parts、screen-assembly、digitizer、螢幕總成…；單獨的 replacement 不算），`_PORTABLE_NAME_RE`（ZenScreen、portable monitor、FlipGo）；PANEL_MAKER_BRANDS 加 LG Philips／LG Display／Samsung Display／JDI。舊資料由 `recheck_product` 改 E
+- 價格（DI-019）：`derive.price_quote_problem`：數字其實是重量（g／kg／lbs）、或是「£3,699（約 $4,700）」這種換算值（換算字前後是不同幣別、價格是後面的數字）就不收；降價字（降到、down from、was $、cheaper、reduced）視同促銷；「約 4999 元」不是換算；幣別加 달러、dollars、yuan
+- SDR／HDR（DI-021）：`derive.clean_brightness`：SDR 原文寫 peak／HDR／峰值、沒寫 SDR／典型且 >600 nits → 搬到 HDR（HDR 空著）或刪；HDR 原文完全沒有 HDR／peak 字且 ≤600 → 搬到 SDR（SDR 空著）或刪。舊資料 `verify.recheck_brightness`（出處跟著搬，manual／面板規格書不動），在 `rederive_all` 執行

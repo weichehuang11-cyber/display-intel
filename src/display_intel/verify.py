@@ -169,6 +169,25 @@ def recheck_values(rec: PanelRecord) -> list[str]:
     return bad
 
 
+def recheck_brightness(rec: PanelRecord) -> bool:
+    """舊資料套用 SDR／HDR 峰值規則（DI-021）：人工更正、面板原廠規格的欄位不動；搬移時出處跟著搬。"""
+    keep = {f for f, fs in rec.field_sources.items() if fs.kind in ("manual", "panel_datasheet")} | set(rec.panel_spec_fields)
+    spec, fl, moves = derive.clean_brightness(rec.spec, keep)
+    if not moves:
+        return False
+    for old, new in moves.items():
+        src = rec.field_sources.pop(old, None)
+        corr = rec.corroborated.pop(old, None)
+        if new:
+            if src:
+                rec.field_sources[new] = src
+            if corr:
+                rec.corroborated[new] = corr
+    rec.spec = spec
+    rec.flags += [f for f in fl if f not in rec.flags]
+    return True
+
+
 def recheck_product(rec: PanelRecord) -> bool:
     """舊資料套用「只收筆電」與價格規則：平板、外接螢幕改成待確認（E，不進報告）；促銷價、幣別重新判斷。回傳是否有變更。"""
     changed = False
@@ -214,6 +233,7 @@ def rederive_all(db: DB) -> int:
     for rec in db.all_panels():
         before = rec.model_dump_json()
         recheck_values(rec)
+        recheck_brightness(rec)
         recheck_product(rec)
         rec = _derived(rec)
         if rec.model_dump_json() != before:
