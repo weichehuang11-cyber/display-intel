@@ -48,3 +48,19 @@ button.small{min-height:34px;padding:3px 10px;font-size:.85rem;background:transp
  .row input[type=search]{min-width:0}
  footer{padding:10px 12px 24px}
 }
+
+/* 本期 3 個重點 */
+ol.top3{padding-left:1.4em}ol.top3 li{margin:6px 0}.small-note{font-size:.8rem;font-weight:normal;margin-left:6px}
+/* 復原提示 */
+.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:30;background:var(--card);border:1px solid var(--accent);border-radius:10px;padding:8px 12px;box-shadow:0 4px 18px rgba(0,0,0,.25);display:flex;gap:10px;align-items:center;max-width:calc(100vw - 24px)}
+.toast[hidden]{display:none}.toast button{min-height:40px}
+/* Ctrl+K 指令面板 */
+.palbtn{min-height:36px;padding:2px 10px;margin-left:6px;background:transparent;color:var(--accent);font-size:1.1rem}
+.pal{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.45);display:flex;justify-content:center;align-items:flex-start;padding-top:10vh}
+.pal[hidden]{display:none}
+.pal .box{background:var(--card);border-radius:12px;width:min(640px,calc(100vw - 20px));max-height:75vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+.pal input{background:transparent;color:var(--fg);border:0;border-bottom:1px solid var(--line,#ccc);border-radius:0;font-size:1.05rem;padding:12px 14px;min-height:48px;width:100%;box-sizing:border-box}
+.pal ul{list-style:none;margin:0;padding:4px 0;overflow-y:auto}.pal li{padding:9px 14px;cursor:pointer;min-height:28px}
+.pal li[aria-selected=true]{background:var(--accent);color:#fff}.pal li[aria-selected=true] .muted{color:#eee}
+.pal li .muted{margin-left:8px;font-size:.85rem}.pal .foot{font-size:.8rem;padding:6px 14px;border-top:1px solid var(--line,#ccc)}
+@media (max-width:640px){.pal{padding-top:4vh}.pal .box{max-height:88vh}.kbd-hint{display:none}}

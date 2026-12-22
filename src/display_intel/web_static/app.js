@@ -8,6 +8,45 @@ function norm(s){return String(s==null?'':s).toLowerCase()}
 function el(tag,text,attrs){var e=document.createElement(tag);if(text!=null)e.textContent=text;for(var k in (attrs||{}))e.setAttribute(k,attrs[k]);return e}
 // 目前這頁的選單項目標出來
 $$('.top nav a').forEach(function(a){var p=a.getAttribute('href');if(p!=='/'&&location.pathname.indexOf(p)===0)a.setAttribute('aria-current','page')});
+
+// ---------- Ctrl+K 指令面板 ----------
+// 任何一頁按 Ctrl+K／⌘K 或右上角「⌕」：打字找頁面、機型（品牌、機型、尺寸、技術）、期數（日期），Enter 打開。
+var PAGES=[['首頁','/'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
+var pal=null,palData=null,palSel=0,palHits=[];
+function palLoad(){if(palData)return Promise.resolve(palData);
+  return fetch('/api/palette',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){palData=j;return j})}
+function palRender(){var q=norm(pal.input.value).split(/\s+/).filter(Boolean),out=[];
+  function hit(s){s=norm(s);return q.every(function(w){return s.indexOf(w)>=0})}
+  PAGES.forEach(function(p){if(!q.length||hit(p[0]+' '+p[1]))out.push({t:p[0],s:'頁面',u:p[1]})});
+  if(palData){var lim=q.length?40:0;
+    palData.issues.forEach(function(d){if(q.length&&out.length<60&&hit(d+' 週報'))out.push({t:d+' 週報',s:'期數',u:'/issue/'+d})});
+    for(var i=0;i<palData.models.length&&lim>0;i++){var m=palData.models[i];if(hit(m[1]+' '+m[2])){out.push({t:m[1]||'（無機型名）',s:m[2],u:'/model?k='+encodeURIComponent(m[0])});lim--}}
+    if(q.length)out.push({t:'在查找頁搜「'+pal.input.value.trim()+'」',s:'全部欄位',u:'/search?q='+encodeURIComponent(pal.input.value.trim())})}
+  palHits=out;palSel=Math.min(palSel,Math.max(out.length-1,0));pal.list.textContent='';
+  out.forEach(function(h,i){var li=el('li',null,{role:'option','aria-selected':i===palSel?'true':'false',id:'palo'+i});li.appendChild(el('span',h.t));
+    if(h.s)li.appendChild(el('span',h.s,{'class':'muted'}));li.addEventListener('mousedown',function(e){e.preventDefault();location.href=h.u});pal.list.appendChild(li)});
+  pal.input.setAttribute('aria-activedescendant',out.length?'palo'+palSel:'');
+  var cur=$('#palo'+palSel);if(cur&&cur.scrollIntoView)cur.scrollIntoView({block:'nearest'})}
+function palOpen(){if(!pal){var wrap=el('div',null,{'class':'pal',role:'dialog','aria-modal':'true','aria-label':'快速跳轉'});
+    var box=el('div',null,{'class':'box'});var input=el('input',null,{type:'search',placeholder:'找機型、期數（2026-12-20）或頁面',
+      'aria-label':'快速跳轉','role':'combobox','aria-expanded':'true','aria-controls':'pallist',autocomplete:'off'});
+    var list=el('ul',null,{role:'listbox',id:'pallist'});
+    box.appendChild(input);box.appendChild(list);box.appendChild(el('div','↑↓ 選擇・Enter 打開・Esc 關閉',{'class':'foot muted'}));wrap.appendChild(box);document.body.appendChild(wrap);
+    pal={wrap:wrap,input:input,list:list,back:null};
+    wrap.addEventListener('mousedown',function(e){if(e.target===wrap)palClose()});
+    input.addEventListener('input',function(){palSel=0;palRender()});
+    input.addEventListener('keydown',function(e){
+      if(e.key==='ArrowDown'){e.preventDefault();palSel=Math.min(palSel+1,palHits.length-1);palRender()}
+      else if(e.key==='ArrowUp'){e.preventDefault();palSel=Math.max(palSel-1,0);palRender()}
+      else if(e.key==='Enter'){e.preventDefault();var h=palHits[palSel];if(h)location.href=h.u}
+      else if(e.key==='Escape'){e.preventDefault();palClose()}
+      else if(e.key==='Tab'){e.preventDefault()}})}
+  pal.back=document.activeElement;pal.wrap.hidden=false;pal.input.value='';palSel=0;palRender();pal.input.focus();
+  palLoad().then(function(){if(!pal.wrap.hidden)palRender()}).catch(function(){})}
+function palClose(){if(!pal)return;pal.wrap.hidden=true;if(pal.back&&pal.back.focus)pal.back.focus()}
+document.addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&!e.altKey&&(e.key==='k'||e.key==='K')){e.preventDefault();if(pal&&!pal.wrap.hidden)palClose();else palOpen()}});
+var pb=$('#palbtn');if(pb)pb.addEventListener('click',palOpen);
+
 var dataEl=$('#data');var DATA=dataEl?JSON.parse(dataEl.textContent):null;
 
 // ---------- 查找機型 ----------
@@ -72,10 +111,22 @@ if(iq&&DATA){
   iq.addEventListener('input',irun);irun();
 }
 
+// ---------- 復原提示 ----------
+// 動作做完，下面出現「已…　復原」；30 分鐘內、網站沒重開都可以復原。要重新整理的動作，提示跨頁留著。
+var toastEl=$('#toast'),toastTimer=null;
+function toast(msg,undoId){if(!toastEl)return;toastEl.textContent='';toastEl.appendChild(el('span',msg));
+  if(undoId){var b=el('button','復原',{type:'button'});b.addEventListener('click',function(){b.disabled=true;
+    post('/api/undo',{id:undoId}).then(function(j){sessionStorage.setItem('di-toast',JSON.stringify({m:j.message||j.error}));location.reload()})
+      .catch(function(){b.disabled=false;toast('連不到 NAS，沒有復原',undoId)})});toastEl.appendChild(b)}
+  toastEl.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(function(){toastEl.hidden=true},undoId?12000:5000)}
+function toastLater(msg,undoId){sessionStorage.setItem('di-toast',JSON.stringify({m:msg,u:undoId||''}))}
+try{var tl=JSON.parse(sessionStorage.getItem('di-toast')||'null');sessionStorage.removeItem('di-toast');if(tl)toast(tl.m,tl.u)}catch(e){}
+
 // ---------- 已看 ----------
 $$('button.seen').forEach(function(b){b.addEventListener('click',function(){var li=b.closest('[data-seen]');
-  post('/api/seen',{keys:[li.getAttribute('data-seen')]}).then(function(j){if(j.ok)li.remove()})})});
-var all=$('#seeall');if(all)all.addEventListener('click',function(){if(!confirm('把列出的全部標為已看？'))return;post('/api/seen',{all:true}).then(function(){location.reload()})});
+  post('/api/seen',{keys:[li.getAttribute('data-seen')]}).then(function(j){if(j.ok){li.remove();toast('已標為看過',j.undo)}})})});
+var all=$('#seeall');if(all)all.addEventListener('click',function(){
+  post('/api/seen',{all:true}).then(function(j){toastLater('已把 '+j.marked+' 項標為看過',j.undo);location.reload()})});
 
 // ---------- 更正 ----------
 var fx=$('#fixform');
@@ -87,13 +138,13 @@ if(fx){var act='nas';$$('button[type=submit]',fx).forEach(function(b){b.addEvent
     if(act==='push'&&!confirm('周報 repo 是公開的，這筆更正的數值和來源說明任何人都看得到。確定送到 GitHub？'))return;
     msg.textContent='儲存中…';
     post('/api/correct',{key:fx.getAttribute('data-key'),values:vals,exclude:ex,note:fx.querySelector('[name=note]').value,push:act==='push'})
-      .then(function(j){msg.textContent=j.ok?j.message+'。重新整理就會看到新數值。':('沒有存：'+j.error);if(j.ok)$$('.grid input',fx).forEach(function(i){i.value=''})})
+      .then(function(j){msg.textContent=j.ok?j.message+'。重新整理就會看到新數值。':('沒有存：'+j.error);if(j.ok){$$('.grid input',fx).forEach(function(i){i.value=''});if(j.undo)toast('更正已存在 NAS',j.undo)}})
       .catch(function(){msg.textContent='連不到 NAS，沒有存'})})}
 $$('button.push').forEach(function(b){b.addEventListener('click',function(){
   if(!confirm('周報 repo 是公開的，這筆更正的數值和來源說明任何人都看得到。確定送到 GitHub？'))return;
   var tr=b.closest('tr');b.disabled=true;post('/api/push',{csv:tr.getAttribute('data-csv')}).then(function(j){$('#cmsg').textContent=j.ok?j.message:j.error;if(j.ok)location.reload();else b.disabled=false})})});
-$$('button.withdraw').forEach(function(b){b.addEventListener('click',function(){if(!confirm('撤回這筆只在 NAS 的更正？'))return;
-  var tr=b.closest('tr');post('/api/withdraw',{csv:tr.getAttribute('data-csv')}).then(function(){location.reload()})})});
+$$('button.withdraw').forEach(function(b){b.addEventListener('click',function(){
+  var tr=b.closest('tr');post('/api/withdraw',{csv:tr.getAttribute('data-csv')}).then(function(j){toastLater('已撤回這筆更正',j.undo);location.reload()})})});
 
 // ---------- 立即更新 ----------
 var up=$('#update');

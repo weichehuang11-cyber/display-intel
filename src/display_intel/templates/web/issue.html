@@ -2,15 +2,15 @@
 <nav class="pager"><a href="/issues">← 全部期數</a>{% if prev %}<a href="/issue/{{ prev }}">上一期 {{ prev }}</a>{% endif %}{% if next %}<a href="/issue/{{ next }}">下一期 {{ next }}</a>{% endif %}</nav>
 <h1>{{ d }} 週報</h1><p class="muted">規格以目前資料庫最新、已合併與人工更正後為準；之後的合併與更正會讓筆數和當時寄出的信略有不同。</p>
 {% macro src(r) %}{% if r.source_url %}<a href="{{ r.source_url }}" rel="noopener noreferrer" target="_blank">{{ r.source_name or "原文" }}</a>{% else %}{{ r.source_name }}{% endif %}{% endmacro %}
-{% for key, label in sections %}{% set cards = issue.sections[key] %}{% if cards %}<h2>{{ label }}（{{ cards|length }}）</h2>
+{% for key, label in sections %}{% set cards = issue.sections[key] %}{% if cards %}<h2 id="{{ key }}">{{ label }}（{{ cards|length }}）</h2>
 {% for c in cards %}<div class="card"><b><a href="/model?k={{ c.key|urlencode }}">{{ c.brand }} {{ c.model }}</a></b><span class="tag">{{ c.confidence }}</span>
 {% for v in [c.screen, c.bright, c.gamut, c.panel, c.touch, c.price, c.derived] %}{% if v %}<div>{{ v }}</div>{% endif %}{% endfor %}
 {% if c.changes %}<div>本期變更：{{ c.changes }}</div>{% endif %}<div class="muted">出處：{{ src(c) }}</div></div>{% endfor %}{% endif %}{% endfor %}
-{% if issue.platform %}<h2>平台技術（{{ issue.platform|length }}）</h2><div class="scroll"><table class="data"><tr><th>廠商</th><th>技術</th><th>摘要</th><th>可信度</th><th>出處</th></tr>
+{% if issue.platform %}<h2 id="platform">平台技術（{{ issue.platform|length }}）</h2><div class="scroll"><table class="data"><tr><th>廠商</th><th>技術</th><th>摘要</th><th>可信度</th><th>出處</th></tr>
 {% for r in issue.platform %}<tr><td>{{ r.vendor }}</td><td>{{ r.tech }}</td><td>{{ r.summary }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table></div>{% endif %}
-{% if issue.fab %}<h2>面板廠與世代線（{{ issue.fab|length }}）</h2><div class="scroll"><table class="data"><tr><th>面板廠</th><th>廠區</th><th>狀態</th><th>摘要</th><th>可信度</th><th>出處</th></tr>
+{% if issue.fab %}<h2 id="fab">面板廠與世代線（{{ issue.fab|length }}）</h2><div class="scroll"><table class="data"><tr><th>面板廠</th><th>廠區</th><th>狀態</th><th>摘要</th><th>可信度</th><th>出處</th></tr>
 {% for r in issue.fab %}<tr><td>{{ r.maker }}</td><td>{{ r.site }}</td><td>{{ r.status }}</td><td>{{ r.summary }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table></div>{% endif %}
-{% if issue.industry %}<h2>產業動態（{{ issue.industry|length }}）</h2><div class="scroll"><table class="data"><tr><th>標題</th><th>重點</th><th>可信度</th><th>出處</th></tr>
+{% if issue.industry %}<h2 id="industry">產業動態（{{ issue.industry|length }}）</h2><div class="scroll"><table class="data"><tr><th>標題</th><th>重點</th><th>可信度</th><th>出處</th></tr>
 {% for r in issue.industry %}<tr><td>{{ r.title }}</td><td>{{ r.note }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% if not issue.counts.values()|sum %}<p>這一期沒有可以列出的內容。</p>{% endif %}
 <p class="muted">面板廠產線、平台、產業動態寫錯時，人工更正表改不到，要改程式或資料庫（待修清單 DI-022）。</p>{% endblock %}

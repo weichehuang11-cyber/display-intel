@@ -1,12 +1,15 @@
 {% extends "base.html" %}{% block body %}
 {% if latest and not latest_seen %}<div class="notice"><b>新一期週報 {{ latest.date }}</b>：新機 {{ latest.counts.new }}、規格更新 {{ latest.counts.updated }}、傳聞證實 {{ latest.counts.rumor_confirmed }}。
 <a href="/issue/{{ latest.date }}">打開這一期</a></div>{% endif %}
+{% if top3 %}<h2>本期 3 個重點<span class="muted small-note">（{{ latest.date }} 週報）</span></h2><ol class="list top3">{% for t in top3 %}
+<li><a href="{{ t.link }}">{{ t.title }}</a>{% if t.detail %}<div class="muted">{{ t.detail }}</div>{% endif %}</li>{% endfor %}</ol>{% endif %}
 <section class="cards4">
 <a class="stat" href="/unseen"><b>{{ un.count }}</b><span>沒看過的</span></a>
 <a class="stat" href="/search"><b>{{ snap.rows|length }}</b><span>機型</span></a>
 <a class="stat" href="/issues"><b>{{ snap.issues|length }}</b><span>期週報</span></a>
 <a class="stat" href="/corrections"><b>{{ snap.overlay.pending }}</b><span>待送更正</span></a></section>
 <h2>查找</h2><form action="/search" method="get" class="row"><input type="search" name="q" placeholder="例如 ASUS OLED 120" aria-label="查找"><button>查</button></form>
+<p class="muted kbd-hint">在任何一頁按 Ctrl+K（Mac 是 ⌘K）或右上角「⌕」，可以直接跳到機型、期數或頁面。</p>
 {% if un.signals %}<h2>你還沒看過的趨勢</h2><ul class="list">{% for g in un.signals[:6] %}
 <li class="sig"><span class="tag">{{ g.kind }}</span><a href="{{ g.link }}">{{ g.title }}</a><div class="muted">{{ g.detail }}</div></li>{% endfor %}</ul>
 {% if un.signals|length > 6 %}<p><a href="/unseen">全部 {{ un.signals|length }} 則</a></p>{% endif %}{% endif %}

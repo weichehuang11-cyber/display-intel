@@ -3,6 +3,7 @@
 import json
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -340,3 +341,67 @@ def test_external_global_pause_after_many_fails(site):
     assert "外網登入暫停" in urllib.request.unquote(h["Location"])
     code, h, _ = req(base + "/login", data=b"password=correct%20horse", headers={"X-Forwarded-For": "100.64.0.2"})
     assert code == 303 and h["Location"] == "/"
+
+
+def test_undo_mark_seen_seeall_and_withdraw(site):
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    before = web.unseen(app.snap, app.state.seen())["count"]
+    assert before > 0
+    code, j = api(base, "/api/seen", c, {"all": True})
+    assert j["ok"] and j["undo"] and web.unseen(app.snap, app.state.seen())["count"] == 0
+    code, u = api(base, "/api/undo", c, {"id": j["undo"]})
+    assert code == 200 and u["ok"] and "已復原" in u["message"]
+    assert web.unseen(app.snap, app.state.seen())["count"] == before  # 全部回到沒看過
+    # 同一個復原只能用一次；亂填的也不行
+    assert api(base, "/api/undo", c, {"id": j["undo"]})[0] == 410
+    assert api(base, "/api/undo", c, {"id": "nope"})[0] == 410
+    # 單項：原本看過的紀錄保留原樣（不是被刪掉）
+    app.state.mark_seen({"issue:2000-01-01": None})
+    old = app.state.seen()["items"]["issue:2000-01-01"]
+    _, j = api(base, "/api/seen", c, {"keys": ["issue:2000-01-01", "rec:x"]})
+    api(base, "/api/undo", c, {"id": j["undo"]})
+    items = app.state.seen()["items"]
+    assert items["issue:2000-01-01"] == old and "rec:x" not in items
+    # 撤回更正可以復原；存更正也可以復原（＝撤回）
+    key = next(r["k"] for r in app.snap.rows if r["b"] == "Bolt")
+    _, j = api(base, "/api/correct", c, {"key": key, "values": {"sdr_nits": "400"}, "note": "n"})
+    assert j["undo"] and app.snap.records[key].spec.sdr_nits == 400
+    _, w = api(base, "/api/withdraw", c, {"csv": j["csv"]})
+    assert app.snap.records[key].spec.sdr_nits is None
+    api(base, "/api/undo", c, {"id": w["undo"]})
+    assert app.state.pending()[0]["status"] == "nas" and app.snap.records[key].spec.sdr_nits == 400
+    api(base, "/api/undo", c, {"id": j["undo"]})
+    assert app.state.pending()[0]["status"] == "withdrawn" and app.snap.records[key].spec.sdr_nits is None
+    # 撤回已撤回的：沒有東西可復原
+    assert api(base, "/api/withdraw", c, {"csv": j["csv"]})[1]["undo"] == ""
+
+
+def test_undo_expires(site, monkeypatch):
+    app, _, _ = site
+    uid = app.state.push_undo("seen", {"rec:a": None}, "x")
+    t = time.time()
+    monkeypatch.setattr(web.time, "time", lambda: t + web.UNDO_SECONDS + 1)
+    assert app.state.undo(uid)[0] is False
+    for i in range(web.UNDO_KEEP + 5):  # 只留最近 UNDO_KEEP 個
+        app.state.push_undo("seen", {}, str(i))
+    assert len(app.state.undos) <= web.UNDO_KEEP
+
+
+def test_home_top3_and_palette(site):
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    d = app.snap.issues[0]["date"]
+    top = web.issue_top3(app.snap, d)
+    assert 1 <= len(top) <= 3 and top[0]["link"].startswith("/")
+    assert any("最高刷新率" in t["title"] and "120Hz" in t["detail"] for t in top)
+    assert len({t["link"] for t in top}) == len(top)  # 同一款不重複
+    _, _, body = req(base + "/", headers={"Cookie": c})
+    assert "本期 3 個重點" in body and "Foo 14 &lt;b&gt;" in body and "Foo 14 <b>" not in body
+    assert web.issue_top3(app.snap, "1999-01-01") == []
+    code, _, js = req(base + "/api/palette", headers={"Cookie": c})
+    p = json.loads(js)
+    assert code == 200 and {m[1] for m in p["models"]} >= {"Acme Foo 14 <b>", "Bolt Bar 16"} and p["issues"] == [d]
+    assert req(base + "/api/palette")[0] == 303  # 沒登入不給
+    _, _, page = req(base + "/search", headers={"Cookie": c})
+    assert 'id="palbtn"' in page and 'id="toast"' in page
