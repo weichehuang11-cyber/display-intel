@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}並排比較・顯示器情報{% endblock %}{% block body %}
+<h1>並排比較</h1>
+{% if cmp.missing %}<p class="notice warn">有 {{ cmp.missing|length }} 款找不到（可能已被合併或排除），沒有列出。</p>{% endif %}
+{% if cmp.recs|length < 2 %}<p>在查找、排行榜或機型頁按「加入比較」，選 2～{{ limit }} 款就能逐欄對照。</p>
+{% if cmp.recs %}<p>目前選了：<a href="/model?k={{ cmp.recs[0].key|urlencode }}">{{ cmp.recs[0].spec.brand }} {{ cmp.recs[0].spec.model }}</a></p>{% endif %}
+{% else %}
+<p class="muted"><label><input type="checkbox" id="cmpdiff"> 只看不一樣的欄位</label>・<b class="best">綠底粗體</b>是這幾款裡最好的數值・<button type="button" class="small" id="cmpclear">清除選擇</button></p>
+<div class="scroll"><table class="data compare" id="cmptable"><thead><tr><th>欄位</th>{% for r in cmp.recs %}<th><a href="/model?k={{ r.key|urlencode }}">{{ r.spec.brand }} {{ r.spec.model }}</a>
+<button type="button" class="small cmpdel" data-k="{{ r.key }}" aria-label="從比較移除 {{ r.spec.brand }} {{ r.spec.model }}">移除</button></th>{% endfor %}</tr></thead><tbody>
+{% for row in cmp.rows %}<tr{% if row.diff %} class="diff"{% else %} class="same"{% endif %}><td>{{ row.label }}</td>{% for v in row.vals %}<td{% if loop.index0 in row.best %} class="best"{% endif %}>{{ v }}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div>
+<p class="muted">數值以目前資料庫（含人工更正）為準；每個欄位的出處和原文依據在各機型頁。這一頁的網址可以加書籤。</p>
+{% endif %}
+<script id="cmpkeys" type="application/json">{{ cmp.sel|tojson }}</script>
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}排行榜・顯示器情報{% endblock %}{% block body %}
+<h1>排行榜</h1>
+<form method="get" action="/rank" class="filters" id="rankform">
+<select name="f" aria-label="項目">{% for m in metrics %}<option value="{{ m[0] }}"{% if m[0] == f %} selected{% endif %}>{{ m[1] }}</option>{% endfor %}</select>
+<select name="sz" aria-label="尺寸">{% for k, v in sizes.items() %}<option value="{{ k }}"{% if k == sz %} selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select>
+<select name="t" aria-label="技術"><option value="">OLED 和 LCD</option><option value="OLED"{% if t == "OLED" %} selected{% endif %}>只看 OLED</option><option value="LCD"{% if t == "LCD" %} selected{% endif %}>只看 LCD</option></select>
+<label><input type="checkbox" name="d" value="1"{% if d %} checked{% endif %}> 含傳聞</label>
+<button>看排行</button></form>
+{% if rows %}<div class="scroll"><table class="data"><tr><th>名次</th><th>機型</th><th>數值</th><th>螢幕</th><th>面板廠</th><th>可信度</th><th></th></tr>
+{% for r in rows %}<tr><td>{{ r.place }}</td><td><a href="/model?k={{ r.k|urlencode }}">{{ r.b }} {{ r.m }}</a></td><td><b>{{ r.v }}</b> {{ r.unit }}</td>
+<td>{{ r.sz|num }}{% if r.sz %}"{% endif %} {{ r.t }} {{ r.r }}</td><td>{{ r.mk }}</td><td>{{ r.c }}</td>
+<td><button type="button" class="small cmpadd" data-k="{{ r.k }}">加入比較</button></td></tr>{% endfor %}</table></div>
+<p class="muted">前 {{ top }} 款，同數值同名次；不含待確認（E）{% if not d %}和傳聞（D）{% endif %}。數值是文章寫的或程式算的（PPI），不是實測排名。</p>
+{% else %}<p>這個條件沒有有數值的機型。</p>{% endif %}
+{% endblock %}

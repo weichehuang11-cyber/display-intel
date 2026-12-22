@@ -64,3 +64,9 @@ ol.top3{padding-left:1.4em}ol.top3 li{margin:6px 0}.small-note{font-size:.8rem;f
 .pal li[aria-selected=true]{background:var(--accent);color:#fff}.pal li[aria-selected=true] .muted{color:#eee}
 .pal li .muted{margin-left:8px;font-size:.85rem}.pal .foot{font-size:.8rem;padding:6px 14px;border-top:1px solid var(--line,#ccc)}
 @media (max-width:640px){.pal{padding-top:4vh}.pal .box{max-height:88vh}.kbd-hint{display:none}}
+
+/* 並排比較、排行榜 */
+table.compare td.best,b.best{background:rgba(21,128,61,.14);font-weight:700}table.compare.onlydiff tr.same{display:none}
+table.compare th{vertical-align:top;min-width:9em}table.compare td:first-child{white-space:nowrap;color:var(--muted)}
+.cmpbar{position:fixed;right:14px;bottom:76px;z-index:20;background:var(--accent);color:#fff;border-radius:22px;padding:10px 16px;text-decoration:none;box-shadow:0 3px 12px rgba(0,0,0,.25)}
+.cmpbar[hidden]{display:none}button.cmpadd[aria-pressed=true]{background:var(--accent);color:#fff}

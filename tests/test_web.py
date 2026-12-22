@@ -405,3 +405,30 @@ def test_home_top3_and_palette(site):
     assert req(base + "/api/palette")[0] == 303  # 沒登入不給
     _, _, page = req(base + "/search", headers={"Cookie": c})
     assert 'id="palbtn"' in page and 'id="toast"' in page
+
+
+def test_compare_and_rank(site):
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    ka = next(r["k"] for r in app.snap.rows if r["b"] == "Acme")
+    kb = next(r["k"] for r in app.snap.rows if r["b"] == "Bolt")
+    cmp = web.compare_table(app.snap, [ka, kb, "nope|x"])
+    assert [r.key for r in cmp["recs"]] == [ka, kb] and cmp["missing"] == ["nope|x"]
+    rows = {r["f"]: r for r in cmp["rows"]}
+    assert rows["size_inch"]["best"] == set()  # 尺寸沒有好壞
+    assert rows["refresh_hz"]["vals"] == ["120", ""] and rows["refresh_hz"]["diff"]
+    assert rows["panel_tech"]["diff"] and "price" not in rows
+    code, _, body = req(base + "/compare?k=" + urllib.request.quote(ka) + "&k=" + urllib.request.quote(kb), headers={"Cookie": c})
+    assert code == 200 and "Foo 14 &lt;b&gt;" in body and "Foo 14 <b>" not in body and 'class="diff"' in body
+    assert req(base + "/compare", headers={"Cookie": c})[0] == 200  # 沒選也能開
+    # 最好的數值標出來（兩款都有值、不一樣）
+    app.snap.records[kb].spec.refresh_hz = 165
+    rows = {r["f"]: r for r in web.compare_table(app.snap, [ka, kb])["rows"]}
+    assert rows["refresh_hz"]["best"] == {1}
+    r = web.rank_rows(app.snap, "refresh_hz")
+    assert [x["b"] for x in r] == ["Bolt", "Acme"] and r[0]["place"] == 1 and r[0]["v"] == "165"
+    assert [x["b"] for x in web.rank_rows(app.snap, "refresh_hz", tech="OLED")] == ["Acme"]
+    assert [x["b"] for x in web.rank_rows(app.snap, "refresh_hz", size="15")] == ["Bolt"]
+    for qs in ["", "?f=sdr_nits&sz=13&t=LCD&d=1", "?f=evil&sz=zz&t=<x>"]:
+        code, _, body = req(base + "/rank" + qs, headers={"Cookie": c})
+        assert code == 200 and "<x>" not in body
