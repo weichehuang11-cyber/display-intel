@@ -6,6 +6,8 @@ function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin
   .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
 function norm(s){return String(s==null?'':s).toLowerCase()}
 function el(tag,text,attrs){var e=document.createElement(tag);if(text!=null)e.textContent=text;for(var k in (attrs||{}))e.setAttribute(k,attrs[k]);return e}
+// 目前這頁的選單項目標出來
+$$('.top nav a').forEach(function(a){var p=a.getAttribute('href');if(p!=='/'&&location.pathname.indexOf(p)===0)a.setAttribute('aria-current','page')});
 var dataEl=$('#data');var DATA=dataEl?JSON.parse(dataEl.textContent):null;
 
 // ---------- 查找機型 ----------

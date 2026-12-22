@@ -30,3 +30,21 @@ button.small{min-height:34px;padding:3px 10px;font-size:.85rem;background:transp
 @media (max-width:640px){main{padding:10px}table.data{font-size:.82rem}.top{position:static}}
 /* polish-0012 排版：手機、平板（手指點）時小按鈕、選單、日期、數字欄至少 44px 高；桌機滑鼠維持原本的緊湊大小 */
 @media (pointer:coarse),(max-width:640px){button.small,select,input[type=date],input[type=number]{min-height:44px}}
+/* 12-22 手機排版（Freddy iPhone 截圖）：首頁數字一列四格、選單一行可左右滑、趨勢卡片標題不畫底線、目前頁面標出來 */
+.top nav a[aria-current=page]{font-weight:700;box-shadow:inset 0 -3px 0 var(--accent)}
+.list li.sig a{text-decoration:none;font-weight:600}.list li.sig .tag{vertical-align:2px}
+.stat span{color:var(--muted);font-size:.9rem}
+@media (max-width:640px){
+ body{font-size:15px}
+ .top{padding:6px 12px 0;padding-left:max(12px,env(safe-area-inset-left));gap:0 12px}
+ .top .brand{font-size:1.05rem;width:100%;padding-top:4px}
+ .top nav{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;gap:0 16px;width:100%;scrollbar-width:none}
+ .top nav::-webkit-scrollbar{display:none}.top nav a{white-space:nowrap;flex:none}
+ .cards4{grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}
+ .stat{padding:8px 6px;border-radius:8px;text-align:center;align-items:center}.stat b{font-size:1.25rem;line-height:1.2}.stat span{font-size:.72rem;line-height:1.3}
+ .notice{padding:8px 10px;font-size:.92rem}
+ h2{font-size:1.02rem;margin:1.2em 0 .4em}
+ .list li{padding:8px 10px;font-size:.92rem}.list li.sig .tag{display:table;margin:0 0 3px}
+ .row input[type=search]{min-width:0}
+ footer{padding:10px 12px 24px}
+}
