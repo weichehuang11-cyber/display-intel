@@ -5,7 +5,7 @@
 {% if overlay.errors or overlay.unmatched %}<div class="notice warn"><b>有更正套不上</b><ul>{% for e in overlay.errors %}<li>{{ e }}</li>{% endfor %}{% for e in overlay.unmatched %}<li>找不到機型：{{ e }}</li>{% endfor %}</ul></div>{% endif %}
 <p>目前這個網站套用了 repo 的更正檔和 {{ overlay.pending }} 筆還沒進 repo 的網頁更正，改變 {{ overlay.changed }} 筆資料。</p>
 {% if pending %}<div class="scroll"><table class="data"><tr><th>時間</th><th>機型</th><th>來源說明</th><th>狀態</th><th></th></tr>
-{% for p in pending %}<tr data-csv="{{ p.csv }}"><td>{{ p.created[:16].replace("T", " ") }} UTC</td><td><a href="/model?k={{ p.key|urlencode }}">{{ p.label }}</a></td><td>{{ p.note }}</td>
+{% for p in pending %}<tr data-csv="{{ p.csv }}"><td>{{ p.created|tw }}</td><td><a href="/model?k={{ p.key|urlencode }}">{{ p.label }}</a></td><td>{{ p.note }}</td>
 <td>{% if p.status == "pushed" %}已開 PR{% if p.pr %} #{{ p.pr }}{% endif %}{% if p.branch %}（{{ p.branch }}）{% endif %} {{ p.commit }}{% if p.csv in overlay.in_repo %}・已合併進 repo{% else %}・等合併{% endif %}{% elif p.status == "withdrawn" %}已撤回{% else %}只在 NAS{% endif %}
 {% if p.error %}<div class="err">{{ p.error }}</div>{% endif %}</td>
 <td><a href="/corrections/{{ p.csv }}">下載 CSV</a>{% if p.status == "nas" %} <button type="button" class="small push" {% if not can_push %}disabled{% endif %}>送到 GitHub（公開）</button>

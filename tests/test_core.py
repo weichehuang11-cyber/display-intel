@@ -1034,9 +1034,12 @@ def test_correction_that_changes_its_match_field_still_matches(tmp_path):
     sizes = sorted(r.spec.size_inch for r in db.all_panels())
     assert sizes == [13.6, 15.0]
     assert health.corrections_check(db.all_panels(), cfg)["level"] != "warn"
-    # 別的更正說明寫的不算：同一欄位被另一筆人工更正改過時，這筆還是對不到
-    other = {"brand": "Apple", "model": "MacBook Air M5", "match": {"size_inch": "13"}, "set": {"size_inch": "13.6"}, "note": "別人"}
+    # 別的更正說明寫的、而且要改成別的值：同一欄位被另一筆人工更正改過時，這筆還是對不到
+    other = {"brand": "Apple", "model": "MacBook Air M5", "match": {"size_inch": "13"}, "set": {"size_inch": "13.3"}, "note": "別人"}
     assert not any(corrections.matches(other, r) for r in db.all_panels())
+    # 12-22：要寫的值紀錄裡已經都是了（不管是誰寫的）＝這筆更正已經做到，算對到、不算「找不到」
+    same = dict(other, set={"size_inch": "13.6"})
+    assert [r.spec.size_inch for r in db.all_panels() if corrections.matches(same, r)] == [13.6]
 
 
 def test_panel_ids_from_page_text(tmp_path):
@@ -2191,3 +2194,17 @@ def test_report_skips_not_new(tmp_path):
     assert [o["model"] for o in out] == ["Old 15"] and "零件" in out[0]["reason"]
     kept = [g["rec"].spec.model for g in grouped.values() if not g.get("not_new")]
     assert kept == ["Fresh 14"]
+
+
+def test_correction_already_applied_values_count_as_match():
+    """12-22：更正要寫的值紀錄裡已經都是了（之後被合併、重建，manual 標記不見），比對欄位改過也算對到，不再報「找不到機型」。"""
+    from display_intel import corrections
+    from display_intel.schema import PanelRecord, PanelSpec, Confidence
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    rec = PanelRecord(key="huawei|matebookfold|18|?|?", spec=PanelSpec(brand="Huawei", model="MateBook Fold", size_inch=18), confidence=Confidence.B,
+                      source_url="https://example.com/a", source_name="a", first_seen=now, last_updated=now)
+    c = {"brand": "Huawei", "model": "MateBook Fold", "match": {"size_inch": 13.0}, "set": {"size_inch": 18.0}, "note": "x"}
+    assert corrections.matches(c, rec)
+    c2 = dict(c, set={"size_inch": 18.0, "sdr_nits": 500})  # 還有沒寫進去的值：仍要對原本的 13 吋
+    assert not corrections.matches(c2, rec)
