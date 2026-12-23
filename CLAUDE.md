@@ -159,3 +159,8 @@ python -m display_intel demo # 產生 output/report-日期.html
 
 - `verify.model_core`：比對用的機型核心，括號裡的字留著（2026、M26、UX5406）、韓文系列名換英文（옴니북→OmniBook 等 `_KO_WORDS`）、去掉料號字尾（Acer EXO14-72-N56U 的 -N56U、HP 14-mh0276TU）；`compatible` 在 model_norm 或 model_core 相同時都算同款（尺寸、解析度、技術仍要相容，刷新率／觸控不同仍是不同選配）。key 仍用 model_norm，舊連結不變；被合併掉的 key 由 `web.resolve_key` 依 model_core 轉到留下的那筆
 - 用目前資料庫實跑 consolidate：15 筆合併（Acer Extensa／Swift Air 料號、HP 韓文名、Zenbook Duo／Zephyrus Duo 括號年份等），逐筆看過；下一次 collect 的 ingest 會自動合併
+
+## 12-23 關注機型（display-intel-0024，web 1.4.0）
+
+- 機型頁「關注」→ web-state/watch.json（key → 開始或上次看過的時間＋`watch_snapshot` 欄位值快照）；`watch_items` 比對快照列出變動，被合併的 key 用 resolve_key 找現在那筆，找不到標「找不到了」；首頁最上面「關注的機型」，有變動的計入「沒看過的」數字並列在該頁（「知道了」= `watch:<key>`）；打開機型頁也算看過。關注、取消、知道了都能復原（undo kind watch／seenw）
+- 分析頁：樣本不足的交叉組合沒有 v，排序會讓整頁 500（12-23 資料出現「表面處理 × 面板廠」），compute_analysis 補 v=0
