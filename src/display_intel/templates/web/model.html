@@ -14,6 +14,10 @@
 <td>{% if f.url %}<a href="{{ f.url }}" rel="noopener noreferrer" target="_blank">{{ f.src }}</a>{% else %}{{ f.src }}{% endif %}{% if f.corroborated %}<div class="muted">一致：{{ f.corroborated }}</div>{% endif %}</td>
 <td class="muted">{{ "" if f.manual else f.evidence }}</td></tr>{% endfor %}</table></div>
 {% if rec.ppi or rec.aspect_ratio %}<p class="muted">程式計算：{% if rec.ppi %}{{ rec.ppi|num }} PPI{% endif %} {{ rec.aspect_ratio or "" }} {% if rec.density_class %}像素密度{{ rec.density_class }}{% endif %}</p>{% endif %}
+{% if timeline %}<h2>規格與價格時間軸</h2><div class="scroll"><table class="data timeline"><tr><th>欄位</th><th>變化（依時間）</th><th>走勢</th></tr>
+{% for t in timeline %}<tr><td>{{ t.label }}</td><td>{% for p in t.points %}<span class="tlp"><span class="muted">{{ p.at }}</span> {{ p.v }}</span>{% if not loop.last %} → {% endif %}{% endfor %}</td>
+<td>{% if t.spark %}<svg class="spark" width="{{ tw_w }}" height="{{ tw_h }}" viewBox="0 0 {{ tw_w }} {{ tw_h }}" role="img" aria-label="{{ t.label }} 從 {{ t.lo }} 到 {{ t.hi }}"><polyline points="{{ t.spark }}" fill="none" stroke="currentColor" stroke-width="2"/></svg>{% endif %}</td></tr>{% endfor %}</table></div>
+<p class="muted">只列有變過的欄位；「之前」是第一次變更前的值。價格是文章寫的上市起價，不是即時售價。</p>{% endif %}
 <h2>歷次變更</h2>{% if events %}<ul class="list">{% for e in events %}<li><span class="tag">{{ e.kind }}</span>{% if e.tag %}<span class="tag">{{ e.tag }}</span>{% endif %}{{ e.at }}
 {% if e.sent %}<span class="muted">（{{ e.sent }} 週報）</span>{% endif %}{% if e.changes %}<div>{{ e.changes }}</div>{% endif %}
 {% if e.url %}<div class="muted"><a href="{{ e.url }}" rel="noopener noreferrer" target="_blank">{{ e.src or "出處" }}</a></div>{% elif e.src %}<div class="muted">{{ e.src }}</div>{% endif %}</li>{% endfor %}</ul>

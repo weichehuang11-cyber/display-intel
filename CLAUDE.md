@@ -164,3 +164,7 @@ python -m display_intel demo # 產生 output/report-日期.html
 
 - 機型頁「關注」→ web-state/watch.json（key → 開始或上次看過的時間＋`watch_snapshot` 欄位值快照）；`watch_items` 比對快照列出變動，被合併的 key 用 resolve_key 找現在那筆，找不到標「找不到了」；首頁最上面「關注的機型」，有變動的計入「沒看過的」數字並列在該頁（「知道了」= `watch:<key>`）；打開機型頁也算看過。關注、取消、知道了都能復原（undo kind watch／seenw）
 - 分析頁：樣本不足的交叉組合沒有 v，排序會讓整頁 500（12-23 資料出現「表面處理 × 面板廠」），compute_analysis 補 v=0
+
+## 12-23 規格與價格時間軸（display-intel-0025，web 1.5.0）
+
+- 快照的 events 多存 `raw`（欄位 → [舊, 新]）與 `iso`；`web.field_timeline` 把每個變過的欄位排成「之前 → 日期 值 → …」，數值欄位兩點以上附 SVG 折線（座標由伺服器算，沒有 inline style／script，符合 CSP）；價格、SDR、HDR、刷新率排前面。機型頁「規格與價格時間軸」在「歷次變更」上面

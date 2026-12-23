@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.4.0"
+WEB_VERSION = "1.5.0"
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
@@ -681,6 +681,8 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
                 "changes": "；".join(f"{report.FIELD_LABELS.get(f, f)}：{report._fmt(o) or '—'} → {report._fmt(n) or '—'}"
                                     for f, (o, n) in (p.get("changes") or {}).items()),
                 "tag": {"manual": "人工更正", "backfill": "回溯", "watch": "關注清單"}.get(p.get("tag"), ""),
+                "iso": e["created_at"] or "", "raw": {f: list(v) for f, v in (p.get("changes") or {}).items()
+                                                      if isinstance(v, (list, tuple)) and len(v) == 2},
                 "src": e["source_name"] or "", "url": archive.safe_url(e["source_url"])})
         by_date = archive.reported_events(db)
         dates = sorted(by_date, reverse=True)
@@ -841,6 +843,38 @@ def rank_rows(snap: "Snapshot", metric: str, size: str = "", tech: str = "", rum
         r.update(place=place, v=_num(round(v, 1)), unit=m[2])
         rows.append(r)
     return rows
+
+
+# ---------------------------------------------------------------- 規格與價格時間軸
+
+TIMELINE_W, TIMELINE_H = 160, 36
+
+
+def field_timeline(events: list[dict]) -> list[dict]:
+    """機型的事件 → 每個變過的欄位一列：依時間排的數值（第一個是第一次變更前的值）。
+    數值欄位有兩個以上數字時附一條小折線（SVG 座標，伺服器算好，不用 inline script）。"""
+    hist: dict[str, list[dict]] = {}
+    for e in sorted(events, key=lambda e: e.get("iso", "")):
+        for f, (old, new) in (e.get("raw") or {}).items():
+            pts = hist.setdefault(f, [])
+            if not pts:
+                pts.append({"at": "之前", "v": old})
+            pts.append({"at": e["at"][:10], "v": new})
+    out = []
+    for f, pts in hist.items():
+        label = report.FIELD_LABELS.get(f, f)
+        nums = [p["v"] for p in pts if isinstance(p["v"], (int, float)) and not isinstance(p["v"], bool)]
+        spark = ""
+        if len(nums) >= 2:
+            lo, hi = min(nums), max(nums)
+            span = (hi - lo) or 1
+            step = TIMELINE_W / (len(nums) - 1)
+            spark = " ".join(f"{i * step:.1f},{TIMELINE_H - 4 - (v - lo) / span * (TIMELINE_H - 8):.1f}" for i, v in enumerate(nums))
+        out.append({"f": f, "label": label, "points": [{"at": p["at"], "v": report._fmt(p["v"]) or "—"} for p in pts],
+                    "spark": spark, "lo": _num(min(nums)) if nums else "", "hi": _num(max(nums)) if nums else ""})
+    order = {f: i for i, f in enumerate(report.FIELD_LABELS)}
+    out.sort(key=lambda r: (r["f"] not in ("price", "sdr_nits", "hdr_peak_nits", "refresh_hz"), order.get(r["f"], 999)))
+    return out
 
 
 # ---------------------------------------------------------------- 本期 3 個重點
@@ -1400,6 +1434,7 @@ def make_handler(app: App):
                         and (r.spec.model or "").lower() == (rec.spec.model or "").lower()]
                 pend = [p for p in app.state.pending() if p.get("key") == rec.key]
                 return self._send(200, app.render("model.html", rec=rec, row=model_row(rec), fields=field_rows(rec), flags=visible_flags(rec),
+                                                  timeline=field_timeline(snap.events.get(rec.key, [])), tw_w=TIMELINE_W, tw_h=TIMELINE_H,
                                                   events=list(reversed(snap.events.get(rec.key, []))), same=same,
                                                   edit=edit_values(rec), edit_fields=EDIT_FIELDS, pending=pend,
                                                   can_push=bool(app.settings.github_token) and not self._external(),

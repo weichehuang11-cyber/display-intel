@@ -70,3 +70,6 @@ table.compare td.best,b.best{background:rgba(21,128,61,.14);font-weight:700}tabl
 table.compare th{vertical-align:top;min-width:9em}table.compare td:first-child{white-space:nowrap;color:var(--muted)}
 .cmpbar{position:fixed;right:14px;bottom:76px;z-index:20;background:var(--accent);color:#fff;border-radius:22px;padding:10px 16px;text-decoration:none;box-shadow:0 3px 12px rgba(0,0,0,.25)}
 .cmpbar[hidden]{display:none}button.cmpadd[aria-pressed=true],button.watch[aria-pressed=true]{background:var(--accent);color:#fff}
+
+/* 時間軸 */
+table.timeline td:nth-child(2){min-width:16em}.tlp{white-space:nowrap}svg.spark{color:var(--accent);display:block}
