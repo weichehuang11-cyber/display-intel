@@ -191,3 +191,9 @@ python -m display_intel demo # 產生 output/report-日期.html
 - `derive.cpu_generation`：處理器世代代號（intel-u2、intel-13、amd-ai3、amd-7、apple-m4、qc-x1…），寫了不同世代的好幾顆就回傳 None
 - `derive.generation_marks`／`different_generation`：型號年份、Gen（含 Lenovo 料號尾數 14IRL8、HP 的 G11）、處理器世代兩邊都有而且不同，或上市年份差 2 年以上 → `verify.compatible` 不算同一款；同一個 key 撞到不同世代時，新紀錄 key 加 `|y2026` 這類世代記號
 - 傳聞證實因此只會發生在同一代；已經合併在一起的舊紀錄不會拆開（沒有原始拆分資料），要用人工更正
+
+## 12-23 面板廠產線事件（DI-022，display-intel-0030）
+
+- `derive.clean_fab(payload, kind, when)`：廠區、產能要有原文片段；產能數字要對得上片段（2.25萬、2만2500、22,500、9k）；已確認的產線代號 `FAB_LINES`（CSOT t8／t9 廣州、t12 武漢、BOE B16 成都）和城市不符就更正成「城市 代號」；量產要有量產字眼：風險生產／試產／點亮 → 試產，計畫／預計而且時間還沒到 → 規劃，只寫開始生產 → 試產，都沒寫 → 一般動態
+- 新資料在 `extract.postprocess`；舊事件在出報告（report fab_rows）與週報存檔（archive.build_issue，網頁版也用）時套用，資料庫裡的事件不改。12-23 真資料 21 則顯示會變
+- FAB_LINES 只放確認過的產線，新增前要有可靠來源

@@ -318,6 +318,15 @@ def postprocess(article: RawArticle, ex: Extraction) -> tuple[Extraction, list[s
     ex.fabs = [f for f in ex.fabs if _check_evidence_generic(f.evidence, text)]
     for item in ex.platform_techs + ex.fabs:
         item.evidence = _check_evidence_generic(item.evidence, text)
+    fabs = []
+    for f in ex.fabs:  # 廠區、產能、量產狀態的檢查（DI-022）
+        data, status, fl = derive.clean_fab(f.model_dump(), f.status, article.published)
+        flags += [f"產線 {f.maker}：{x}" for x in fl]
+        try:
+            fabs.append(PanelFab(**data))
+        except Exception:
+            fabs.append(f)
+    ex.fabs = fabs
     return ex, flags
 
 

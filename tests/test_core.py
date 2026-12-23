@@ -2122,7 +2122,7 @@ def test_archive_issues_search_and_privacy(db, tmp_path):
     assert "BOE" in second and "不該出現" not in second and "不該出現" not in index
     assert "javascript:" not in second and "Bad" in second
     # 搜尋資料：全部期數都在；JSON 裡的 < 已轉義，不會提早結束 script
-    assert '"Acme Foo 14 \\u003cscript\\u003e"' in index and "BOE B16" in index
+    assert '"Acme Foo 14 \\u003cscript\\u003e"' in index and "B16" in index  # DI-022：廠區沒原文依據不填，由 B16 推出成都
     assert index.count("<script") == 2 and "</script><script>" in index
     # 隱私：不讓搜尋引擎收錄、不載入任何外部檔案；只有出處連結指向外部
     for html in (index, first, second):
@@ -2434,3 +2434,54 @@ def test_di020_rumor_not_confirmed_by_other_generation(db):
                                           evidence={"size_inch": "16", "cpu_platform": "Ryzen 9 7945HX"}), Confidence.B,
                             art(url="https://review.example/g16-2024", source_type="review"), [])
     assert ev.kind == "new"  # 舊款評測不是新款傳聞的證實
+
+
+# ---------- DI-022：面板廠產線事件（12-23）----------
+
+def test_di022_fab_site_capacity_and_status():
+    from datetime import datetime, timezone
+    when = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    # 廠區、產能沒有原文依據 → 不填；產線代號 t8 → 廣州
+    p, st, fl = derive.clean_fab({"maker": "TCL CSOT", "fab_site": None, "generation": "G8.6", "capacity_sheets_per_month": 225000,
+                                  "summary": "TCL华星印刷OLED G8.6厂房t8正式进场设备安装", "evidence": {"maker": "TCL华星"}}, "equipment", when)
+    assert p["capacity_sheets_per_month"] is None and p["fab_site"] == "廣州 t8" and st == "equipment"
+    # 片段裡的城市和產線代號不符 → 依代號更正（t12 在武漢）
+    p, _, fl = derive.clean_fab({"maker": "TCL CSOT", "fab_site": "广州", "generation": "t12", "summary": "5.5代印刷OLED产线t12已实现量产",
+                                 "evidence": {"maker": "TCL华星", "fab_site": "广州"}}, "mass_production", when)
+    assert p["fab_site"] == "武漢 t12" and any("t12" in f for f in fl)
+    # 萬、만換算
+    p, _, _ = derive.clean_fab({"maker": "CSOT", "capacity_sheets_per_month": 225000,
+                                "evidence": {"capacity_sheets_per_month": "设计月产能2.25万片"}}, "planned", when)
+    assert p["capacity_sheets_per_month"] == 22500
+    p, _, _ = derive.clean_fab({"maker": "CSOT", "capacity_sheets_per_month": 22500,
+                                "evidence": {"capacity_sheets_per_month": "월 2만2500장"}}, "equipment", when)
+    assert p["capacity_sheets_per_month"] == 22500
+    p, _, _ = derive.clean_fab({"maker": "CSOT", "capacity_sheets_per_month": 9000,
+                                "evidence": {"capacity_sheets_per_month": "月大板产能也从 3000 片稳步抬升到 9000 片"}}, "mass_production", when)
+    assert p["capacity_sheets_per_month"] == 9000
+    # 風險生產不是量產；計畫還沒到不是量產；只寫開始生產 → 試產；量產有寫 → 不動
+    _, st, _ = derive.clean_fab({"maker": "BOE", "summary": "蘋果認可前的風險生產", "evidence": {"status": "risk production"}}, "mass_production", when)
+    assert st == "trial"
+    _, st, _ = derive.clean_fab({"maker": "TCL CSOT", "milestone": "Mass production is currently scheduled for the fourth quarter of 2027",
+                                 "evidence": {}}, "mass_production", when)
+    assert st == "planned"
+    _, st, _ = derive.clean_fab({"maker": "TCL CSOT", "milestone": "will enter mass production in the third quarter of 2026",
+                                 "evidence": {}}, "mass_production", when)
+    assert st == "mass_production"  # 目標時間已經過了，不改成規劃
+    _, st, _ = derive.clean_fab({"maker": "BOE", "evidence": {"status": "BOE Begins OLED iPad Air Panel Production"}}, "mass_production", when)
+    assert st == "trial"
+    _, st, _ = derive.clean_fab({"maker": "AUO", "evidence": {"status": "收購友達中科廠房"}}, "mass_production", when)
+    assert st == "other"
+    _, st, fl = derive.clean_fab({"maker": "BOE", "fab_site": "成都", "evidence": {"status": "量产并完成首批产品交付", "fab_site": "成都"}},
+                                 "mass_production", when)
+    assert st == "mass_production" and fl == []
+
+
+def test_di022_report_and_archive_use_cleaned_fab(db):
+    db.add_event("fab", "mass_production", {"maker": "TCL CSOT", "fab_site": "武汉", "generation": "8.6", "summary": "8.6代t8产线启动设备搬入",
+                                           "evidence": {"maker": "TCL华星", "fab_site": "武汉", "status": "计划2027年四季度量产"}},
+                 "C", "https://n.example/t8", "n.example", "k1")
+    from display_intel import archive
+    evs = db.unreported_events()
+    iss = archive.build_issue(db, evs)
+    assert iss["fab"][0]["site"] == "廣州 t8" and iss["fab"][0]["status"] == "規劃"

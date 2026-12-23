@@ -364,13 +364,17 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
           "source_name": e["source_name"], "source_url": e["source_url"], "rumor": ev_rumor(e) or e["kind"] == "rumor"}
          for e in platform],
         key=lambda r: VENDOR_ORDER.index(r["vendor"]) if r["vendor"] in VENDOR_ORDER else 99)
-    fab_rows = [{"maker": canonical_maker(e["payload"]["maker"]), "site": e["payload"].get("fab_site") or "",
-                 "gen": e["payload"].get("generation") or "", "tech": e["payload"].get("technology") or "",
-                 "status": FAB_STATUS.get(e["kind"], e["kind"]), "milestone": e["payload"].get("milestone") or "",
-                 "capacity": e["payload"].get("capacity_sheets_per_month"),
-                 "summary": e["payload"]["summary"], "confidence": Confidence(e["confidence"]).label if e.get("confidence") else "",
-                 "source_name": e["source_name"], "source_url": e["source_url"], "rumor": ev_rumor(e)}
-                for e in events if e["category"] == "fab"]
+    fab_rows = []
+    for e in events:
+        if e["category"] != "fab":
+            continue
+        fp, fst, _ = derive.clean_fab(e["payload"], e["kind"], e.get("created_at"))  # DI-022：舊事件出報告時也套用
+        fab_rows.append({"maker": canonical_maker(fp["maker"]), "site": fp.get("fab_site") or "",
+                         "gen": fp.get("generation") or "", "tech": fp.get("technology") or "",
+                         "status": FAB_STATUS.get(fst, fst), "milestone": fp.get("milestone") or "",
+                         "capacity": fp.get("capacity_sheets_per_month"),
+                         "summary": fp["summary"], "confidence": Confidence(e["confidence"]).label if e.get("confidence") else "",
+                         "source_name": e["source_name"], "source_url": e["source_url"], "rumor": ev_rumor(e)})
     industry = [{"note": e["payload"]["note"], "source_name": e["source_name"], "source_url": e["source_url"]}
                 for e in events if e["category"] == "industry"]
 
