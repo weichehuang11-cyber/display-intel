@@ -200,6 +200,59 @@ def recheck_values(rec: PanelRecord) -> list[str]:
     return bad
 
 
+def recheck_panel_model(rec: PanelRecord) -> bool:
+    """舊資料套用面板型號規則（DI-018）：EDID 識別碼不是料號；料號推出的 OLED／LCD 和面板技術矛盾、或料號
+    來自在講別款的評測頁 → 型號不採用，跟著它補的面板原廠規格也拿掉。人工更正不動。回傳是否有變更。"""
+    from .panel_decode import is_edid_code, page_about, review_domain, tech_conflict
+    pm = rec.spec.panel_model
+    if not pm:
+        return False
+    src = rec.source_of("panel_model")
+    if src.kind == "manual":
+        return False
+    why = None
+    data = rec.spec.model_dump()
+    if tech_conflict(pm, rec.spec.panel_tech) and rec.source_of("panel_tech").kind != "panel_datasheet":
+        why = f"面板型號推出的面板技術和「{rec.spec.panel_tech}」不同"
+    elif review_domain(src.url) and not page_about(rec.spec.brand, rec.spec.model, src.url):
+        why = "面板型號出自在講別款機型的評測頁"
+    elif is_edid_code(pm):
+        why = "EDID 識別碼不是面板料號"
+        dec = decode(pm)
+        if dec and not data.get("panel_maker") and rec.source_of("panel_maker").kind != "manual":
+            data["panel_maker"] = dec["maker"]
+            data["evidence"]["panel_maker"] = data["evidence"].get("panel_model") or pm
+            if "panel_model" in rec.field_sources:
+                rec.field_sources["panel_maker"] = rec.field_sources["panel_model"]
+    if not why:
+        return False
+    data["panel_model"] = None
+    data["evidence"].pop("panel_model", None)
+    rec.field_sources.pop("panel_model", None)
+    rec.corroborated.pop("panel_model", None)
+    dropped = []
+    msrc = rec.source_of("panel_maker")
+    if not why.startswith("EDID") and data.get("panel_maker") and msrc.kind != "manual" and src.url and msrc.url == src.url:
+        data["panel_maker"] = None  # 面板廠和型號出自同一個配錯的頁面，一起不採用
+        data["evidence"].pop("panel_maker", None)
+        rec.field_sources.pop("panel_maker", None)
+        dropped.append("panel_maker")
+    if not is_edid_code(pm):
+        for f in list(rec.panel_spec_fields):
+            if f in data and rec.source_of(f).kind != "manual":
+                data[f] = None
+                data["evidence"].pop(f, None)
+                rec.field_sources.pop(f, None)
+                dropped.append(f)
+        rec.panel_spec_fields = []
+        rec.flags = [x for x in rec.flags if not x.startswith(f"部分規格來自面板 {pm} ")]
+    rec.spec = PanelSpec(**data)
+    note = f"{why}，面板型號不採用：{pm}（出處 {(src.url or '')[:70]}）" + (f"；跟著拿掉：{'、'.join(dropped)}" if dropped else "")
+    if note not in rec.flags:
+        rec.flags.append(note)
+    return True
+
+
 def recheck_brightness(rec: PanelRecord) -> bool:
     """舊資料套用 SDR／HDR 峰值規則（DI-021）：人工更正、面板原廠規格的欄位不動；搬移時出處跟著搬。"""
     keep = {f for f, fs in rec.field_sources.items() if fs.kind in ("manual", "panel_datasheet")} | set(rec.panel_spec_fields)
@@ -264,6 +317,7 @@ def rederive_all(db: DB) -> int:
     for rec in db.all_panels():
         before = rec.model_dump_json()
         recheck_values(rec)
+        recheck_panel_model(rec)
         recheck_brightness(rec)
         recheck_product(rec)
         rec = _derived(rec)

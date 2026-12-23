@@ -260,6 +260,22 @@ def fix_panel_source(spec: PanelSpec) -> tuple[PanelSpec, list[str]]:
         data["panel_model"] = None
         flags.append(f"面板型號是筆電品牌的 EDID 名稱，不是面板料號，已移除：{pm}")
         pm = ""
+    from .panel_decode import is_edid_code, tech_conflict
+    if pm and tech_conflict(pm, data.get("panel_tech")):
+        data["panel_model"] = None
+        data["evidence"].pop("panel_model", None)
+        flags.append(f"面板型號推出的面板技術和文章寫的不同，型號不採用：{pm}（{data.get('panel_tech')}）")
+        pm = ""
+    if pm and is_edid_code(pm):
+        # BOE0DA7、SDC4148 是 EDID 識別碼，不是面板料號；看得出面板廠，沒寫面板廠時補上（DI-018）
+        dec = decode(pm)
+        if not data.get("panel_maker") and dec:
+            data["panel_maker"] = dec["maker"]
+            data["evidence"]["panel_maker"] = data["evidence"].get("panel_model") or pm
+        data["panel_model"] = None
+        data["evidence"].pop("panel_model", None)
+        flags.append(f"EDID 識別碼不是面板料號，不當面板型號：{pm}")
+        pm = ""
     looks_like_part_no = bool(re.search(r"[A-Za-z]{1,4}\d{2,}", pm.replace(" ", "")))
     if pm and not decode(pm) and (not looks_like_part_no or len(pm.split()) >= 2):
         data["panel_model"] = None
