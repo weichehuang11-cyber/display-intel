@@ -381,6 +381,99 @@ def not_new_reason(spec: PanelSpec, url: Optional[str], title: Optional[str], to
     return None
 
 
+# ---------- 世代（DI-020，12-23）：年份、Gen、處理器世代不同就不是同一款 ----------
+_YEAR_RE = re.compile(r"(?<!\d)(20[12]\d)(?!\d)")
+_GEN_RE = re.compile(r"\bgen(?:eration)?\.?\s*(\d{1,2})\b|第\s*(\d{1,2})\s*代", re.I)
+_LENOVO_CODE_RE = re.compile(r"\b1[3-8][A-Z]{2,4}?(\d{1,2})\b")  # 14IRL8、16IAX10、15ARP9：尾數是 Lenovo 的世代
+_HP_GEN_RE = re.compile(r"\bG(\d{1,2})[ia]?\b")  # HP EliteBook 840 G11、ZBook G1i（只用在 HP）
+
+
+def cpu_generation(cpu: Optional[str]) -> Optional[str]:
+    """處理器世代代號；寫了好幾顆而且世代不同（例如 Intel 或 AMD 版）就回傳 None。"""
+    parts = [p for p in re.split(r"\s*(?:/|,|，|、|\||\bor\b|或)\s*", cpu or "") if p.strip()]
+    gens = {_cpu_gen_one(p) for p in parts} - {None}
+    return gens.pop() if len(gens) == 1 else None
+
+
+def _cpu_gen_one(cpu: Optional[str]) -> Optional[str]:
+    """處理器世代代號：Intel Core Ultra 7 258V → intel-u2；i7-13700H → intel-13；i7-1165G7 → intel-11；
+    Ryzen AI 9 HX 370 → amd-ai3；Ryzen 7 7840HS → amd-7；Apple M4 Pro → apple-m4；Snapdragon X Elite → qc-x1。
+    看不出回傳 None（不猜）。"""
+    c = (cpu or "").lower()
+    if not c:
+        return None
+    m = re.search(r"core\s*ultra\s*x?[3579]\s*(?:processor\s*)?(\d)\d{2}[a-z]{0,2}\b", c)
+    if m:
+        return f"intel-u{m.group(1)}"
+    m = re.search(r"\bcore\s*[3579]\s+(\d)\d{2}[a-z]{1,2}\b", c)
+    if m:
+        return f"intel-c{m.group(1)}"
+    m = re.search(r"\bi[3579][\s-]*(\d{4,5})[a-z]", c)
+    if m:
+        d = m.group(1)
+        if len(d) == 5:
+            return f"intel-{d[:2]}"
+        if d[0] == "1" and d[1] in "012345":
+            return f"intel-1{d[1]}"
+        return f"intel-{d[0]}"
+    m = re.search(r"(\d{1,2})th[\s-]?gen", c)
+    if m:
+        return f"intel-{m.group(1)}"
+    m = re.search(r"ryzen\s*ai\s*(?:max\+?\s*)?(?:[3579]\s*)?(?:(?:hx|pro)\s*)*(\d)\d{2}\b", c)
+    if m:
+        return f"amd-ai{m.group(1)}"
+    m = re.search(r"ryzen\s*[3579]\s*(?:pro\s*)?(\d)\d{3}[a-z]{0,3}\b", c)
+    if m:
+        return f"amd-{m.group(1)}"
+    m = re.search(r"\b(?:apple\s*)?m([1-9])(?:\s*(?:pro|max|ultra))?\b", c)
+    if m and ("apple" in c or re.fullmatch(r"\s*m[1-9](\s*(pro|max|ultra))?\s*(chip)?\s*", c)):
+        return f"apple-m{m.group(1)}"
+    if re.search(r"snapdragon\s*x2|\bx2\s*(elite|plus)", c):
+        return "qc-x2"
+    if re.search(r"snapdragon\s*x\b|\bx\s*(elite|plus)\b|x1e-|x1p-", c):
+        return "qc-x1"
+    return None
+
+
+def generation_marks(spec) -> dict:
+    """機型的世代記號（只放看得出的）：year（型號年份）、gen（Gen 數字、Lenovo 料號尾數、HP G 數字）、
+    cpu（處理器世代）、launch（上市年份）。"""
+    model = spec.model or ""
+    out = {}
+    years = set(_YEAR_RE.findall(model))
+    if len(years) == 1:
+        out["year"] = years.pop()
+    m = _GEN_RE.search(model)
+    if m:
+        out["gen"] = int(m.group(1) or m.group(2))
+    else:
+        m = _LENOVO_CODE_RE.search(model)
+        if m and (spec.brand or "").lower().startswith("lenovo"):
+            out["gen"] = int(m.group(1))
+        elif (spec.brand or "").strip().upper() == "HP":
+            m = _HP_GEN_RE.search(model)
+            if m:
+                out["gen"] = int(m.group(1))
+    cg = cpu_generation(spec.cpu_platform)
+    if cg:
+        out["cpu"] = cg
+    m = re.match(r"\s*(20\d\d)", spec.launch_period or "")
+    if m:
+        out["launch"] = int(m.group(1))
+    return out
+
+
+def different_generation(a, b) -> Optional[str]:
+    """兩筆是不是不同世代：年份、Gen、處理器世代有一項兩邊都有而且不同，或上市年份差 2 年以上。回傳原因或 None。"""
+    ga, gb = generation_marks(a), generation_marks(b)
+    for k, label in (("year", "型號年份"), ("gen", "世代"), ("cpu", "處理器世代")):
+        if k in ga and k in gb and ga[k] != gb[k]:
+            return f"{label}不同（{ga[k]}／{gb[k]}）"
+    if "launch" in ga and "launch" in gb and abs(ga["launch"] - gb["launch"]) >= 2:
+        return f"上市年份差 {abs(ga['launch'] - gb['launch'])} 年"
+    return None
+
+
 _WEIGHT_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:g|kg|grams?|公克|克|公斤|lbs?|pounds)(?![a-z])", re.I)
 _CONVERT_RE = re.compile(r"≈|\bapprox(?:imately)?\b|\broughly\b|\babout\b|\baround\b|equivalent|\bconverts?\b|"
                          r"約合|约合|折合|相當於|相当于|換算|换算", re.I)

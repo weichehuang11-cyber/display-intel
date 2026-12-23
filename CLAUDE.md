@@ -185,3 +185,9 @@ python -m display_intel demo # 產生 output/report-日期.html
 - `panel_decode.page_about`：評測頁網址或標題要有品牌或機型第一個字，不然是在講別款（比較表）
 - 新資料：`enrich.assign_panel_ids`（頁面、技術、EDID 三個檢查）、`extract.fix_panel_source`、`enrich.apply_panel_specs`（技術矛盾不補規格書）
 - 舊資料：`verify.recheck_panel_model`（rederive_all 會跑）：不採用的型號連同它補的面板原廠規格一起拿掉；面板廠和型號出自同一個配錯的頁面時也拿掉；人工更正不動。12-23 真資料 14 筆
+
+## 12-23 不同世代不合併（DI-020，display-intel-0029）
+
+- `derive.cpu_generation`：處理器世代代號（intel-u2、intel-13、amd-ai3、amd-7、apple-m4、qc-x1…），寫了不同世代的好幾顆就回傳 None
+- `derive.generation_marks`／`different_generation`：型號年份、Gen（含 Lenovo 料號尾數 14IRL8、HP 的 G11）、處理器世代兩邊都有而且不同，或上市年份差 2 年以上 → `verify.compatible` 不算同一款；同一個 key 撞到不同世代時，新紀錄 key 加 `|y2026` 這類世代記號
+- 傳聞證實因此只會發生在同一代；已經合併在一起的舊紀錄不會拆開（沒有原始拆分資料），要用人工更正
