@@ -40,7 +40,7 @@ __main__.py 總控：collect / report / run / check-sources / test-email / demo 
 demo.py     虛構範例資料，不需金鑰即可產生報告
 ```
 
-排程（`.github/workflows/`）：`collect.yml` 週一、二、三、五、日 19:17 台灣時間（一三五 light、週二 enrich（collection.enrich_day，避開週日 AI 額度）、週日 full、手動可選 enrich，見 `config.yaml` 的 `collection` 與 `config.apply_profile`）；`report.yml` 週日 12:47／15:47／21:17 三個排程，最早進入 5.5 小時窗口的那次等到 22:00 寄出。兩者共用 concurrency group `database` 避免同時寫入。NAS 用 `Dockerfile` + `docker-compose.yml`，指令 `run`。
+排程（`.github/workflows/`）：`collect.yml` 週一、二、三、五、日 19:17 台灣時間（一三五 light、週二 enrich（collection.enrich_day，避開週日 AI 額度）、週日 full、手動可選 enrich，見 `config.yaml` 的 `collection` 與 `config.apply_profile`）；`report.yml` 週日 12:47／15:47／19:17／21:17 四個排程，進入 `report_window_hours`（2 小時）窗口的那次等到 22:00 寄出；另有 `tests.yml`（程式修改時測試）、`rollback.yml`（退回稽核修正，手動）。兩者共用 concurrency group `database` 避免同時寫入。NAS 用 `Dockerfile` + `docker-compose.yml`，指令 `run`。
 
 ## 核心規則（修改時務必維持）
 
@@ -89,7 +89,7 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 季度趨勢統一口徑：`quarterly_trends(eligible_keys=report.backfill_keys(db))`，只計入回溯找到的機型與 `launch_quarter_precise`（文章寫明季／月）的機型；`backfill.quarter_list` 季末 3 天後自動加入剛結束的季度（`auto_recent`）
 - 規格補完／關注清單的 Tavily 結果排除網址帶前年以前年份的頁面（`enrich.old_page`）；關注機型比較優先顯示最新世代（`report._generation`）
 - 重複機型提醒略過只差平台版本字尾的機型（`health._variant_pair`：7／7i／7X、5a／5i）
-- 週報週日三個 cron（台灣 12:47、15:47、21:17）＋`report --ensure-full --skip-if-done`：已寄過跳過；距寄送超過 `report_window_hours`（5.5）就交給後面的排程；否則補跑完整蒐集、等到 `_send_at_for_slot` 寄出；job timeout 350 分
+- 週報週日三個 cron（台灣 12:47、15:47、21:17）＋`report --ensure-full --skip-if-done`：已寄過跳過；距寄送超過 `report_window_hours`（11/21 時 5.5，現在 config 是 2.0）就交給後面的排程；否則補跑完整蒐集、等到 `_send_at_for_slot` 寄出；job timeout 350 分
 
 ## 11/30 使用者回饋後加入
 
