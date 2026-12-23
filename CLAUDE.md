@@ -172,3 +172,8 @@ python -m display_intel demo # 產生 output/report-日期.html
 ## 12-23 分析頁圖表（display-intel-0026，web 1.6.0）
 
 - `web.chart_scatter`：SDR 亮度 × DCI-P3 散佈（OLED／LCD 分色，只畫 SDR 100–2000、P3 30–110 的，不到 5 款不畫），點連到機型頁；`web.chart_makers`：已知面板廠的機型數前 10 家，OLED／LCD 疊條。座標由伺服器算，SVG 只用 class，沒有 inline style（CSP style-src 'self'）
+
+## 12-23 查找頁小改善（display-intel-0027，web 1.7.0）
+
+- 查找頁「存這組條件」：條件（網址的 ?…）存在這台裝置的 localStorage di-saved，最多 30 組，可刪；「選欄位」：隱藏的欄存在 di-cols，機型欄一定顯示（class colhide，不用 inline style）
+- 鍵盤快捷鍵（app.js GO）：/ 搜尋、? 說明、g＋h/s/i/a/r/c/u/e 換頁；輸入框裡打字時不觸發；測試會檢查每個快捷鍵都指到存在的頁
