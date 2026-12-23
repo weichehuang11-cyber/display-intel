@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.6.0"
+WEB_VERSION = "1.7.0"
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"

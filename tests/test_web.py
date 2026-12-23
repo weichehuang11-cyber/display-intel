@@ -522,3 +522,19 @@ def test_analysis_page_has_charts_without_inline_style(site):
     c = login(base, "correct%20horse")
     code, h, body = req(base + "/analysis", headers={"Cookie": c})
     assert code == 200 and 'id="charts"' in body and 'style="' not in body
+
+
+def test_search_saved_filters_columns_and_shortcuts(site):
+    import re
+    _, base, _ = site
+    c = login(base, "correct%20horse")
+    _, _, page = req(base + "/search", headers={"Cookie": c})
+    for i in ('id="fsave"', 'id="fcols"', 'id="saved"', 'id="colpick"'):
+        assert i in page
+    assert "style=" not in page.split("<main")[-1]  # CSP：不用 inline style
+    _, _, js = req(base + "/static/app.js")
+    assert "di-saved" in js and "di-cols" in js and "typing(e.target)" in js
+    go = dict(re.findall(r"(\w):'(/[a-z]*)'", js.split("var GO=")[1].split(";")[0]))
+    assert set(go) == set("hsiarcue")
+    for p in go.values():  # 每個快捷鍵都指到存在的頁
+        assert req(base + p, headers={"Cookie": c})[0] == 200, p

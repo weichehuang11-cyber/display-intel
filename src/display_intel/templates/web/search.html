@@ -15,11 +15,13 @@
 <select id="fc" aria-label="可信度"><option value="">可信度不限</option><option value="A">A 官方</option><option value="AB">A–B</option><option value="ABC">A–C</option><option value="D">D 傳聞</option></select>
 <label>第一次看到 <input type="date" id="fd1"> – <input type="date" id="fd2"></label>
 <label><input type="checkbox" id="fman"> 只看有人工更正的</label>
-<button type="button" id="freset">清除條件</button> <button type="button" id="fcsv">下載這些（CSV）</button></form>
+<button type="button" id="freset">清除條件</button> <button type="button" id="fcsv">下載這些（CSV）</button>
+<button type="button" id="fsave">存這組條件</button> <button type="button" id="fcols" aria-expanded="false">選欄位</button></form>
+<div id="saved" class="saved" hidden></div><div id="colpick" class="colpick" hidden></div>
 <p id="fn" class="muted"></p>
 <div class="scroll"><table id="ftable" class="data"><thead><tr>
 <th data-s="b">品牌</th><th data-s="m">機型</th><th data-s="sz">尺寸</th><th data-s="t">技術</th><th data-s="rw">解析度</th><th data-s="hz">Hz</th>
 <th data-s="sdr">SDR</th><th data-s="p3">P3%</th><th data-s="mk">面板廠</th><th data-s="usd">美元起價</th><th data-s="c">可信度</th><th data-s="fs">第一次看到</th><th data-s="lu">更新</th><th>比較</th></tr></thead><tbody></tbody></table></div>
-<p class="muted">點表頭排序；點機型看全部欄位、出處、歷次變更和更正。最多顯示 500 筆，再加條件縮小；「下載這些」是全部符合的，不只 500 筆。條件會記在網址上，可以加書籤。</p>
+<p class="muted">鍵盤：/ 跳到全文搜尋、g 再按 s 回查找、? 看全部快捷鍵。存下的條件和選的欄位只記在這台裝置。點表頭排序；點機型看全部欄位、出處、歷次變更和更正。最多顯示 500 筆，再加條件縮小；「下載這些」是全部符合的，不只 500 筆。條件會記在網址上，可以加書籤。</p>
 <script id="data" type="application/json">{{ data|safe }}</script>
 {% endblock %}

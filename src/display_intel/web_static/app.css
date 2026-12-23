@@ -79,3 +79,7 @@ svg.chart{display:block;max-width:100%;height:auto}svg.chart .grid{stroke:var(--
 svg.chart .ax{fill:var(--muted);font-size:11px}svg.chart .pt{fill-opacity:.75;stroke:var(--card);stroke-width:1}
 svg.chart .oled,.key.oled{fill:#7c3aed;background:#7c3aed}svg.chart .lcd,.key.lcd{fill:#0ea5e9;background:#0ea5e9}
 .key{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:middle}
+
+/* 存下的條件、選欄位 */
+.saved,.colpick{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:6px 0}.colpick label{white-space:nowrap}
+.data .colhide{display:none}

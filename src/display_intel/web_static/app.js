@@ -67,6 +67,18 @@ function palClose(){if(!pal)return;pal.wrap.hidden=true;if(pal.back&&pal.back.fo
 document.addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&!e.altKey&&(e.key==='k'||e.key==='K')){e.preventDefault();if(pal&&!pal.wrap.hidden)palClose();else palOpen()}});
 var pb=$('#palbtn');if(pb)pb.addEventListener('click',palOpen);
 
+// ---------- 鍵盤快捷鍵 ----------
+// 打字時不觸發；按 g 之後 1.5 秒內按第二個鍵
+var GO={h:'/',s:'/search',i:'/issues',a:'/analysis',r:'/rank',c:'/compare',u:'/unseen',e:'/corrections'};
+var gAt=0;
+function typing(t){return !!t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable)}
+document.addEventListener('keydown',function(e){
+  if(e.ctrlKey||e.metaKey||e.altKey||typing(e.target)||(pal&&!pal.wrap.hidden))return;
+  if(e.key==='/'){e.preventDefault();var f=$('#fq')||$('#iq');if(f)f.focus();else palOpen();return}
+  if(e.key==='?'){e.preventDefault();toast('快捷鍵：/ 搜尋、Ctrl+K 跳到任何頁或機型、g 再按 h 首頁、s 查找、i 歷期、a 分析、r 排行、c 比較、u 沒看過的、e 更正');return}
+  if(e.key==='g'){gAt=Date.now();return}
+  if(Date.now()-gAt<1500&&GO.hasOwnProperty(e.key)){gAt=0;location.href=GO[e.key]}});
+
 var dataEl=$('#data');var DATA=dataEl?JSON.parse(dataEl.textContent):null;
 
 // ---------- 查找機型 ----------
@@ -106,7 +118,7 @@ if(table&&DATA){
       [r.b,null,r.sz?r.sz+'"':'',r.t,r.r,r.hz||'',r.sdr||'',r.p3||'',r.mk,r.usd?'$'+r.usd:'',r.c,r.fs,r.lu].forEach(function(v,i){
         var td=document.createElement('td');if(i===1){td.appendChild(a);if(r.manual)td.appendChild(el('span',' 更正',{'class':'tag ok'}))}else td.textContent=v;tr.appendChild(td)});
       var tdc=document.createElement('td');tdc.appendChild(el('button','加入比較',{type:'button','class':'small cmpadd','data-k':r.k}));tr.appendChild(tdc);
-      tb.appendChild(tr)});if(typeof cmpShow==='function')cmpShow()}
+      tb.appendChild(tr)});if(typeof cmpShow==='function')cmpShow();colsApply()}
   $$('th[data-s]',table).forEach(function(th){th.addEventListener('click',function(){var k=th.getAttribute('data-s');if(sortKey===k)sortDir=-sortDir;else{sortKey=k;sortDir=1}run()})});
   $$('#filters input,#filters select').forEach(function(e){e.addEventListener('input',run);e.addEventListener('change',run)});
   $('#fcsv').addEventListener('click',function(){
@@ -115,6 +127,28 @@ if(table&&DATA){
     var lines=[cols.map(function(c){return c[1]}).join(',')];last.forEach(function(r){lines.push(cols.map(function(c){return cell(r[c[0]])}).join(','))});
     var a=el('a',null,{href:URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv'})),download:'顯示器情報-查找-'+new Date().toISOString().slice(0,10)+'.csv'});
     document.body.appendChild(a);a.click();a.remove()});
+  // 存下的查找條件（只記在這台裝置）
+  function savedGet(){try{var v=JSON.parse(localStorage.getItem('di-saved')||'[]');return Array.isArray(v)?v.filter(function(s){return s&&typeof s.n==='string'&&typeof s.q==='string'&&s.q.charAt(0)==='?'}).slice(0,30):[]}catch(e){return []}}
+  function savedSet(v){try{localStorage.setItem('di-saved',JSON.stringify(v.slice(0,30)))}catch(e){}savedShow()}
+  function savedShow(){var box=$('#saved'),v=savedGet();box.textContent='';box.hidden=!v.length;if(!v.length)return;
+    box.appendChild(el('span','存下的條件：',{'class':'muted'}));
+    v.forEach(function(s,i){box.appendChild(el('a',s.n,{href:'/search'+s.q}));
+      var x=el('button','×',{type:'button','class':'small','aria-label':'刪除 '+s.n});
+      x.addEventListener('click',function(){var w=savedGet();var gone=w.splice(i,1)[0];savedSet(w);toast('已刪除「'+gone.n+'」')});box.appendChild(x)})}
+  $('#fsave').addEventListener('click',function(){var q=location.search;if(!q){toast('還沒有設條件');return}
+    var n=window.prompt('這組條件叫什麼？',($('#fq').value||'我的條件').slice(0,30));if(!n)return;n=n.trim().slice(0,30);if(!n)return;
+    var v=savedGet().filter(function(s){return s.n!==n});v.unshift({n:n,q:q});savedSet(v);toast('已存「'+n+'」')});
+  savedShow();
+  // 表格欄位自選（只記在這台裝置；機型欄一定顯示）
+  var COLS=$$('thead th',table).map(function(th){return th.textContent});
+  function hiddenGet(){try{var v=JSON.parse(localStorage.getItem('di-cols')||'[]');return Array.isArray(v)?v:[]}catch(e){return []}}
+  function colsApply(){var h=hiddenGet();$$('tr',table).forEach(function(tr){Array.prototype.forEach.call(tr.children,function(td,i){td.classList.toggle('colhide',i!==1&&h.indexOf(i)>=0)})})}
+  $('#fcols').addEventListener('click',function(){var box=$('#colpick'),btn=$('#fcols');if(!box.hidden){box.hidden=true;btn.setAttribute('aria-expanded','false');return}
+    box.textContent='';var h=hiddenGet();
+    COLS.forEach(function(c,i){if(i===1)return;var lb=el('label');var cb=el('input',null,{type:'checkbox'});cb.checked=h.indexOf(i)<0;
+      cb.addEventListener('change',function(){var v=hiddenGet().filter(function(x){return x!==i});if(!cb.checked)v.push(i);try{localStorage.setItem('di-cols',JSON.stringify(v))}catch(e){}colsApply()});
+      lb.appendChild(cb);lb.appendChild(document.createTextNode(' '+c));box.appendChild(lb)});
+    box.hidden=false;btn.setAttribute('aria-expanded','true')});
   $('#freset').addEventListener('click',function(){$$('#filters input').forEach(function(e){if(e.type==='checkbox')e.checked=false;else e.value=''});$$('#filters select').forEach(function(e){e.value=''});run()});
   run();
 }
