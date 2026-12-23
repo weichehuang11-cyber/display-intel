@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 from jinja2 import Environment, select_autoescape
 from markupsafe import Markup
 
-from . import report
+from . import derive, report
 from .db import DB
 from .schema import Confidence
 
@@ -99,11 +99,15 @@ def build_issue(db: DB, events: list[dict]) -> dict:
                  "summary": e["payload"].get("summary", ""), "confidence": _conf_label(e.get("confidence")),
                  "source_name": e.get("source_name") or "", "source_url": safe_url(e.get("source_url"))}
                 for e in events if e["category"] == "platform" and keep(e)]
-    fab = [{"maker": report.canonical_maker(e["payload"].get("maker") or ""), "site": e["payload"].get("fab_site") or "",
-            "status": report.FAB_STATUS.get(e["kind"], e["kind"]), "summary": e["payload"].get("summary", ""),
-            "confidence": _conf_label(e.get("confidence")),
-            "source_name": e.get("source_name") or "", "source_url": safe_url(e.get("source_url"))}
-           for e in events if e["category"] == "fab" and keep(e)]
+    fab = []
+    for e in events:
+        if e["category"] != "fab" or not keep(e):
+            continue
+        fp, fst, _ = derive.clean_fab(e["payload"], e["kind"], e.get("created_at"))  # DI-022
+        fab.append({"maker": report.canonical_maker(fp.get("maker") or ""), "site": fp.get("fab_site") or "",
+                    "status": report.FAB_STATUS.get(fst, fst), "summary": fp.get("summary", ""),
+                    "confidence": _conf_label(e.get("confidence")),
+                    "source_name": e.get("source_name") or "", "source_url": safe_url(e.get("source_url"))})
     industry = [{"title": e["payload"].get("title") or "", "note": e["payload"].get("note") or "",
                  "confidence": _conf_label(e.get("confidence")),
                  "source_name": e.get("source_name") or "", "source_url": safe_url(e.get("source_url"))}

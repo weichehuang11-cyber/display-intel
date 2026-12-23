@@ -474,6 +474,138 @@ def different_generation(a, b) -> Optional[str]:
     return None
 
 
+# ---------- 面板廠產線事件（DI-022，12-23）----------
+# 已確認的產線代號 → 城市（12-19 查核：CSOT t12 在武漢、t8 在廣州；只放確認過的）
+FAB_LINES = [
+    (r"(?<![a-z0-9])t(?:8)(?![0-9])", ("csot", "tcl", "華星", "华星", "china star"), "廣州", "t8"),
+    (r"(?<![a-z0-9])t(?:9)(?![0-9])", ("csot", "tcl", "華星", "华星", "china star"), "廣州", "t9"),
+    (r"(?<![a-z0-9])t(?:12)(?![0-9])", ("csot", "tcl", "華星", "华星", "china star"), "武漢", "t12"),
+    (r"(?<![a-z0-9])b16(?![0-9])", ("boe", "京東方", "京东方"), "成都", "B16"),
+]
+FAB_CITIES = {"廣州": ("廣州", "广州", "guangzhou", "광저우"), "武漢": ("武漢", "武汉", "wuhan", "우한"),
+              "成都": ("成都", "chengdu", "청두")}
+_MASS_RE = re.compile(r"mass|volume production|量產|量产|양산|量産|批量|規模化|规模化", re.I)
+_RISK_RE = re.compile(r"風險|风险|risk production|試產|试产|trial|pilot|initial production|小批量|樣品|样品|點亮|点亮|"
+                      r"驗證|验证|qualif|認證前|认证前|시생산", re.I)
+_PROD_RE = re.compile(r"produc|生產|生产|投產|投产|online|出貨|出货|ship|供貨|供货|交付|deliver|생산|양산", re.I)
+_FUTURE_RE = re.compile(r"計劃|计划|計畫|預計|预计|將|将|目標|目标|target|scheduled|set for|expected|\bplan|\bwill\b|"
+                        r"明年|下半年|年底|年內|年内|예정|내년", re.I)
+
+
+def _fab_capacity_candidates(quote: str) -> list[float]:
+    """產能原文片段裡可能的數字：2.25萬／2.25万 → 22500、2만2500 → 22500、22,500、9k → 9000。"""
+    out, used = [], []
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*만\s*(\d+)?", quote):
+        out.append(float(m.group(1)) * 10000 + float(m.group(2) or 0))
+        used.append(m.span())
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*[萬万]", quote):
+        out.append(float(m.group(1)) * 10000)
+        used.append(m.span())
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*[kK](?![a-zA-Z])", quote):
+        out.append(float(m.group(1)) * 1000)
+        used.append(m.span())
+    for m in re.finditer(r"\d[\d,]*(?:\.\d+)?", quote):
+        if any(a <= m.start() < b for a, b in used):
+            continue
+        try:
+            out.append(float(m.group(0).replace(",", "")))
+        except ValueError:
+            pass
+    return out
+
+
+def _target_before(text: str, when) -> bool:
+    """文字寫的目標時間（年、季）是否早於事件時間 when（已經過了，就不是「未來的計畫」）。看不出回傳 False。"""
+    if not when:
+        return False
+    y = re.search(r"(?<!\d)(20\d\d)(?!\d)", text)
+    yy = re.search(r"(?<!\d)(\d\d)\s*q([1-4])|(?<![a-z\d])([1-4])q\s*(\d\d)(?!\d)", text, re.I)
+    year = int(y.group(1)) if y else (2000 + int(yy.group(1) or yy.group(4)) if yy else None)
+    if not year:
+        return False
+    q = re.search(r"\bq([1-4])\b|([1-4])q|第\s*([1-4一二三四])\s*季|([1-4一二三四])\s*季度|([1-4])\s*분기|"
+                  r"(first|second|third|fourth) quarter", text, re.I)
+    names = {"一": 1, "二": 2, "三": 3, "四": 4, "first": 1, "second": 2, "third": 3, "fourth": 4}
+    quarter = 4
+    if yy:
+        quarter = int(yy.group(2) or yy.group(3))
+    elif q:
+        g = next(x for x in q.groups() if x)
+        quarter = names.get(g.lower(), None) or int(g)
+    wy, wq = when.year, (when.month - 1) // 3 + 1
+    return (year, quarter) < (wy, wq)
+
+
+def clean_fab(payload: dict, kind: Optional[str] = None, when=None) -> tuple[dict, Optional[str], list[str]]:
+    """產線事件的檢查（DI-022）。回傳（整理後的 payload、狀態、問題說明）。
+    - 廠區、產能要有原文片段，沒有就不填
+    - 產能數字要對得上片段（2.25萬＝22,500；萬、만換算），對不上就換成片段裡唯一的數字或不填
+    - 已確認的產線代號（CSOT t8／t9 廣州、t12 武漢、BOE B16 成都）和廠區城市不同時，依代號更正
+    - 「量產」要有量產字眼：片段寫風險生產、試產、點亮 → 試產；寫計畫、預計、目標而且時間還沒到 → 規劃
+    when：事件時間（datetime 或 ISO 字串），判斷計畫的時間到了沒。"""
+    from datetime import datetime
+    p = dict(payload or {})
+    ev = dict(p.get("evidence") or {})
+    p["evidence"] = ev
+    flags: list[str] = []
+    status = p.get("status") or kind
+    if isinstance(when, str):
+        try:
+            when = datetime.fromisoformat(when.replace("Z", "+00:00"))
+        except ValueError:
+            when = None
+    orig_site = p.get("fab_site")
+    if p.get("fab_site") and not ev.get("fab_site"):
+        flags.append(f"廠區沒有原文依據，不填：{p['fab_site']}")
+        p["fab_site"] = None
+    cap = p.get("capacity_sheets_per_month")
+    if cap:
+        quote = str(ev.get("capacity_sheets_per_month") or "")
+        cands = [c for c in _fab_capacity_candidates(quote) if c >= 100] if quote else []
+        if not quote:
+            flags.append(f"產能沒有原文依據，不填：{cap}")
+            p["capacity_sheets_per_month"] = None
+        elif not any(abs(c - cap) < 1 for c in cands):
+            if len(set(cands)) == 1:
+                p["capacity_sheets_per_month"] = int(cands[0])
+                flags.append(f"產能依原文換算更正：{cap} → {int(cands[0])}")
+            else:
+                p["capacity_sheets_per_month"] = None
+                flags.append(f"產能和原文對不上，不填：{cap}")
+    text = " ".join(str(x) for x in [p.get("generation"), orig_site, p.get("milestone"), p.get("summary"),
+                                     *ev.values()] if x).lower()
+    maker = f"{p.get('maker') or ''} {ev.get('maker') or ''}".lower()
+    hits = [(city, code) for pat, makers, city, code in FAB_LINES
+            if any(m in maker for m in makers) and re.search(pat, text)]
+    if len(hits) == 1:
+        city, code = hits[0]
+        site = (p.get("fab_site") or "").lower()
+        if not any(n in site for n in FAB_CITIES[city]):
+            other_city = any(n in site for c, names in FAB_CITIES.items() if c != city for n in names)
+            new = f"{city} {code}" if other_city or not site else f"{city} {p['fab_site']}"
+            if other_city:
+                flags.append(f"廠區依產線代號 {code} 更正：{p['fab_site']} → {new}")
+            p["fab_site"] = new
+    if status == "mass_production":
+        sq = str(ev.get("status") or "")
+        plan_text = f"{sq} {p.get('milestone') or ''}"
+        if _RISK_RE.search(f"{plan_text} {p.get('summary') or ''}"):
+            status = "trial"
+            flags.append("原文寫的是風險生產、試產或點亮，不算量產")
+        elif _FUTURE_RE.search(plan_text) and not _target_before(plan_text, when):
+            status = "planned"
+            flags.append("原文寫的是量產計畫或目標，還不是量產")
+        elif sq and not _MASS_RE.search(sq):
+            if _PROD_RE.search(sq):
+                status = "trial"
+                flags.append("原文只寫開始生產，沒有寫量產")
+            else:
+                status = "other"
+                flags.append("原文片段沒有寫量產，狀態改為一般動態")
+    p["status"] = status
+    return p, status, flags
+
+
 _WEIGHT_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:g|kg|grams?|公克|克|公斤|lbs?|pounds)(?![a-z])", re.I)
 _CONVERT_RE = re.compile(r"≈|\bapprox(?:imately)?\b|\broughly\b|\babout\b|\baround\b|equivalent|\bconverts?\b|"
                          r"約合|约合|折合|相當於|相当于|換算|换算", re.I)
