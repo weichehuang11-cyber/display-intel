@@ -2379,3 +2379,58 @@ def test_di018_edid_from_wrong_panel_does_not_set_maker():
     r = _rec("x", 1, brand="HP", model="EliteBook X (G3i)", panel_tech="Tandem OLED", panel_model="CMN1380",
              evidence={"panel_model": "CMN1380"})
     assert verify.recheck_panel_model(r) and r.spec.panel_model is None and r.spec.panel_maker is None
+
+
+# ---------- DI-020：不同世代不合併（12-23）----------
+
+def test_di020_cpu_generation():
+    g = derive.cpu_generation
+    assert g("Intel Core Ultra 7 258V") == "intel-u2" and g("Intel Core Ultra 9 185H") == "intel-u1" and g("Intel Core Ultra X7 358H") == "intel-u3"
+    assert g("Intel Core i7-13700H") == "intel-13" and g("i7-1165G7") == "intel-11" and g("i5-1255U") == "intel-12" and g("i7-8550U") == "intel-8"
+    assert g("13th Gen Intel Core i7 / i5") == "intel-13" and g("Intel Core 7 150U") == "intel-c1"
+    assert g("AMD Ryzen AI 9 HX 370") == "amd-ai3" and g("Ryzen AI Max+ 395") == "amd-ai3" and g("AMD Ryzen 7 7840HS") == "amd-7"
+    assert g("Apple M4 Pro") == "apple-m4" and g("M3") == "apple-m3" and g("Snapdragon X Elite X1E-78-100") == "qc-x1" and g("Snapdragon X2 Elite") == "qc-x2"
+    assert g("Core Ultra 7 258V or AMD Ryzen AI 9 365") is None  # 兩種世代 → 看不出
+    assert g("Intel Core Ultra 7 155H / Ultra 9 185H") == "intel-u1" and g(None) is None and g("NVIDIA RTX Spark N1X") is None
+
+
+def test_di020_generation_marks_and_compatible():
+    S = lambda **k: PanelSpec(**{"brand": "Lenovo", "model": "Yoga 7i", **k})
+    assert derive.generation_marks(S(model="Yoga 7i 14IRL8"))["gen"] == 8
+    assert derive.generation_marks(S(model="ThinkPad X1 Carbon Gen 13"))["gen"] == 13
+    assert derive.generation_marks(PanelSpec(brand="HP", model="EliteBook 840 G11"))["gen"] == 11
+    assert "gen" not in derive.generation_marks(PanelSpec(brand="ASUS", model="ROG Strix G16"))  # G16 是尺寸，不是世代
+    assert not verify.compatible(S(cpu_platform="13th Gen Intel Core i7"), S(cpu_platform="Intel Core Ultra 5 322"))
+    assert not verify.compatible(S(model="Yoga 7i 14IRL8"), S(model="Yoga 7i 14IAH10"))
+    assert not verify.compatible(PanelSpec(brand="ASUS", model="ROG Zephyrus G16 (2024)"), PanelSpec(brand="ASUS", model="ROG Zephyrus G16 (2023)"))
+    assert not verify.compatible(S(launch_period="2023-05"), S(launch_period="2026-01"))
+    assert verify.compatible(S(launch_period="2025-12"), S(launch_period="2026-01"))  # 跨年發表不算
+    assert verify.compatible(S(cpu_platform="Intel Core Ultra 7 255H"), S(cpu_platform="Core Ultra 9 285H"))  # 同世代不同等級
+    assert verify.compatible(S(cpu_platform="Intel Core Ultra 7 255H"), S())  # 不知道就當相容
+    assert verify.compatible(PanelSpec(brand="ASUS", model="Zenbook Duo (2026)"), PanelSpec(brand="ASUS", model="Zenbook Duo 2026"))
+
+
+def test_di020_merge_keeps_generations_apart(db):
+    a = art(url="https://n.com/old")
+    verify.merge_panel(db, PanelSpec(brand="ASUS", model="Zenbook 14 (2025)", size_inch=14, cpu_platform="Intel Core Ultra 7 255H",
+                                     evidence={"size_inch": "14", "cpu_platform": "Intel Core Ultra 7 255H"}), Confidence.C, a, [])
+    ev = verify.merge_panel(db, PanelSpec(brand="ASUS", model="Zenbook 14 (2026)", size_inch=14, cpu_platform="Intel Core Ultra X7 358H",
+                                          evidence={"size_inch": "14", "cpu_platform": "Intel Core Ultra X7 358H"}),
+                            Confidence.C, art(url="https://n.com/new"), [])
+    recs = db.all_panels()
+    assert len(recs) == 2 and ev.kind == "new"  # 同一個 key（括號裡的年份不進 key），但不同世代 → 另一筆
+    assert len({r.key for r in recs}) == 2 and any(r.key.endswith("|y2026") for r in recs)
+    verify.merge_panel(db, PanelSpec(brand="ASUS", model="Zenbook 14 (2026)", size_inch=14, sdr_nits=500,
+                                     evidence={"size_inch": "14", "sdr_nits": "500 nits"}), Confidence.C, art(url="https://n.com/new2"), [])
+    new = next(r for r in db.all_panels() if "2026" in r.spec.model)
+    assert new.spec.sdr_nits == 500 and len(db.all_panels()) == 2
+
+
+def test_di020_rumor_not_confirmed_by_other_generation(db):
+    verify.merge_panel(db, PanelSpec(brand="ASUS", model="ROG Strix G16", size_inch=16, cpu_platform="AMD Ryzen 9 9955HX",
+                                     evidence={"size_inch": "16", "cpu_platform": "Ryzen 9 9955HX"}), Confidence.D,
+                       art(url="https://rumor.example/g16"), [])
+    ev = verify.merge_panel(db, PanelSpec(brand="ASUS", model="ROG Strix G16", size_inch=16, cpu_platform="AMD Ryzen 9 7945HX",
+                                          evidence={"size_inch": "16", "cpu_platform": "Ryzen 9 7945HX"}), Confidence.B,
+                            art(url="https://review.example/g16-2024", source_type="review"), [])
+    assert ev.kind == "new"  # 舊款評測不是新款傳聞的證實

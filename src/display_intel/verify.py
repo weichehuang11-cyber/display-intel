@@ -96,6 +96,8 @@ def compatible(a: PanelSpec, b: PanelSpec) -> bool:
     same = (model_norm(a) and model_norm(a) == model_norm(b)) or (model_core(a) and model_core(a) == model_core(b))
     if not same:
         return False
+    if derive.different_generation(a, b):
+        return False  # 年份、世代、處理器世代不同是不同款（DI-020：Yoga 7i 14IRL8 蓋掉新款）
     fa, fb = tech_family(a.panel_tech), tech_family(b.panel_tech)
     return (_compat(None if fa == "?" else fa, None if fb == "?" else fb)
             and _compat(a.size_inch, b.size_inch, 0.05)
@@ -111,7 +113,8 @@ def find_existing(db: DB, spec: PanelSpec, url: str | None = None) -> PanelRecor
     same_article_other_option = lambda r: url and r.source_url == url and distinct_option(r.spec, spec)
     keyed = db.get_panel(panel_key(spec))
     cands = [r for r in ([keyed] if keyed else []) + db.all_panels()
-             if (r is keyed or compatible(r.spec, spec)) and not same_article_other_option(r)]
+             if (r is keyed and not derive.different_generation(r.spec, spec) or compatible(r.spec, spec))
+             and not same_article_other_option(r)]
     if not cands:
         return None
     # 有多個螢幕選配時，優先挑刷新率、觸控都相符的那一個
@@ -343,6 +346,9 @@ def merge_panel(db: DB, spec: PanelSpec, conf: Confidence, article: RawArticle, 
         if db.get_panel(key):  # 同一個代碼已被另一個螢幕選配使用（例如刷新率不同）→ 加上區別
             base, n = key, 2
             tag = f"{spec.refresh_hz:g}hz" if spec.refresh_hz else ("touch" if spec.touch else "opt")
+            if derive.different_generation(db.get_panel(key).spec, spec):  # 不同世代：用世代當區別（DI-020）
+                g = derive.generation_marks(spec)
+                tag = next((f"{k[0]}{g[k]}" for k in ("year", "gen", "cpu", "launch") if k in g), tag)
             key = f"{base}|{tag}"
             while db.get_panel(key):
                 key, n = f"{base}|{tag}{n}", n + 1
