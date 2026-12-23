@@ -149,6 +149,12 @@ $$('button.seen').forEach(function(b){b.addEventListener('click',function(){var 
 var all=$('#seeall');if(all)all.addEventListener('click',function(){
   post('/api/seen',{all:true}).then(function(j){toastLater('已把 '+j.marked+' 項標為看過',j.undo);location.reload()})});
 
+// ---------- 關注機型 ----------
+$$('button.watch').forEach(function(b){b.addEventListener('click',function(){var on=b.getAttribute('aria-pressed')!=='true';b.disabled=true;
+  post('/api/watch',{key:b.getAttribute('data-k'),on:on}).then(function(j){b.disabled=false;if(!j.ok){toast(j.error||'沒有存');return}
+    b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'取消關注':'關注';toast(on?'已關注，有變動會在首頁出現':'已取消關注',j.undo)})
+    .catch(function(){b.disabled=false;toast('連不到 NAS，沒有存')})})});
+
 // ---------- 更正 ----------
 var fx=$('#fixform');
 if(fx){var act='nas';$$('button[type=submit]',fx).forEach(function(b){b.addEventListener('click',function(){act=b.value})});

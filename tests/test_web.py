@@ -432,3 +432,49 @@ def test_compare_and_rank(site):
     for qs in ["", "?f=sdr_nits&sz=13&t=LCD&d=1", "?f=evil&sz=zz&t=<x>"]:
         code, _, body = req(base + "/rank" + qs, headers={"Cookie": c})
         assert code == 200 and "<x>" not in body
+
+
+def test_watchlist_changes_ack_and_undo(site):
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    key = next(r["k"] for r in app.snap.rows if r["b"] == "Bolt")
+    code, j = api(base, "/api/watch", c, {"key": key, "on": True})
+    assert code == 200 and j["on"] and key in app.state.watches()
+    assert api(base, "/api/watch", c, {"key": "nope", "on": True})[0] == 404
+    _, _, body = req(base + "/", headers={"Cookie": c})
+    assert "關注的機型" in body and "沒有新變動" in body
+    # 規格變了 → 首頁、沒看過的都列出變動，計入數字
+    app.snap.records[key].spec.sdr_nits = 450
+    w = web.watch_items(app.snap, app.state.watches())
+    assert w[0]["changes"] and any(ch["new"] == "450" for ch in w[0]["changes"])
+    before = web.unseen(app.snap, app.state.seen(), app.state.watches())
+    assert len(before["watch"]) == 1
+    _, _, body = req(base + "/unseen", headers={"Cookie": c})
+    assert "關注的機型有變動" in body and 'data-seen="watch:' in body
+    # 知道了 → 不再列；復原 → 又列出來
+    _, j = api(base, "/api/seen", c, {"keys": ["watch:" + key]})
+    assert j["undo"] and not web.unseen(app.snap, app.state.seen(), app.state.watches())["watch"]
+    api(base, "/api/undo", c, {"id": j["undo"]})
+    app.snap.records[key].spec.sdr_nits = 450  # 復原會重建快照，測試用的改動要再放一次
+    assert web.unseen(app.snap, app.state.seen(), app.state.watches())["watch"]
+    # 打開機型頁也算看過
+    req(base + "/model?k=" + urllib.request.quote(key), headers={"Cookie": c})
+    assert not web.unseen(app.snap, app.state.seen(), app.state.watches())["watch"]
+    # 取消關注可復原
+    _, j = api(base, "/api/watch", c, {"key": key, "on": False})
+    assert key not in app.state.watches()
+    api(base, "/api/undo", c, {"id": j["undo"]})
+    assert key in app.state.watches()
+    # 紀錄消失 → 標「找不到了」，不會出錯
+    app.state.set_watch("gone|x|14|oled|?", {"a": "1"})
+    assert any(w["missing"] for w in web.watch_items(app.snap, app.state.watches()))
+    assert req(base + "/", headers={"Cookie": c})[0] == 200
+
+
+def test_analysis_page_survives_cross_table_without_strength(site, monkeypatch):
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    real = web.analytics.cross_tables
+    monkeypatch.setattr(web.analytics, "cross_tables", lambda cm: real(cm) + [{"title": "表面處理 × 面板廠", "base": 9, "insufficient": True}])
+    app.rebuild()
+    assert req(base + "/analysis", headers={"Cookie": c})[0] == 200

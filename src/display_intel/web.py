@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.3.0"
+WEB_VERSION = "1.4.0"
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
@@ -207,6 +207,11 @@ class State:
                 return False, "這個動作已經不能復原了（超過 30 分鐘或網站重開過）"
             if u["kind"] == "seen":
                 self.restore_seen(u["data"])
+            elif u["kind"] == "seenw":
+                self.restore_seen(u["data"]["seen"])
+                self.restore_watch(u["data"]["watch"])
+            elif u["kind"] == "watch":
+                self.restore_watch(u["data"])
             elif u["kind"] in ("pending", "pending_new"):
                 rows = self.pending()
                 for p in rows:
@@ -215,6 +220,53 @@ class State:
                         p["status"] = old
                 self.save_pending(rows)
             return True, "已復原：" + u["label"]
+
+    # 關注機型 ---------------------------------------------------------
+    @property
+    def watch_path(self) -> Path:
+        return self.root / "watch.json"
+
+    def watches(self) -> dict:
+        """key → {"at": 開始關注或上次看過的時間, "snap": {欄位名稱: 當時的值}}"""
+        with self.lock:
+            return _read_json(self.watch_path, {})
+
+    def set_watch(self, key: str, snap: dict | None) -> dict:
+        """snap=None 取消關注。回傳 {key: 原本的紀錄（沒關注是 None）}，復原用。"""
+        with self.lock:
+            w = self.watches()
+            prev = {key: w.get(key)}
+            if snap is None:
+                w.pop(key, None)
+            else:
+                w[key] = {"at": now_utc().isoformat(), "snap": snap}
+            if len(w) > 500:  # 不會真的關注這麼多，防止檔案亂長
+                w = dict(sorted(w.items(), key=lambda kv: kv[1].get("at", ""))[-500:])
+            _write_json(self.watch_path, w)
+            return prev
+
+    def ack_watch(self, snaps: dict) -> dict:
+        """看過關注機型的變動：把快照換成現在的值。只改有在關注的。回傳原本的紀錄。"""
+        with self.lock:
+            w = self.watches()
+            prev = {}
+            for k, sn in snaps.items():
+                if k in w and w[k].get("snap") != sn:
+                    prev[k] = w[k]
+                    w[k] = {"at": now_utc().isoformat(), "snap": sn}
+            if prev:
+                _write_json(self.watch_path, w)
+            return prev
+
+    def restore_watch(self, prev: dict):
+        with self.lock:
+            w = self.watches()
+            for k, old in prev.items():
+                if old is None:
+                    w.pop(k, None)
+                else:
+                    w[k] = old
+            _write_json(self.watch_path, w)
 
     # 更正 -------------------------------------------------------------
     @property
@@ -548,6 +600,8 @@ def compute_analysis(db: DB, records: list[PanelRecord], cfg: dict, now: datetim
     cm = analytics.cross_models(records)
     safe("price", lambda: analytics.price_spec_matrix(cm))
     safe("cross_tables", lambda: analytics.cross_tables(cm))
+    for t in an.get("cross_tables") or []:
+        t.setdefault("v", 0)  # 樣本不足的組合沒有關聯強度（12-23 資料出現），排序時要有值，不然整個分析頁出錯
     safe("profile", lambda: analytics.profile_table(cm))
     safe("median", lambda: analytics.median_table(cm))
     safe("fill", lambda: analytics.to_fill(vis, now, top=30))
@@ -858,7 +912,34 @@ def palette_items(snap: "Snapshot") -> dict:
 # ---------------------------------------------------------------- 還沒看過的
 
 
-def unseen(snap: Snapshot, seen: dict) -> dict:
+def watch_snapshot(rec: PanelRecord) -> dict:
+    """關注用的快照：每個有值欄位的顯示值，加上可信度。"""
+    out = {f["label"]: str(f["v"]) for f in field_rows(rec)}
+    out["可信度"] = rec.confidence.label
+    return out
+
+
+def watch_items(snap: "Snapshot", watches: dict) -> list[dict]:
+    """關注的機型與從上次看過以來的變動。紀錄被合併或改名時用 resolve_key 找現在那一筆。"""
+    out = []
+    for k, w in watches.items():
+        rec = snap.records.get(k)
+        if not rec:
+            alt = resolve_key(snap, k)
+            rec = snap.records.get(alt[0]) if len(alt) == 1 else None
+        if not rec:
+            out.append({"k": k, "name": k.split("|")[1] if "|" in k else k, "changes": [], "missing": True, "row": None})
+            continue
+        old, new = w.get("snap") or {}, watch_snapshot(rec)
+        changes = [{"label": f, "old": old.get(f, ""), "new": new.get(f, "")}
+                   for f in list(new) + [f for f in old if f not in new] if old.get(f, "") != new.get(f, "")]
+        out.append({"k": k, "cur": rec.key, "name": f"{rec.spec.brand or ''} {rec.spec.model or ''}".strip(),
+                    "changes": changes, "missing": False, "row": model_row(rec), "snap": new})
+    out.sort(key=lambda x: (not x["changes"], x["name"].lower()))
+    return out
+
+
+def unseen(snap: Snapshot, seen: dict, watches: dict | None = None) -> dict:
     items = seen.get("items", {})
     baseline = seen.get("baseline", "")
     recs_new, recs_upd = [], []
@@ -881,8 +962,10 @@ def unseen(snap: Snapshot, seen: dict) -> dict:
             sigs.append(g | {"again": True})
     issues = [i for i in snap.issues if ("issue:" + i["date"]) not in items and i["date"] >= baseline[:10]]
     key = lambda r: (r["lu"], r["b"].lower(), r["m"].lower())
+    watched = [w for w in watch_items(snap, watches or {}) if w["changes"]]
     return {"new": sorted(recs_new, key=key, reverse=True), "updated": sorted(recs_upd, key=key, reverse=True),
-            "signals": sigs, "issues": issues, "count": len(recs_new) + len(recs_upd) + len(sigs) + len(issues)}
+            "signals": sigs, "issues": issues, "watch": watched,
+            "count": len(recs_new) + len(recs_upd) + len(sigs) + len(issues) + len(watched)}
 
 
 # ---------------------------------------------------------------- 更正
@@ -1069,7 +1152,7 @@ class App:
     # 頁面 ---------------------------------------------------------------
     def render(self, name: str, **ctx) -> bytes:
         snap = self.snap
-        un = unseen(snap, self.state.seen()) if snap else {"count": 0}
+        un = unseen(snap, self.state.seen(), self.state.watches()) if snap else {"count": 0}
         sync = self.state.sync_info()
         html = self.env.get_template(name).render(snap=snap, unseen_count=un["count"], sync=sync, settings=self.settings,
                                                   sync_at=tw(sync.get("at")), **ctx)
@@ -1288,9 +1371,10 @@ def make_handler(app: App):
             if snap is None:
                 return self._send(503, "<p>資料準備中，約 10 秒後重新整理。</p>".encode("utf-8"))
             if path == "/":
-                un = unseen(snap, app.state.seen())
+                un = unseen(snap, app.state.seen(), app.state.watches())
                 latest = snap.issues[0] if snap.issues else None
                 return self._send(200, app.render("home.html", un=un, latest=latest,
+                                                  watched=watch_items(snap, app.state.watches()),
                                                   top3=issue_top3(snap, latest["date"]) if latest else [],
                                                   latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"]))
             if path == "/search":
@@ -1308,6 +1392,9 @@ def make_handler(app: App):
                             x for x in [snap.records[alt[0]].spec.brand, snap.records[alt[0]].spec.model] if x)))
                     return self._send(404, app.render("msg.html", title="找不到", msg="找不到這個機型，可能已被排除。"))
                 app.state.mark_seen({"rec:" + rec.key: None})
+                watching = rec.key in app.state.watches()
+                if watching:
+                    app.state.ack_watch({rec.key: watch_snapshot(rec)})  # 打開機型頁＝看過它的變動
                 same = [model_row(r) for r in snap.records.values() if r.key != rec.key and r.confidence != Confidence.E
                         and (r.spec.brand or "").lower() == (rec.spec.brand or "").lower()
                         and (r.spec.model or "").lower() == (rec.spec.model or "").lower()]
@@ -1317,7 +1404,7 @@ def make_handler(app: App):
                                                   edit=edit_values(rec), edit_fields=EDIT_FIELDS, pending=pend,
                                                   can_push=bool(app.settings.github_token) and not self._external(),
                                                   today=datetime.now(TZ).strftime("%Y-%m-%d"),
-                                                  card=report.panel_card(rec)))
+                                                  card=report.panel_card(rec), watching=watching))
             if path == "/issues":
                 return self._send(200, app.render("issues.html", issues=snap.issues, q=q.get("q", ""),
                                                   seen=app.state.seen()["items"], data=_json_script(snap.issue_search)))
@@ -1344,7 +1431,7 @@ def make_handler(app: App):
                     return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一組交叉分析。"))
                 return self._send(200, app.render("cross.html", t=t))
             if path == "/unseen":
-                return self._send(200, app.render("unseen.html", un=unseen(snap, app.state.seen()),
+                return self._send(200, app.render("unseen.html", un=unseen(snap, app.state.seen(), app.state.watches()),
                                                   baseline=tw(app.state.seen().get("baseline"), "%Y-%m-%d")))
             if path == "/corrections":
                 return self._send(200, app.render("corrections.html", pending=list(reversed(app.state.pending())),
@@ -1409,11 +1496,13 @@ def make_handler(app: App):
             data = json.loads(self._body() or b"{}")
             if path == "/api/seen":
                 snap = app.snap
+                wacks = {}
                 if data.get("all") and snap:
-                    un = unseen(snap, app.state.seen())
+                    un = unseen(snap, app.state.seen(), app.state.watches())
                     items = {"rec:" + r["k"]: None for r in un["new"] + un["updated"]}
                     items.update({"sig:" + g["key"]: g.get("v") for g in un["signals"]})
                     items.update({"issue:" + i["date"]: None for i in un["issues"]})
+                    wacks = {w["k"]: w["snap"] for w in un["watch"]}
                 else:
                     sig = {g["key"]: g.get("v") for g in (snap.signals if snap else [])}
                     items = {}
@@ -1423,10 +1512,25 @@ def make_handler(app: App):
                             items[k] = sig.get(k[4:])
                         elif k.startswith(("rec:", "issue:")):
                             items[k] = None
+                        elif k.startswith("watch:") and snap:
+                            w = next((w for w in watch_items(snap, app.state.watches()) if w["k"] == k[6:] and not w["missing"]), None)
+                            if w:
+                                wacks[w["k"]] = w["snap"]
                 prev = app.state.mark_seen(items)
-                label = f"{len(items)} 項標為已看" if data.get("all") else "標為已看"
-                uid = app.state.push_undo("seen", prev, label) if prev else ""
-                return self._json(200, {"ok": True, "marked": len(items), "undo": uid})
+                prevw = app.state.ack_watch(wacks) if wacks else {}
+                n = len(items) + len(prevw)
+                label = f"{n} 項標為已看" if data.get("all") else "標為已看"
+                uid = app.state.push_undo("seenw", {"seen": prev, "watch": prevw}, label) if (prev or prevw) else ""
+                return self._json(200, {"ok": True, "marked": n, "undo": uid})
+            if path == "/api/watch":
+                snap = app.snap
+                rec = snap.records.get(str(data.get("key", ""))) if snap else None
+                if not rec:
+                    return self._json(404, {"ok": False, "error": "找不到這個機型"})
+                on = bool(data.get("on"))
+                prev = app.state.set_watch(rec.key, watch_snapshot(rec) if on else None)
+                uid = app.state.push_undo("watch", prev, "關注" if on else "取消關注")
+                return self._json(200, {"ok": True, "on": on, "undo": uid})
             if path == "/api/undo":
                 ok, msg = app.state.undo(str(data.get("id", "")))
                 if ok:

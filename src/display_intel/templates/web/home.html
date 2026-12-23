@@ -1,6 +1,10 @@
 {% extends "base.html" %}{% block body %}
 {% if latest and not latest_seen %}<div class="notice"><b>新一期週報 {{ latest.date }}</b>：新機 {{ latest.counts.new }}、規格更新 {{ latest.counts.updated }}、傳聞證實 {{ latest.counts.rumor_confirmed }}。
 <a href="/issue/{{ latest.date }}">打開這一期</a></div>{% endif %}
+{% if watched %}<h2>關注的機型（{{ watched|length }}）</h2><ul class="list">{% for w in watched %}<li>
+{% if w.missing %}<span class="muted">{{ w.name }}：找不到了（可能被合併或排除）</span>{% else %}<a href="/model?k={{ w.cur|urlencode }}">{{ w.name }}</a>
+{% if w.changes %}<span class="tag new">有變動 {{ w.changes|length }}</span><div class="muted">{% for c in w.changes[:4] %}{{ c.label }}：{{ c.old or "—" }} → {{ c.new or "—" }}{% if not loop.last %}；{% endif %}{% endfor %}{% if w.changes|length > 4 %}…{% endif %}</div>
+{% else %}<span class="muted">{{ w.row.sz|num }}{% if w.row.sz %}"{% endif %} {{ w.row.t }} {{ w.row.r }}・沒有新變動</span>{% endif %}{% endif %}</li>{% endfor %}</ul>{% endif %}
 {% if top3 %}<h2>本期 3 個重點<span class="muted small-note">（{{ latest.date }} 週報）</span></h2><ol class="list top3">{% for t in top3 %}
 <li><a href="{{ t.link }}">{{ t.title }}</a>{% if t.detail %}<div class="muted">{{ t.detail }}</div>{% endif %}</li>{% endfor %}</ol>{% endif %}
 <section class="cards4">
