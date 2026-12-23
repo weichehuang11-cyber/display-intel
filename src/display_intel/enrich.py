@@ -196,17 +196,18 @@ def search_specs(client: httpx.Client, rec: PanelRecord, budget: TavilyBudget) -
 
 # ---------- 面板型號（原文掃描＋專門搜尋）----------
 # 評測網站的規格區通常寫出面板型號或 EDID 識別碼（例如「BOE NE160QDM-NZ1, IPS」「BOE0B8E」）
-PANEL_HUNT_DOMAINS = ["notebookcheck.net", "notebookcheck.org", "notebookcheck.com", "laptopmedia.com",
-                      "ultrabookreview.com", "nanoreview.net"]
+from .panel_decode import REVIEW_DOMAINS as _REVIEW_DOMAINS
+PANEL_HUNT_DOMAINS = list(_REVIEW_DOMAINS)
 
 
 def assign_panel_ids(db: DB, group: list[PanelRecord], pages: list[RawArticle]) -> list[str]:
     """從網頁原文找面板型號，填到缺型號的螢幕選配（不經 AI，原文片段即為依據）。
 
-    只在對應明確時填入：面板型號推算的尺寸要和選配相符；EDID 識別碼（無尺寸）只在只有一個選配缺型號、
-    而且頁面上只有一個識別碼時使用。回傳填入說明。
+    只在對應明確時填入：面板型號推算的尺寸要和選配相符；頁面要是在講這款（網址或標題有品牌或機型名稱）；
+    料號看得出的 OLED／LCD 要和選配的面板技術相同。EDID 識別碼（BOE0DA7）不是面板料號，不填進面板型號，
+    只在只有一個選配缺型號、頁面上只有一個識別碼、選配又沒有面板廠時，用來填面板廠（DI-018）。回傳填入說明。
     """
-    from .panel_decode import find_panel_ids
+    from .panel_decode import find_panel_ids, is_edid_code, page_about, tech_conflict
     done = []
     missing = [r for r in group if not r.spec.panel_model and r.source_of("panel_model").kind != "manual"]
     for page in pages:
@@ -217,15 +218,32 @@ def assign_panel_ids(db: DB, group: list[PanelRecord], pages: list[RawArticle]) 
         if not ids:
             continue
         for rec in list(missing):
+            if not page_about(rec.spec.brand, rec.spec.model, page.url, page.title):
+                continue  # 頁面在講別款（比較表、相關機型）
+            parts = [i for i in ids if not is_edid_code(i["id"]) and not tech_conflict(i["id"], rec.spec.panel_tech)]
+            edids = [i for i in ids if is_edid_code(i["id"]) and not tech_conflict(i["id"], rec.spec.panel_tech)]
+            if len(missing) == 1 and len(edids) == 1 and not rec.spec.panel_maker and not parts:
+                data = rec.spec.model_dump()
+                data["panel_maker"] = edids[0]["maker"]
+                data["evidence"]["panel_maker"] = edids[0]["quote"]
+                rec.spec = PanelSpec(**data)
+                rec.field_sources["panel_maker"] = FieldSource(url=page.url, source=page.source,
+                                                               conf=verify.confidence_for(page, False), at=utcnow())
+                rec.last_updated = utcnow()
+                rec = verify._derived(rec)
+                db.put_panel(rec)
+                db.add_event("panel", "updated", {"record": rec.model_dump(mode="json"),
+                                                  "changes": {"panel_maker": [None, edids[0]["maker"]]}},
+                             rec.source_of("panel_maker").conf.value, page.url, page.source)
+                done.append(f"{rec.spec.brand} {rec.spec.model}：面板廠 {edids[0]['maker']}（EDID {edids[0]['id']}）")
+                continue
             size = rec.size_corrected or rec.spec.size_inch or rec.size_inferred
             if size:
-                cands = [i for i in ids if i["size_inch"] and abs(i["size_inch"] - size) <= 0.6]
+                cands = [i for i in parts if i["size_inch"] and abs(i["size_inch"] - size) <= 0.6]
             else:
                 cands = []
             if rec.spec.res_w:  # 型號裡的解析度代碼（WU、WQ…）和這個選配的解析度不同 → 排除
                 cands = [i for i in cands if not i.get("res") or i["res"][0] == rec.spec.res_w]  # 代碼只代表寬度級別
-            if not cands and len(missing) == 1 and len(ids) == 1 and ids[0]["size_inch"] is None:
-                cands = ids  # EDID 識別碼
             if len({c["id"] for c in cands}) != 1:
                 continue  # 沒有或有多個候選（例如同尺寸有兩種面板），不猜
             c = cands[0]
@@ -300,8 +318,12 @@ def lookup_panel(client: httpx.Client, llm: LLM, budget: TavilyBudget, panel_mod
 
 
 def apply_panel_specs(db: DB, rec: PanelRecord, values: dict, url: str) -> dict:
-    """面板原廠規格只填空白欄位，並記錄是哪些欄位。回傳變更。"""
-    from .panel_decode import canonical_maker
+    """面板原廠規格只填空白欄位，並記錄是哪些欄位。回傳變更。
+    料號看得出的 OLED／LCD 和機型的面板技術不同時，料號多半配錯，不補（DI-018）。"""
+    from .panel_decode import canonical_maker, is_edid_code, tech_conflict
+    if is_edid_code(rec.spec.panel_model) or tech_conflict(rec.spec.panel_model, rec.spec.panel_tech) \
+            or tech_conflict(rec.spec.panel_model, values.get("panel_tech")):
+        return {}
     data = rec.spec.model_dump()
     changes = {}
     for f, v in values.items():

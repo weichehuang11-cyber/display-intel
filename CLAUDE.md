@@ -177,3 +177,11 @@ python -m display_intel demo # 產生 output/report-日期.html
 
 - 查找頁「存這組條件」：條件（網址的 ?…）存在這台裝置的 localStorage di-saved，最多 30 組，可刪；「選欄位」：隱藏的欄存在 di-cols，機型欄一定顯示（class colhide，不用 inline style）
 - 鍵盤快捷鍵（app.js GO）：/ 搜尋、? 說明、g＋h/s/i/a/r/c/u/e 換頁；輸入框裡打字時不觸發；測試會檢查每個快捷鍵都指到存在的頁
+
+## 12-23 面板料號配錯（DI-018，display-intel-0028）
+
+- `panel_decode.tech_of_part`：料號看得出的 OLED／LCD（ATNA＝OLED；BOE NE／NV、AUO B…xAN／xAX／xAT、Innolux N…、EDID CMN＝LCD），`tech_conflict` 和機型的 panel_tech 比
+- `panel_decode.is_edid_code`：BOE0DA7、SDC4148 這類 EDID 識別碼不當面板型號，只用來補空白的面板廠（原文片段有代碼，maker_supported 會過）
+- `panel_decode.page_about`：評測頁網址或標題要有品牌或機型第一個字，不然是在講別款（比較表）
+- 新資料：`enrich.assign_panel_ids`（頁面、技術、EDID 三個檢查）、`extract.fix_panel_source`、`enrich.apply_panel_specs`（技術矛盾不補規格書）
+- 舊資料：`verify.recheck_panel_model`（rederive_all 會跑）：不採用的型號連同它補的面板原廠規格一起拿掉；面板廠和型號出自同一個配錯的頁面時也拿掉；人工更正不動。12-23 真資料 14 筆

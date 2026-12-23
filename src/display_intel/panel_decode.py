@@ -163,3 +163,77 @@ def laptop_vendor_panel_name(panel_model: Optional[str]) -> bool:
     if not panel_model:
         return False
     return bool(_VENDOR_NAME_RE.fullmatch(re.sub(r"[\s\-]", "", panel_model.upper())))
+
+
+# ---------- 面板型號和機型對不上（DI-018，12-23）----------
+# 評測網站（規格區常寫面板型號）；enrich.PANEL_HUNT_DOMAINS 用同一份
+REVIEW_DOMAINS = ("notebookcheck.net", "notebookcheck.org", "notebookcheck.com", "laptopmedia.com",
+                  "ultrabookreview.com", "nanoreview.net")
+
+# 從料號就看得出面板技術的前綴（只放確定的）：Samsung ATNA 是 OLED；BOE NE／NV、AUO B…xAN／xAX／xAT、
+# Innolux N…、EDID 代碼 CMN（Innolux）是 LCD
+_TECH_RULES = [
+    (r"^ATNA\d", "oled"),
+    (r"^N[EV]\d{3}", "lcd"),
+    (r"^B\d{3}[A-Z]A[NXT]", "lcd"),
+    (r"^N\d{3}[A-Z]{3}", "lcd"),
+    (r"^CMN[0-9A-F]{4}$", "lcd"),
+]
+
+
+def is_edid_code(panel_model: Optional[str]) -> bool:
+    """BOE0DA7、SDC4148 這類 EDID 識別碼：看得出面板廠，但不是面板料號。"""
+    m = re.sub(r"[\s\-]", "", (panel_model or "").upper())
+    edid = re.fullmatch(r"([A-Z]{3})([0-9A-F]{4})", m)
+    return bool(edid and edid.group(1) in EDID_VENDORS and re.search(r"\d", edid.group(2)))
+
+
+def tech_of_part(panel_model: Optional[str]) -> Optional[str]:
+    """料號看得出的面板技術："oled"、"lcd"，看不出回傳 None。"""
+    m = re.sub(r"[\s\-]", "", (panel_model or "").upper())
+    for pat, tech in _TECH_RULES:
+        if re.match(pat, m):
+            return tech
+    return None
+
+
+def tech_conflict(panel_model: Optional[str], panel_tech: Optional[str]) -> bool:
+    """料號推出的技術（OLED／LCD）和機型寫的面板技術不同。"""
+    part = tech_of_part(panel_model)
+    if not part or not panel_tech:
+        return False
+    mine = "oled" if "oled" in panel_tech.lower() else "lcd"
+    return part != mine
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^0-9a-z]+", "", (s or "").lower())
+
+
+def identity_tokens(brand: Optional[str], model: Optional[str]) -> list[str]:
+    """判斷頁面是不是在講這款用的字：品牌第一個字、機型第一個字（至少 3 個字元）。"""
+    out = []
+    b = (brand or "").split()
+    if b and len(_slug(b[0])) >= 2:
+        out.append(_slug(b[0]))
+    mtoks = [t for t in re.split(r"[\s/（()）,]+", model or "") if t]
+    if mtoks and len(_slug(mtoks[0])) >= 3 and _slug(mtoks[0]) not in out:
+        out.append(_slug(mtoks[0]))
+    return out
+
+
+def page_about(brand: Optional[str], model: Optional[str], url: Optional[str], title: Optional[str] = "") -> bool:
+    """網址或標題寫到這款的品牌或機型名稱。評測頁的比較表會列別款機型的面板型號（例如 Lenovo V17 頁的
+    B173HAN04.3 被配給 HP 17 吋），頁面本身要是在講這款才收。看不出（沒有網址也沒有標題）就當作是。"""
+    from urllib.parse import unquote, urlsplit
+    toks = identity_tokens(brand, model)
+    hay = _slug(unquote(urlsplit(url or "").path) + " " + (title or ""))
+    if not toks or not hay:
+        return True
+    return any(t in hay for t in toks)
+
+
+def review_domain(url: Optional[str]) -> bool:
+    from urllib.parse import urlsplit
+    host = urlsplit(url or "").netloc.lower()
+    return any(host == d or host.endswith("." + d) for d in REVIEW_DOMAINS)

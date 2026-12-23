@@ -704,7 +704,9 @@ def test_panel_source_strict():
     s, _ = fix_panel_source(PanelSpec(brand="Lenovo", model="X", panel_maker="PureSight"))
     assert s.panel_maker is None
     s, _ = fix_panel_source(PanelSpec(brand="HP", model="OMEN 16", panel_maker="BOE", panel_model="BOE0AAE"))
-    assert s.panel_model == "BOE0AAE" and decode("BOE0AAE")["maker"] == "BOE" and decode("SDC4189")["maker"] == "Samsung Display"
+    # DI-018：EDID 識別碼不是面板料號，不當面板型號；面板廠保留
+    assert s.panel_model is None and s.panel_maker == "BOE"
+    assert decode("BOE0AAE")["maker"] == "BOE" and decode("SDC4189")["maker"] == "Samsung Display"
 
 
 
@@ -2289,3 +2291,91 @@ def test_model_core_and_compatible_merge_sku_paren_korean():
     assert not compatible(P("HP", "OmniBook 5 Air"), P("Dell", "OmniBook 5 Air"))
     # 括號裡是料號的舊規則還在
     assert compatible(P("ASUS", "ProArt P16 (H7607)"), P("ASUS", "ProArt P16"))
+
+
+# ---------- DI-018：面板料號配錯（12-23）----------
+
+def test_di018_part_tech_and_page_identity():
+    from display_intel.panel_decode import is_edid_code, page_about, review_domain, tech_conflict, tech_of_part
+    assert tech_of_part("ATNA60HS03-0") == "oled" and tech_of_part("NE160QDM-NZB") == "lcd"
+    assert tech_of_part("B140HAN06.8") == "lcd" and tech_of_part("N140HCA-EAC") == "lcd" and tech_of_part("CMN1380") == "lcd"
+    assert tech_of_part("LP160WQ1-SPA1") is None and tech_of_part("SDC4148") is None  # 看不出的不猜
+    assert tech_conflict("ATNA60HS03-0", "IPS LCD") and tech_conflict("NV156FHM-NY5", "OLED")
+    assert not tech_conflict("ATNA60HS03-0", "OLED") and not tech_conflict("NE160QDM-NZB", "Mini LED")
+    assert not tech_conflict("ATNA60HS03-0", None) and not tech_conflict("LP160WQ1", "OLED")
+    assert is_edid_code("BOE0DA7") and is_edid_code("SDC4148") and not is_edid_code("NE160QDM-NZB") and not is_edid_code("BOEABCD")
+    assert page_about("Geekom", "GeekBook X14 Pro", "https://www.notebookcheck.net/Honor-MagicBook-Pro-14-review.1.html") is False
+    assert page_about("HP", "17-inch Laptop", "https://www.notebookcheck.net/Lenovo-V17-G4-review.html", "Lenovo V17 G4 review") is False
+    assert page_about("HP", "OmniBook 16", "https://www.notebookcheck.net/HP-OmniBook-16-review.html")
+    assert page_about("Dell", "Alienware m16 R2", "https://www.notebookcheck.net/Alienware-m16-R2-review.html")
+    assert page_about("HP", "X", None, "")  # 看不出就當作是
+    assert review_domain("https://www.notebookcheck.net/x") and not review_domain("https://www.theverge.com/x")
+
+
+def test_di018_assign_skips_other_model_page_conflict_and_edid(tmp_path):
+    from display_intel.db import DB
+    from display_intel.enrich import assign_panel_ids
+    db = DB(tmp_path / "p.sqlite")
+    verify.merge_panel(db, PanelSpec(brand="HP", model="17-inch Laptop", size_inch=17.3, evidence={"size_inch": "17.3"}),
+                       Confidence.C, art(url="https://n.com/hp17"), [])
+    other = art(title="Lenovo V17 G4 review", url="https://www.notebookcheck.net/Lenovo-V17-G4-review.html", source_type="review",
+                body="Lenovo V17 G4. Display AUO B173HAN04.3, IPS, 1920 x 1080")
+    assert assign_panel_ids(db, db.all_panels(), [other]) == []  # 頁面在講別款
+    assert db.all_panels()[0].spec.panel_model is None
+
+    db2 = DB(tmp_path / "q.sqlite")
+    verify.merge_panel(db2, PanelSpec(brand="ASUS", model="ExpertBook B9 OLED", size_inch=14, panel_tech="OLED",
+                                      evidence={"size_inch": "14", "panel_tech": "OLED"}), Confidence.C, art(url="https://n.com/b9"), [])
+    page = art(title="ASUS ExpertBook B9 OLED review", url="https://www.notebookcheck.net/Asus-ExpertBook-B9-OLED-review.html",
+               source_type="review", body="ASUS ExpertBook B9 OLED. Compared with ExpertBook B9400: AUO B140HAN06.8, IPS. ID SDC4189")
+    done = assign_panel_ids(db2, db2.all_panels(), [page])
+    r = db2.all_panels()[0]
+    assert r.spec.panel_model is None  # IPS 料號配不到 OLED 機型；EDID 不當料號
+    assert r.spec.panel_maker == "Samsung Display" and "SDC4189" in r.spec.evidence["panel_maker"] and len(done) == 1
+
+
+def test_di018_old_records_and_datasheet(db):
+    from display_intel import enrich as enr
+    from display_intel.schema import FieldSource
+    r = _rec("a", 1, brand="Lenovo", model="Legion Pro 5 (16\", Gen 10)", panel_tech="IPS LCD", panel_model="ATNA60HS03-0",
+             touch_structure="On-cell", evidence={"panel_model": "ATNA60HS03-0", "panel_tech": "IPS LCD"})
+    r.panel_spec_fields = ["touch_structure"]
+    r.flags.append("部分規格來自面板 ATNA60HS03-0 原廠規格（https://p.example/x）")
+    assert verify.recheck_panel_model(r)
+    assert r.spec.panel_model is None and r.spec.touch_structure is None and r.panel_spec_fields == []
+    assert any("面板技術" in f and "touch_structure" in f for f in r.flags) and not any(f.startswith("部分規格來自面板") for f in r.flags)
+    assert not verify.recheck_panel_model(r)  # 再跑一次不變
+
+    e = _rec("b", 1, brand="HP", model="OMEN 16", panel_model="BOE0AAE", evidence={"panel_model": "BOE0AAE, IPS"})
+    assert verify.recheck_panel_model(e) and e.spec.panel_model is None and e.spec.panel_maker == "BOE"
+
+    g = _rec("c", 1, brand="Geekom", model="GeekBook X14 Pro", panel_model="ATNA40YK20-0", panel_tech="OLED",
+             evidence={"panel_model": "ATNA40YK20-0"})
+    g.field_sources["panel_model"] = FieldSource(url="https://www.notebookcheck.net/Honor-MagicBook-Pro-14-review.html", source="nbc",
+                                                 conf=Confidence.B)
+    g.spec = g.spec.model_copy(update={"panel_maker": "Samsung Display"})
+    g.field_sources["panel_maker"] = g.field_sources["panel_model"]
+    assert verify.recheck_panel_model(g) and g.spec.panel_model is None and g.spec.panel_maker is None  # 同一頁的面板廠一起拿掉
+
+    m = _rec("d", 1, brand="HP", model="X", panel_model="ATNA60HS03-0", panel_tech="IPS")
+    m.field_sources["panel_model"] = FieldSource(source="人工更正", conf=Confidence.A, kind="manual")
+    assert not verify.recheck_panel_model(m) and m.spec.panel_model == "ATNA60HS03-0"  # 人工更正不動
+
+    rec = _rec("p", 1, brand="HP", model="OMEN 16", panel_model="NE160QDM-NY1", panel_tech="OLED")
+    db.put_panel(rec)
+    assert enr.apply_panel_specs(db, rec, {"response_ms": 3}, "https://p.example/ne160") == {}  # 料號和技術矛盾不補
+
+
+def test_di018_new_extraction_drops_conflicting_part():
+    from display_intel.extract import fix_panel_source
+    s, fl = fix_panel_source(PanelSpec(brand="ASUS", model="ExpertBook B9 OLED", panel_tech="OLED", panel_model="B140HAN06.8",
+                                       evidence={"panel_model": "B140HAN06.8"}))
+    assert s.panel_model is None and "panel_model" not in s.evidence and any("面板技術" in f for f in fl)
+    s, fl = fix_panel_source(PanelSpec(brand="HP", model="OmniBook 5", panel_model="SDC4215", evidence={"panel_model": "Samsung SDC4215, OLED"}))
+    assert s.panel_model is None and s.panel_maker == "Samsung Display" and "SDC4215" in s.evidence["panel_maker"]
+
+
+def test_di018_edid_from_wrong_panel_does_not_set_maker():
+    r = _rec("x", 1, brand="HP", model="EliteBook X (G3i)", panel_tech="Tandem OLED", panel_model="CMN1380",
+             evidence={"panel_model": "CMN1380"})
+    assert verify.recheck_panel_model(r) and r.spec.panel_model is None and r.spec.panel_maker is None
