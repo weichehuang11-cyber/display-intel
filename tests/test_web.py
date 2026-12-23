@@ -501,3 +501,24 @@ def test_model_page_shows_timeline(site):
                             "tag": "", "src": "", "url": "", "raw": {"sdr_nits": [300, 400]}}]
     _, _, body = req(base + "/model?k=" + urllib.request.quote(key), headers={"Cookie": c})
     assert "規格與價格時間軸" in body and "<polyline" in body and "style=" not in body.split("規格與價格時間軸")[1].split("歷次變更")[0]
+
+
+def test_charts_scatter_and_makers():
+    rows = [{"k": f"k{i}", "b": "B", "m": f"M{i}", "t": "OLED" if i % 2 else "IPS LCD", "sdr": 300 + i * 50, "p3": 60 + i * 4,
+             "mk": "Samsung Display" if i % 2 else "BOE"} for i in range(8)]
+    rows.append({"k": "bad", "b": "B", "m": "X", "t": "OLED", "sdr": 9000, "p3": 100, "mk": ""})  # 不合理的不畫
+    sc = web.chart_scatter(rows)
+    assert sc["n"] == 8 and sc["oled"] == 4 and sc["lcd"] == 4
+    assert all(web.CH_PAD - 1 <= float(p["x"]) <= web.CH_W and 0 <= float(p["y"]) <= web.CH_H for p in sc["pts"])
+    assert web.chart_scatter(rows[:3])["pts"] == []  # 不到 5 款不畫
+    mk = web.chart_makers(rows)
+    assert [b["mk"] for b in mk["bars"]] == ["Samsung Display", "BOE"] or [b["mk"] for b in mk["bars"]] == ["BOE", "Samsung Display"]
+    assert mk["total"] == 8 and {b["o"] + b["l"] for b in mk["bars"]} == {4}
+    assert web.chart_makers([])["bars"] == []
+
+
+def test_analysis_page_has_charts_without_inline_style(site):
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    code, h, body = req(base + "/analysis", headers={"Cookie": c})
+    assert code == 200 and 'id="charts"' in body and 'style="' not in body

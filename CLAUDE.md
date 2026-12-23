@@ -168,3 +168,7 @@ python -m display_intel demo # 產生 output/report-日期.html
 ## 12-23 規格與價格時間軸（display-intel-0025，web 1.5.0）
 
 - 快照的 events 多存 `raw`（欄位 → [舊, 新]）與 `iso`；`web.field_timeline` 把每個變過的欄位排成「之前 → 日期 值 → …」，數值欄位兩點以上附 SVG 折線（座標由伺服器算，沒有 inline style／script，符合 CSP）；價格、SDR、HDR、刷新率排前面。機型頁「規格與價格時間軸」在「歷次變更」上面
+
+## 12-23 分析頁圖表（display-intel-0026，web 1.6.0）
+
+- `web.chart_scatter`：SDR 亮度 × DCI-P3 散佈（OLED／LCD 分色，只畫 SDR 100–2000、P3 30–110 的，不到 5 款不畫），點連到機型頁；`web.chart_makers`：已知面板廠的機型數前 10 家，OLED／LCD 疊條。座標由伺服器算，SVG 只用 class，沒有 inline style（CSP style-src 'self'）

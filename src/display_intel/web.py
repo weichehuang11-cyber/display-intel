@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.5.0"
+WEB_VERSION = "1.6.0"
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
@@ -877,6 +877,53 @@ def field_timeline(events: list[dict]) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- 分析頁圖表（SVG，伺服器算座標）
+
+CH_W, CH_H, CH_PAD = 640, 320, 44
+
+
+def _is_oled(t: str) -> bool:
+    return "OLED" in (t or "").upper()
+
+
+def chart_scatter(rows: list[dict]) -> dict:
+    """SDR 亮度 × DCI-P3 散佈圖：每款一點，OLED／LCD 分色；只畫兩個值都有、而且在合理範圍內的。"""
+    pts = [r for r in rows if r.get("sdr") and r.get("p3") and 100 <= r["sdr"] <= 2000 and 30 <= r["p3"] <= 110]
+    if len(pts) < 5:
+        return {"n": len(pts), "pts": []}
+    x0, x1 = 200, max(800, max(r["sdr"] for r in pts))
+    y0, y1 = min(40, min(r["p3"] for r in pts)), 105
+    sx = lambda v: CH_PAD + (min(max(v, x0), x1) - x0) / (x1 - x0) * (CH_W - CH_PAD * 1.5)
+    sy = lambda v: CH_H - CH_PAD - (min(max(v, y0), y1) - y0) / (y1 - y0) * (CH_H - CH_PAD * 1.5)
+    out = [{"x": f"{sx(r['sdr']):.1f}", "y": f"{sy(r['p3']):.1f}", "c": "oled" if _is_oled(r["t"]) else "lcd",
+            "title": f"{r['b']} {r['m']}：SDR {r['sdr']:g} nits、DCI-P3 {r['p3']:g}%", "k": r["k"]} for r in pts]
+    xt = [{"v": v, "x": f"{sx(v):.1f}"} for v in range(x0, int(x1) + 1, 200 if x1 <= 1200 else 400)]
+    yt = [{"v": v, "y": f"{sy(v):.1f}"} for v in range(int(y0 // 10 * 10 + 10), 101, 10)]
+    return {"n": len(pts), "pts": out, "xt": xt, "yt": yt, "oled": sum(p["c"] == "oled" for p in out),
+            "lcd": sum(p["c"] == "lcd" for p in out)}
+
+
+def chart_makers(rows: list[dict], top: int = 10) -> dict:
+    """面板廠占比：已知面板廠的機型數，前 top 家，OLED／LCD 疊在一條。"""
+    cnt: dict[str, list[int]] = {}
+    for r in rows:
+        if r.get("mk"):
+            c = cnt.setdefault(r["mk"], [0, 0])
+            c[0 if _is_oled(r["t"]) else 1] += 1
+    items = sorted(cnt.items(), key=lambda kv: -sum(kv[1]))[:top]
+    total = sum(sum(v) for v in cnt.values())
+    if not items:
+        return {"bars": [], "total": 0}
+    mx = max(sum(v) for _, v in items)
+    width = CH_W - 170
+    bars = []
+    for i, (mk, (o, l)) in enumerate(items):
+        wo, wl = o / mx * width, l / mx * width
+        bars.append({"mk": mk, "y": 8 + i * 26, "wo": f"{wo:.1f}", "wl": f"{wl:.1f}", "xl": f"{130 + wo:.1f}",
+                     "xt": f"{136 + wo + wl:.1f}", "n": o + l, "o": o, "l": l, "pct": f"{(o + l) / total:.0%}"})
+    return {"bars": bars, "total": total, "h": 16 + len(bars) * 26}
+
+
 # ---------------------------------------------------------------- 本期 3 個重點
 
 
@@ -1459,7 +1506,8 @@ def make_handler(app: App):
                                                   prev=dates[i + 1] if i + 1 < len(dates) else "",
                                                   next=dates[i - 1] if i > 0 else ""))
             if path == "/analysis":
-                return self._send(200, app.render("analysis.html", an=snap.analysis))
+                return self._send(200, app.render("analysis.html", an=snap.analysis, sc=chart_scatter(snap.rows),
+                                                  mkc=chart_makers(snap.rows), ch_w=CH_W, ch_h=CH_H, ch_pad=CH_PAD))
             if path == "/analysis/cross":
                 t = next((t for t in snap.analysis.get("cross_tables") or [] if t["title"] == q.get("t")), None)
                 if not t:

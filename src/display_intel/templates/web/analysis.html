@@ -1,7 +1,24 @@
 {% extends "base.html" %}{% block title %}分析・顯示器情報{% endblock %}{% block body %}
 <h1>分析</h1><p class="muted">全部由程式計算，不經 AI。口徑和週報一樣；樣本少的列看看就好（n 小於 20 灰字）。</p>
-<nav class="toc"><a href="#wow">週對週</a><a href="#tech">技術提及率</a><a href="#qt">季度趨勢</a><a href="#price">價格帶</a><a href="#bm">品牌×面板廠</a>
+<nav class="toc"><a href="#charts">圖表</a><a href="#wow">週對週</a><a href="#tech">技術提及率</a><a href="#qt">季度趨勢</a><a href="#price">價格帶</a><a href="#bm">品牌×面板廠</a>
 <a href="#cross">交叉分析</a><a href="#profile">綜合比較</a><a href="#median">尺寸×技術</a><a href="#rumor">傳聞追蹤</a><a href="#fill">規格最缺</a></nav>
+
+<h2 id="charts">亮度 × 色域（{{ sc.n }} 款）</h2>
+{% if sc.pts %}<div class="scroll"><svg class="chart" width="{{ ch_w }}" height="{{ ch_h }}" viewBox="0 0 {{ ch_w }} {{ ch_h }}" role="img" aria-label="SDR 亮度與 DCI-P3 散佈圖，OLED {{ sc.oled }} 款、LCD {{ sc.lcd }} 款">
+{% for t in sc.xt %}<line class="grid" x1="{{ t.x }}" x2="{{ t.x }}" y1="{{ ch_pad / 2 }}" y2="{{ ch_h - ch_pad }}"/><text class="ax" x="{{ t.x }}" y="{{ ch_h - ch_pad + 16 }}" text-anchor="middle">{{ t.v }}</text>{% endfor %}
+{% for t in sc.yt %}<line class="grid" x1="{{ ch_pad }}" x2="{{ ch_w - ch_pad / 2 }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="ax" x="{{ ch_pad - 6 }}" y="{{ t.y }}" text-anchor="end" dominant-baseline="middle">{{ t.v }}%</text>{% endfor %}
+<text class="ax" x="{{ ch_w / 2 }}" y="{{ ch_h - 6 }}" text-anchor="middle">SDR 亮度（nits）</text><text class="ax" x="12" y="{{ ch_pad / 2 - 6 }}">DCI-P3</text>
+{% for p in sc.pts %}<a href="/model?k={{ p.k|urlencode }}"><circle class="pt {{ p.c }}" cx="{{ p.x }}" cy="{{ p.y }}" r="4"><title>{{ p.title }}</title></circle></a>{% endfor %}
+</svg></div><p class="muted"><span class="key oled"></span> OLED {{ sc.oled }} 款　<span class="key lcd"></span> LCD {{ sc.lcd }} 款。點一下看機型；手指或滑鼠停在點上看名稱。數值是文章寫的，不是實測。</p>
+{% else %}<p class="muted">同時有 SDR 亮度和 DCI-P3 的機型不到 5 款。</p>{% endif %}
+
+<h2 id="makers">面板廠占比（已知面板廠 {{ mkc.total }} 款）</h2>
+{% if mkc.bars %}<div class="scroll"><svg class="chart" width="{{ ch_w }}" height="{{ mkc.h }}" viewBox="0 0 {{ ch_w }} {{ mkc.h }}" role="img" aria-label="面板廠機型數，前 {{ mkc.bars|length }} 家">
+{% for b in mkc.bars %}<text class="ax" x="124" y="{{ b.y + 11 }}" text-anchor="end">{{ b.mk }}</text>
+<rect class="oled" x="130" y="{{ b.y }}" width="{{ b.wo }}" height="16"><title>{{ b.mk }} OLED {{ b.o }} 款</title></rect>
+<rect class="lcd" x="{{ b.xl }}" y="{{ b.y }}" width="{{ b.wl }}" height="16"><title>{{ b.mk }} LCD {{ b.l }} 款</title></rect>
+<text class="ax" x="{{ b.xt }}" y="{{ b.y + 12 }}">{{ b.n }}（{{ b.pct }}）</text>{% endfor %}</svg></div>
+<p class="muted">只算文章或面板型號推得出面板廠的機型；不知道面板廠的不列。</p>{% endif %}
 
 <h2 id="wow">週對週（最近 7 天 vs 前 7 天）</h2>
 {% if an.wow %}<table class="data"><tr><th>指標</th><th>本週</th><th>上週</th><th>變化</th></tr>{% for w in an.wow %}
