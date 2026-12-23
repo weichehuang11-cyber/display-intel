@@ -478,3 +478,26 @@ def test_analysis_page_survives_cross_table_without_strength(site, monkeypatch):
     monkeypatch.setattr(web.analytics, "cross_tables", lambda cm: real(cm) + [{"title": "表面處理 × 面板廠", "base": 9, "insufficient": True}])
     app.rebuild()
     assert req(base + "/analysis", headers={"Cookie": c})[0] == 200
+
+
+def test_field_timeline_points_and_spark():
+    ev = [{"iso": "2026-12-02T00:00:00", "at": "2026-12-02 10:00", "raw": {"price": [1299, 1199], "panel_tech": ["IPS", "OLED"]}},
+          {"iso": "2026-12-01T00:00:00", "at": "2026-12-01 10:00", "raw": {"price": [1399, 1299]}},
+          {"iso": "2026-12-03T00:00:00", "at": "2026-12-03 10:00", "raw": {}}]
+    t = web.field_timeline(ev)
+    assert t[0]["f"] == "price"  # 價格排最前
+    assert [p["v"] for p in t[0]["points"]] == ["1399", "1299", "1199"] and t[0]["points"][0]["at"] == "之前"
+    assert t[0]["spark"] and t[0]["lo"] == "1199" and t[0]["hi"] == "1399"
+    tech = next(x for x in t if x["f"] == "panel_tech")
+    assert tech["spark"] == "" and [p["v"] for p in tech["points"]] == ["IPS", "OLED"]
+    assert web.field_timeline([]) == []
+
+
+def test_model_page_shows_timeline(site):
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    key = next(r["k"] for r in app.snap.rows if r["b"] == "Bolt")
+    app.snap.events[key] = [{"iso": "2026-12-01", "at": "2026-12-01 10:00", "kind": "規格更新", "sent": "", "changes": "SDR",
+                            "tag": "", "src": "", "url": "", "raw": {"sdr_nits": [300, 400]}}]
+    _, _, body = req(base + "/model?k=" + urllib.request.quote(key), headers={"Cookie": c})
+    assert "規格與價格時間軸" in body and "<polyline" in body and "style=" not in body.split("規格與價格時間軸")[1].split("歷次變更")[0]
