@@ -40,6 +40,34 @@ def model_norm(spec: PanelSpec) -> str:
     return _norm(model)
 
 
+# 12/20 那期（DI-027）：同一款螢幕因為料號字尾、括號、韓文名稱寫法不同而分成好幾筆
+_KO_WORDS = [("옴니북", "OmniBook"), ("젠북", "Zenbook"), ("비보북", "Vivobook"), ("갤럭시 북", "Galaxy Book"), ("갤럭시북", "Galaxy Book"),
+             ("그램", "gram"), ("에어", " Air"), ("프로", " Pro"), ("울트라", " Ultra"), ("플립", " Flip"), ("엘리트북", "EliteBook"),
+             ("스펙터", "Spectre"), ("파빌리온", "Pavilion"), ("씽크패드", "ThinkPad"), ("아이디어패드", "IdeaPad"), ("요가", "Yoga"),
+             ("레기온", "Legion"), ("로그", "ROG"), ("스위프트", "Swift"), ("아스파이어", "Aspire"), ("프레데터", "Predator")]
+# 料號字尾：Acer EXO14-72-N56U／SFA14-61M-A76Y（最後一段是處理器、記憶體配置）、HP 14-mh0276TU
+_SKU_TAILS = [re.compile(r"^(.*\b[a-z]{2,4}\d{2}-\d{2}[a-z]?)-[a-z0-9]{3,5}$", re.I),
+              re.compile(r"^(.*?\S)\s+\d{2}-[a-z]{2}\d{3,4}[a-z]{0,3}$", re.I)]
+
+
+def model_core(spec: PanelSpec) -> str:
+    """比對用的機型核心：括號裡的字留著（年份、世代 2026、M26、UX5406 有意義）、韓文系列名換成英文、去掉料號字尾。
+    只用來判斷兩筆是不是同一款（compatible），紀錄的 key 仍用 model_norm，舊連結不會變。"""
+    model = spec.model or ""
+    for ko, en in _KO_WORDS:
+        model = model.replace(ko, en)
+    model = re.sub(r"[（()）]", " ", model).strip()
+    brand = (spec.brand or "").strip()
+    if brand and model.lower().startswith(brand.lower()):
+        model = model[len(brand):].strip()
+    for pat in _SKU_TAILS:
+        m = pat.match(model)
+        if m:
+            model = m.group(1)
+            break
+    return _norm(model)
+
+
 def panel_key(spec: PanelSpec) -> str:
     """同品牌＋同機型＋同面板選項 = 同一筆紀錄。"""
     size = f"{spec.size_inch:g}" if spec.size_inch else "?"
@@ -63,7 +91,10 @@ def distinct_option(a: PanelSpec, b: PanelSpec) -> bool:
 
 def compatible(a: PanelSpec, b: PanelSpec) -> bool:
     """是否可能是同一款機型的同一種面板（缺少的欄位視為相容）。"""
-    if _norm(a.brand) != _norm(b.brand) or model_norm(a) != model_norm(b) or not model_norm(a):
+    if _norm(a.brand) != _norm(b.brand):
+        return False
+    same = (model_norm(a) and model_norm(a) == model_norm(b)) or (model_core(a) and model_core(a) == model_core(b))
+    if not same:
         return False
     fa, fb = tech_family(a.panel_tech), tech_family(b.panel_tech)
     return (_compat(None if fa == "?" else fa, None if fb == "?" else fb)
