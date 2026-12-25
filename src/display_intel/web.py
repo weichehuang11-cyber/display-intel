@@ -38,23 +38,25 @@ from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import analytics, archive, corrections, report
+from . import analytics, archive, corrections, report, signals
 from .config import ROOT
 from .db import DB
 from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.8.0"
+WEB_VERSION = "1.9.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
-NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/search", "label": "查找"},
+NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"}, {"href": "/search", "label": "查找"},
             {"href": "/analysis", "label": "分析"}, {"href": "/unseen", "label": "沒看過的"}]
 NAV_MORE = [{"href": "/issues", "label": "歷期週報"}, {"href": "/rank", "label": "排行榜"},
             {"href": "/compare", "label": "並排比較"}, {"href": "/corrections", "label": "更正"},
             {"href": "/howto", "label": "怎麼用"}, {"href": "/status", "label": "狀態與更新"}]
-NAV_TABS = [{"href": "/", "short": "重點", "icon": "★"}, {"href": "/search", "short": "查找", "icon": "⌕"},
-            {"href": "/analysis", "short": "分析", "icon": "▤"}, {"href": "/unseen", "short": "沒看過", "icon": "●"}]
+NAV_TABS = [{"href": "/", "short": "重點", "icon": "★"}, {"href": "/signals", "short": "訊號", "icon": "◆"},
+            {"href": "/search", "short": "查找", "icon": "⌕"}, {"href": "/unseen", "short": "沒看過", "icon": "●"}]
+# 手機「更多」＝桌機「更多」加上沒有放進分頁列的主要頁面
+NAV_TAB_MORE = [n for n in NAV_MAIN if n["href"] not in {t["href"] for t in NAV_TABS}] + NAV_MORE
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
@@ -639,6 +641,7 @@ class Snapshot:
     data_at: str
     last_run: dict
     overlay: dict = field(default_factory=dict)
+    market: list = field(default_factory=list)
 
 
 def pending_items(state: State, repo_corrections: Path) -> tuple[list[dict], set[str]]:
@@ -716,6 +719,7 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
                 search.append({"d": d, "k": "產業", "n": r["title"][:80], "s": r["note"][:100], "t": r["title"] + " " + r["note"]})
         an = compute_analysis(db, recs, cfg, now)
         sig = build_signals(recs, an, now)
+        market = signals.build(db, by_key, now)
         run = db.conn.execute("SELECT stage, finished, stats FROM runs ORDER BY id DESC LIMIT 1").fetchone()
         last_run = {"stage": run["stage"], "finished": tw(run["finished"])} if run else {}
     finally:
@@ -723,7 +727,7 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
     code, data_at = _git(settings.repo_dir, "log", "-1", "--format=%cI", "--", "data/intel.sqlite", timeout=20) \
         if (settings.repo_dir / ".git").exists() else (1, "")
     return Snapshot(built=now, records=by_key, rows=rows, base_updated=base, events=events, issues=issues,
-                    issue_by_date=issue_by_date, issue_search=search, analysis=an, signals=sig,
+                    issue_by_date=issue_by_date, issue_search=search, analysis=an, signals=sig, market=market,
                     commit=git_head(settings.repo_dir) if (settings.repo_dir / ".git").exists() else "",
                     data_at=tw(data_at) if code == 0 else "", last_run=last_run,
                     overlay={"changed": stats.get("changed", 0), "pending": len(extra), "errors": stats.get("errors", []),
@@ -1246,7 +1250,7 @@ class App:
         sync = self.state.sync_info()
         html = self.env.get_template(name).render(snap=snap, unseen_count=un["count"], sync=sync, settings=self.settings,
                                                   sync_at=tw(sync.get("at")), nav_main=NAV_MAIN, nav_more=NAV_MORE,
-                                                  nav_tabs=NAV_TABS, **ctx)
+                                                  nav_tabs=NAV_TABS, nav_tab_more=NAV_TAB_MORE, **ctx)
         return html.encode("utf-8")
 
 
@@ -1467,7 +1471,15 @@ def make_handler(app: App):
                 return self._send(200, app.render("home.html", un=un, latest=latest,
                                                   watched=watch_items(snap, app.state.watches()),
                                                   top3=issue_top3(snap, latest["date"]) if latest else [],
-                                                  latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"]))
+                                                  latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"],
+                                                  new_signals=signals.recent_count(snap.market, 7),
+                                                  market_top=sorted([s for s in snap.market if s["age"] <= 7 and s["cat"] != "panel"],
+                                                                    key=lambda s: (s["conf"] > "B", -s["id"]))[:5]))
+            if path == "/signals":
+                r = signals.query(snap.market, q)
+                return self._send(200, app.render("signals.html", r=r, shown=r["items"][:300], cats=signals.CATS,
+                                                  tags=signals.TAGS, tag_label=signals.TAG_LABEL,
+                                                  conf_label=signals.CONF_LABEL, cat_tag=signals.CAT_TAG))
             if path == "/howto":
                 return self._send(200, app.render("howto.html"))
             if path == "/search":

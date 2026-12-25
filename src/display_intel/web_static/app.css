@@ -112,3 +112,13 @@ ol.howto{padding-left:0}ol.howto li{line-height:1.6}
  .cmpbar{bottom:calc(72px + env(safe-area-inset-bottom))}.toast{bottom:calc(72px + env(safe-area-inset-bottom))}
  .home-side h2:first-of-type{margin-top:1.4em}
 }
+
+/* 市場訊號（PR-B）：新鮮度、可信度徽章；顏色低彩度 */
+.sighead{display:flex;flex-wrap:wrap;gap:4px 0;align-items:center;margin-bottom:2px}
+.tag.fresh.f0{background:rgba(220,38,38,.14)}.tag.fresh.f3{background:rgba(217,119,6,.15)}.tag.fresh.f7{background:rgba(11,107,203,.12)}
+.tag.fresh.f14,.tag.fresh.fold{background:rgba(100,116,139,.14)}
+.tag.conf.cA{background:rgba(21,128,61,.16)}.tag.conf.cB{background:rgba(21,128,61,.09)}.tag.conf.cD{background:rgba(180,83,9,.15)}
+.tag.tg{background:transparent;border:1px solid var(--line)}
+.list.sigs li.fold{opacity:.85}.muted.small{font-size:.8rem}
+.sigf label{white-space:nowrap}
+@media (max-width:640px){.sigf label{white-space:normal;flex:1 1 45%}.sigf select{width:100%}.list.sigs li.sig .tag{display:inline-block;margin:0 4px 3px 0}}

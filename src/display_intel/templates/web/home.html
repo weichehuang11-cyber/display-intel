@@ -11,6 +11,9 @@
 {% if w.missing %}<span class="muted">{{ w.name }}：找不到了（可能被合併或排除）</span>{% else %}<a href="/model?k={{ w.cur|urlencode }}">{{ w.name }}</a>
 {% if w.changes %}<span class="tag new">有變動 {{ w.changes|length }}</span><div class="muted">{% for c in w.changes[:4] %}{{ c.label }}：{{ c.old or "—" }} → {{ c.new or "—" }}{% if not loop.last %}；{% endif %}{% endfor %}{% if w.changes|length > 4 %}…{% endif %}</div>
 {% else %}<span class="muted">{{ w.row.sz|num }}{% if w.row.sz %}"{% endif %} {{ w.row.t }} {{ w.row.r }}・沒有新變動</span>{% endif %}{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if market_top %}<h2>最新市場訊號<span class="muted small-note">近 7 天 A、B 等級優先</span></h2><ul class="list">{% for s in market_top %}
+<li class="sig"><span class="tag fresh {{ s.fresh_c }}">{{ s.fresh }}</span><span class="tag">{{ s.cat_label }}</span>{% if s.link %}<a href="{{ s.link }}">{{ s.title }}</a>{% else %}{{ s.title }}{% endif %}<div class="muted">{{ s.summary }}</div></li>{% endfor %}</ul>
+<p><a class="more-link" href="/signals?days=7">看全部市場訊號</a></p>{% endif %}
 {% if un.signals %}<h2>你還沒看過的趨勢</h2><ul class="list">{% for g in un.signals[:4] %}
 <li class="sig"><span class="tag">{{ g.kind }}</span><a href="{{ g.link }}">{{ g.title }}</a><div class="muted">{{ g.detail }}</div></li>{% endfor %}</ul>
 {% if un.signals|length > 4 %}<p><a class="more-link" href="/unseen">全部 {{ un.signals|length }} 則</a></p>{% endif %}{% endif %}
@@ -21,7 +24,7 @@
 <aside class="home-side">
 <section class="cards4">
 <a class="stat" href="/unseen"><b>{{ un.count }}</b><span>沒看過的</span></a>
-<a class="stat" href="/search"><b>{{ snap.rows|length }}</b><span>機型</span></a>
+<a class="stat" href="/signals?days=7"><b>{{ new_signals }}</b><span>近 7 天訊號</span></a>
 <a class="stat" href="/issues"><b>{{ snap.issues|length }}</b><span>期週報</span></a>
 <a class="stat" href="/corrections"><b>{{ snap.overlay.pending }}</b><span>待送更正</span></a></section>
 <h2>查找</h2><form action="/search" method="get" class="row"><input type="search" name="q" placeholder="例如 ASUS OLED 120" aria-label="查找"><button>查</button></form>

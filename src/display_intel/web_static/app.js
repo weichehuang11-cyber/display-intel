@@ -34,7 +34,7 @@ cmpShow();
 
 // ---------- Ctrl+K 指令面板 ----------
 // 任何一頁按 Ctrl+K／⌘K 或右上角「⌕」：打字找頁面、機型（品牌、機型、尺寸、技術）、期數（日期），Enter 打開。
-var PAGES=[['本週重點（首頁）','/'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
+var PAGES=[['本週重點（首頁）','/'],['市場訊號','/signals'],['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
 var pal=null,palData=null,palSel=0,palHits=[];
 function palLoad(){if(palData)return Promise.resolve(palData);
   return fetch('/api/palette',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){palData=j;return j})}
@@ -215,3 +215,19 @@ var up=$('#update');
 if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m.textContent='更新中，最多幾分鐘…';
   post('/api/update',{}).then(function(j){m.textContent=j.message||j.error;up.disabled=false}).catch(function(){m.textContent='網頁正在重開，請過 30 秒重新整理';up.disabled=false})});
 })();
+
+// 市場訊號：條件改了就送出；存下的條件只記在這台裝置
+(function(){var f=document.getElementById('sigform');if(!f)return;
+  Array.prototype.forEach.call(f.querySelectorAll('select'),function(s){s.addEventListener('change',function(){f.submit()})});
+  var K='di-sig-saved';
+  function get(){try{var v=JSON.parse(localStorage.getItem(K)||'[]');return Array.isArray(v)?v.filter(function(s){return s&&typeof s.n==='string'&&typeof s.q==='string'&&s.q.charAt(0)==='?'}).slice(0,30):[]}catch(e){return []}}
+  function set(v){try{localStorage.setItem(K,JSON.stringify(v.slice(0,30)))}catch(e){}show()}
+  function show(){var box=document.getElementById('sigsaved'),v=get();box.textContent='';box.hidden=!v.length;if(!v.length)return;
+    var lab=document.createElement('span');lab.className='muted';lab.textContent='存下的條件：';box.appendChild(lab);
+    v.forEach(function(s,i){var a=document.createElement('a');a.href='/signals'+s.q;a.textContent=s.n;box.appendChild(a);
+      var x=document.createElement('button');x.type='button';x.className='small';x.textContent='×';x.setAttribute('aria-label','刪除 '+s.n);
+      x.addEventListener('click',function(){var w=get();w.splice(i,1);set(w)});box.appendChild(x)})}
+  document.getElementById('sigsave').addEventListener('click',function(){var q=location.search;if(!q){window.alert('先選條件再存');return}
+    var n=window.prompt('這組條件叫什麼？','我的訊號');if(!n)return;n=n.trim().slice(0,30);if(!n)return;
+    var v=get().filter(function(s){return s.n!==n});v.unshift({n:n,q:q});set(v)});
+  show()})();

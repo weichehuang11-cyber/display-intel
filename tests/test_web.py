@@ -558,3 +558,39 @@ def test_redesign_nav_desktop_and_mobile_layouts(site):
     assert "每天早上 2 分鐘" in howto and "每週 15 分鐘" in howto
     _, _, js = req(base + "/static/app.js")
     assert "'/howto'" in js and "details.more[open]" in js
+
+
+def test_market_signals_page_filters_and_badges(site):
+    """PR-B：/signals 列出面板廠、平台、產業與競品訊號，可依期間、類別、標籤、可信度、供應商、關鍵字篩選；名稱一律轉義。"""
+    _, base, _ = site
+    c = login(base, "correct%20horse")
+    code, _, page = req(base + "/signals?days=0", headers={"Cookie": c})
+    assert code == 200 and "市場訊號" in page and 'id="sigform"' in page and "style=" not in page.split("<main")[-1]
+    assert 'class="tag conf c' in page and 'class="tag fresh' in page
+    for qs in ["?cat=fab", "?cat=panel&days=7", "?conf=AB", "?tag=Panel", "?sup=BOE", "?q=%3Cx%3E", "?days=abc&cat=zzz&conf=<>"]:
+        code, _, body = req(base + "/signals" + qs, headers={"Cookie": c})
+        assert code == 200 and "<x>" not in body, qs
+    _, _, home = req(base + "/", headers={"Cookie": c})
+    assert "近 7 天訊號" in home and 'href="/signals"' in home
+
+
+def test_signals_rules():
+    from datetime import datetime, timedelta, timezone
+    from display_intel import signals
+    now = datetime(2026, 12, 25, 6, 0, tzinfo=timezone.utc)
+    assert signals.tags_for("fab", "BOE B16 8.6 代 OLED 量產") == ["SupplyChain", "Panel"]
+    assert signals.tags_for("industry", "") == ["Standard-Event"]
+    assert signals.tags_for("x", "nothing here") == ["其他"]
+    assert "Optical" in signals.tags_for("panel", "低反射 privacy 防窺") and "IC" in signals.tags_for("platform", "eDP 1.5 Panel Replay")
+    assert signals.freshness(now - timedelta(hours=1), now)[0] == "今天"
+    assert signals.freshness(now - timedelta(days=2), now)[0] == "3 天內"
+    assert signals.freshness(now - timedelta(days=6), now)[0] == "本週"
+    assert signals.freshness(now - timedelta(days=20), now)[0] == "較舊"
+    items = [{"id": 1, "age": 2, "cat": "fab", "tags": ["SupplyChain"], "conf": "A", "supplier": "BOE", "x": "boe oled"},
+             {"id": 2, "age": 40, "cat": "panel", "tags": ["Competitor-Product"], "conf": "D", "supplier": "", "x": "asus"}]
+    assert signals.query(items, {})["total"] == 1  # 預設近 30 天
+    assert signals.query(items, {"days": "0"})["total"] == 2
+    assert signals.query(items, {"days": "0", "conf": "AB"})["total"] == 1
+    assert signals.query(items, {"days": "0", "sup": "boe", "q": "OLED"})["total"] == 1
+    assert signals.query(items, {"days": "99", "cat": "nope"})["args"] == {"cat": "", "conf": "", "tag": "", "days": 30, "sup": "", "q": ""}
+    assert signals.recent_count(items, 7) == 1
