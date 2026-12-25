@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block title %}市場訊號・顯示器情報{% endblock %}{% block body %}
+<h1>市場訊號<span class="muted small-note">面板、IC、光學、機構、供應鏈、競品、標準；依蒐集時間新到舊</span></h1>
+<form method="get" action="/signals" class="filters sigf" id="sigform">
+<input type="search" name="q" id="sq" value="{{ r.args.q }}" placeholder="關鍵字，例如 Tandem、BOE、120Hz" aria-label="關鍵字">
+<label>期間 <select name="days">{% for d in [7, 30, 90, 0] %}<option value="{{ d }}"{% if r.args.days == d %} selected{% endif %}>{{ "不限" if d == 0 else "近 %d 天" % d }}</option>{% endfor %}</select></label>
+<label>類別 <select name="cat"><option value="">全部</option>{% for k, v in cats.items() %}<option value="{{ k }}"{% if r.args.cat == k %} selected{% endif %}>{{ v }}（{{ r.counts.cat.get(k, 0) }}）</option>{% endfor %}</select></label>
+<label>標籤 <select name="tag"><option value="">全部</option>{% for t in tags %}<option value="{{ t }}"{% if r.args.tag == t %} selected{% endif %}>{{ tag_label[t] }}（{{ r.counts.tag.get(t, 0) }}）</option>{% endfor %}</select></label>
+<label>可信度 <select name="conf"><option value="">全部</option>{% for k, v in conf_label.items() %}<option value="{{ k }}"{% if r.args.conf == k %} selected{% endif %}>{{ v }}（{{ r.counts.conf.get(k, 0) }}）</option>{% endfor %}
+<option value="AB"{% if r.args.conf == "AB" %} selected{% endif %}>只看 A、B</option></select></label>
+<label>供應商 <select name="sup"><option value="">全部</option>{% for s in r.suppliers %}<option{% if r.args.sup == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+<button>篩選</button><button type="button" class="small" id="sigsave">存這組條件</button></form>
+<div id="sigsaved" class="saved" hidden></div>
+<p class="muted">共 {{ r.total }} 則{% if r.total > shown|length %}，先列最新 {{ shown|length }} 則（再縮小條件可看更早的）{% endif %}。標籤是關鍵字分堆，不是判斷；可信度沿用資料庫：A 官方、B 實測評測、C 媒體轉述、D 傳聞。</p>
+<ul class="list sigs">{% for s in shown %}<li class="sig {{ s.fresh_c }}">
+<div class="sighead"><span class="tag fresh {{ s.fresh_c }}">{{ s.fresh }}</span><span class="tag conf c{{ s.conf }}">{{ conf_label[s.conf] }}</span><span class="tag">{{ s.cat_label }}</span>{% for t in s.tags %}{% if t != cat_tag.get(s.cat) %}<span class="tag tg">{{ tag_label[t] }}</span>{% endif %}{% endfor %}<span class="muted">{{ s.date }}</span></div>
+{% if s.link %}<a href="{{ s.link }}">{{ s.title }}</a>{% else %}<b>{{ s.title }}</b>{% endif %}
+{% if s.summary %}<div class="muted">{{ s.summary }}</div>{% endif %}
+<div class="muted small">{% if s.supplier %}<a href="/signals?days={{ r.args.days }}&amp;sup={{ s.supplier|urlencode }}">{{ s.supplier }}</a>・{% endif %}{% if s.url %}<a href="{{ s.url }}" rel="noopener noreferrer nofollow" target="_blank">{{ s.src or "出處" }}</a>{% else %}{{ s.src }}{% endif %}</div></li>
+{% else %}<li>這組條件沒有訊號，可以放寬期間或類別。</li>{% endfor %}</ul>
+{% endblock %}
