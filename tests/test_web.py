@@ -624,3 +624,50 @@ def test_strategy_page_and_rules(site, tmp_path):
     from pathlib import Path
     real = strategy.load_tradeoff(Path(__file__).resolve().parents[1] / "config" / "tradeoff.yaml")
     assert real["error"] is False and real["rows"] == []  # 草稿：沒有出處就不放
+
+
+def test_innovation_room_store_pages_and_privacy(site):
+    """PR-D：發想室卡片只存在 web-state（不進資料庫）；存、封存、匯入、匯出；出處只收站內路徑或 https；寫入前備份，留 20 份。"""
+    from display_intel import innovation
+    app, base, tmp = site
+    c = login(base, "correct%20horse")
+    code, j = api(base, "/api/innovation/save", c, {"title": "低反射 <x> OLED 給會議室", "pains": "反光\n反光\n開會看不清楚",
+                                                    "enablers": ["CoE", "低反射膜"], "stage": "評估中", "feasibility": "中",
+                                                    "sources": ["javascript:alert(1)", "/model?k=a", "http://x.com", "https://ok.org/a"],
+                                                    "tags": ["會議"], "rfi": "反射率多少？"})
+    assert code == 200 and j["ok"]
+    cid = j["id"]
+    card = app.inno.get(cid)
+    assert card["pains"] == ["反光", "開會看不清楚"] and card["sources"] == ["/model?k=a", "https://ok.org/a"] and card["stage"] == "評估中"
+    assert (tmp / "state" / "innovations.json").exists() and oct((tmp / "state" / "innovations.json").stat().st_mode)[-3:] == "600"
+    import sqlite3
+    db = sqlite3.connect(tmp / "intel.sqlite")
+    assert "低反射" not in json.dumps(db.execute("SELECT * FROM events").fetchall(), ensure_ascii=False)  # 不進資料庫
+    _, _, page = req(base + "/innovation", headers={"Cookie": c})
+    assert "低反射 &lt;x&gt; OLED" in page and "<x>" not in page and "痛點 × 使能技術" in page and "style=" not in page.split("<main")[-1]
+    assert api(base, "/api/innovation/save", c, {"title": ""})[0] == 400
+    assert api(base, "/api/innovation/save", c, {"id": "nope", "title": "x"})[0] == 400
+    code, j = api(base, "/api/innovation/archive", c, {"id": cid, "on": True})
+    assert code == 200 and j["archived"] and cid not in req(base + "/innovation", headers={"Cookie": c})[2]
+    assert cid in req(base + "/innovation?arch=1", headers={"Cookie": c})[2]
+    code, h, body = req(base + "/innovation/export.csv", headers={"Cookie": c})
+    assert code == 200 and "attachment" in h["Content-Disposition"] and "低反射" in body
+    code, _, body = req(base + "/innovation/export.json", headers={"Cookie": c})
+    exported = json.loads(body)
+    code, j = api(base, "/api/innovation/import", c, {"cards": exported})
+    assert code == 200 and j["replaced"] == 1 and j["added"] == 0
+    assert api(base, "/api/innovation/import", c, {"cards": "nope"})[0] == 400
+    code, _, body = req(base + "/innovation/new?from=javascript%3Aalert(1)&t=%3Cb%3E", headers={"Cookie": c})
+    assert code == 200 and "javascript:" not in body and "<b>" not in body.split("<main")[-1]
+    code, _, body = req(base + "/innovation/new?from=%2Fmodel%3Fk%3Da", headers={"Cookie": c})
+    assert "/model?k=a" in body
+    assert req(base + "/innovation/edit?id=zzz", headers={"Cookie": c})[0] == 404
+    # 沒登入、沒有 X-DI 都不能寫
+    assert req(base + "/api/innovation/save", data=b'{"title":"x"}', headers={"Content-Type": "application/json", "X-DI": "1",
+                                                                         "Origin": base})[0] == 401
+    for _ in range(25):
+        app.inno.save({"title": "n"})
+    assert len(list((tmp / "state" / "innovations-backup").glob("innovations-*.json"))) == innovation.KEEP_BACKUPS
+    assert innovation.to_csv([innovation.clean({"title": "=cmd()"})]).splitlines()[1].startswith("'=cmd()")
+    m = innovation.matrix([{"pains": ["a"], "enablers": ["x", "y"]}, {"pains": ["a"], "enablers": ["x"]}])
+    assert m["cells"]["a"] == {"x": 2, "y": 1}

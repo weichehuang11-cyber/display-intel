@@ -34,7 +34,7 @@ cmpShow();
 
 // ---------- Ctrl+K 指令面板 ----------
 // 任何一頁按 Ctrl+K／⌘K 或右上角「⌕」：打字找頁面、機型（品牌、機型、尺寸、技術）、期數（日期），Enter 打開。
-var PAGES=[['本週重點（首頁）','/'],['市場訊號','/signals'],['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['策略分析','/strategy'],['趨勢雷達','/strategy#radar'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
+var PAGES=[['本週重點（首頁）','/'],['市場訊號','/signals'],['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['策略分析','/strategy'],['發想室','/innovation'],['新增點子','/innovation/new'],['趨勢雷達','/strategy#radar'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
 var pal=null,palData=null,palSel=0,palHits=[];
 function palLoad(){if(palData)return Promise.resolve(palData);
   return fetch('/api/palette',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){palData=j;return j})}
@@ -231,3 +231,22 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
     var n=window.prompt('這組條件叫什麼？','我的訊號');if(!n)return;n=n.trim().slice(0,30);if(!n)return;
     var v=get().filter(function(s){return s.n!==n});v.unshift({n:n,q:q});set(v)});
   show()})();
+
+// 發想室：存卡片、封存／還原、匯入（資料只送到這台 NAS）
+(function(){var f=document.getElementById('innoform');
+  if(f)f.addEventListener('submit',function(e){e.preventDefault();var d={id:f.getAttribute('data-id')||''};
+    Array.prototype.forEach.call(f.elements,function(x){if(x.name)d[x.name]=x.value});
+    d.tags=(d.tags||'').split(/[,，、]/).map(function(s){return s.trim()}).filter(Boolean);
+    post('/api/innovation/save',d).then(function(r){return r.json()}).then(function(j){
+      if(j.ok)location.href='/innovation#c-'+j.id;else window.alert(j.error||'沒有存成功')}).catch(function(){window.alert('沒有存成功，請再試一次')})});
+  Array.prototype.forEach.call(document.querySelectorAll('button.innoarch'),function(b){b.addEventListener('click',function(){
+    post('/api/innovation/archive',{id:b.getAttribute('data-id'),on:b.getAttribute('data-on')==='1'}).then(function(r){return r.json()}).then(function(j){
+      if(j.ok)location.reload();else window.alert(j.error||'沒有成功')})})});
+  var imp=document.getElementById('innoimport');
+  if(imp)imp.addEventListener('change',function(){var file=imp.files&&imp.files[0];if(!file)return;
+    if(file.size>2e6){window.alert('檔案太大（上限 2 MB）');return}
+    file.text().then(function(t){var j;try{j=JSON.parse(t)}catch(e){window.alert('不是 JSON 檔');return}
+      if(!window.confirm('匯入後同 id 的卡片會被覆蓋（匯入前會先備份），要繼續嗎？'))return;
+      post('/api/innovation/import',{cards:j}).then(function(r){return r.json()}).then(function(r){
+        if(r.ok){window.alert('新增 '+r.added+'、覆蓋 '+r.replaced+'、略過 '+r.skipped);location.reload()}else window.alert(r.error||'匯入失敗')})})});
+})();

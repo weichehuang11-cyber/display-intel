@@ -15,6 +15,6 @@
 <div class="sighead"><span class="tag fresh {{ s.fresh_c }}">{{ s.fresh }}</span><span class="tag conf c{{ s.conf }}">{{ conf_label[s.conf] }}</span><span class="tag">{{ s.cat_label }}</span>{% for t in s.tags %}{% if t != cat_tag.get(s.cat) %}<span class="tag tg">{{ tag_label[t] }}</span>{% endif %}{% endfor %}<span class="muted">{{ s.date }}</span></div>
 {% if s.link %}<a href="{{ s.link }}">{{ s.title }}</a>{% else %}<b>{{ s.title }}</b>{% endif %}
 {% if s.summary %}<div class="muted">{{ s.summary }}</div>{% endif %}
-<div class="muted small">{% if s.supplier %}<a href="/signals?days={{ r.args.days }}&amp;sup={{ s.supplier|urlencode }}">{{ s.supplier }}</a>・{% endif %}{% if s.url %}<a href="{{ s.url }}" rel="noopener noreferrer nofollow" target="_blank">{{ s.src or "出處" }}</a>{% else %}{{ s.src }}{% endif %}</div></li>
+<div class="muted small">{% if s.supplier %}<a href="/signals?days={{ r.args.days }}&amp;sup={{ s.supplier|urlencode }}">{{ s.supplier }}</a>・{% endif %}{% if s.url %}<a href="{{ s.url }}" rel="noopener noreferrer nofollow" target="_blank">{{ s.src or "出處" }}</a>{% else %}{{ s.src }}{% endif %}・<a href="/innovation/new?from={{ (s.url or s.link or "/signals")|urlencode }}&amp;t={{ s.title|urlencode }}">記到發想室</a></div></li>
 {% else %}<li>這組條件沒有訊號，可以放寬期間或類別。</li>{% endfor %}</ul>
 {% endblock %}

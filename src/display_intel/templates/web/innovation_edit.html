@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}{{ "編輯" if c.id else "新增" }}點子・顯示器情報{% endblock %}{% block body %}
+<h1>{{ "編輯點子" if c.id else "新增點子" }}</h1>
+<form id="innoform" class="fix inno" data-id="{{ c.id or "" }}">
+<label>標題（必填）<input name="title" value="{{ c.title }}" maxlength="120" required></label>
+<div class="grid"><label>階段<select name="stage">{% for s in stages %}<option{% if c.stage == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+<label>可行性<select name="feasibility">{% for f in feas %}<option value="{{ f }}"{% if c.feasibility == f %} selected{% endif %}>{{ f or "還不知道" }}</option>{% endfor %}</select></label>
+<label>標籤（用逗號分開）<input name="tags" value="{{ c.tags|join(", ") }}"></label></div>
+<label>痛點（一行一個）<textarea name="pains" rows="3">{{ c.pains|join("\n") }}</textarea></label>
+<label>使能技術（一行一個，例如 Tandem OLED、LTPO、eDP 1.5）<textarea name="enablers" rows="3">{{ c.enablers|join("\n") }}</textarea></label>
+<label>假設（如果……就會……）<textarea name="hypothesis" rows="3" maxlength="1500">{{ c.hypothesis }}</textarea></label>
+<label>RFI 問題（一行一個，要問供應商的）<textarea name="rfi" rows="3">{{ c.rfi|join("\n") }}</textarea></label>
+<label>出處（一行一個：站內頁面或 https 網址）<textarea name="sources" rows="2">{{ c.sources|join("\n") }}</textarea></label>
+<label>筆記<textarea name="notes" rows="4" maxlength="3000">{{ c.notes }}</textarea></label>
+<p class="muted">只寫公開資訊：不要放公司內部代號、NDA 資料、未發表規格或內部報價。</p>
+<p class="row"><button>存下來</button><a href="/innovation">取消</a></p></form>
+{% endblock %}
