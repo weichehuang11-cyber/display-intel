@@ -38,17 +38,18 @@ from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import analytics, archive, corrections, report, signals
+from . import analytics, archive, corrections, report, signals, strategy
 from .config import ROOT
 from .db import DB
 from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.9.0"
+WEB_VERSION = "1.10.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
-NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"}, {"href": "/search", "label": "查找"},
+NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
+            {"href": "/strategy", "label": "策略分析"}, {"href": "/search", "label": "查找"},
             {"href": "/analysis", "label": "分析"}, {"href": "/unseen", "label": "沒看過的"}]
 NAV_MORE = [{"href": "/issues", "label": "歷期週報"}, {"href": "/rank", "label": "排行榜"},
             {"href": "/compare", "label": "並排比較"}, {"href": "/corrections", "label": "更正"},
@@ -1480,6 +1481,9 @@ def make_handler(app: App):
                 return self._send(200, app.render("signals.html", r=r, shown=r["items"][:300], cats=signals.CATS,
                                                   tags=signals.TAGS, tag_label=signals.TAG_LABEL,
                                                   conf_label=signals.CONF_LABEL, cat_tag=signals.CAT_TAG))
+            if path == "/strategy":
+                trade = strategy.load_tradeoff(app.settings.repo_dir / "config" / "tradeoff.yaml")
+                return self._send(200, app.render("strategy.html", st=strategy.build(snap.market, trade)))
             if path == "/howto":
                 return self._send(200, app.render("howto.html"))
             if path == "/search":

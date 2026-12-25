@@ -89,7 +89,7 @@ def build(db, by_key: dict, now: datetime) -> list[dict]:
         at = _at(e["created_at"])
         if not at:
             continue
-        cat, link, supplier = e["category"], "", ""
+        cat, link, supplier, brand, bm, fst = e["category"], "", "", "", "", ""
         if cat == "panel":
             if p.get("tag") == "backfill":
                 continue
@@ -98,6 +98,7 @@ def build(db, by_key: dict, now: datetime) -> list[dict]:
                 continue
             s = rec.spec
             name = f"{s.brand or ''} {s.model or ''}".strip()
+            brand, bm = s.brand or "", rec.key
             kind = archive.KIND_LABEL.get(e["kind"], e["kind"])
             title = f"{kind}：{name}"
             changes = p.get("changes") or {}
@@ -138,7 +139,8 @@ def build(db, by_key: dict, now: datetime) -> list[dict]:
                     "tags": tags_for(cat, text), "title": title[:160], "summary": summary[:300],
                     "conf": conf if conf in CONF_LABEL else "C", "supplier": supplier,
                     "fresh": fr, "fresh_c": fc, "src": e["source_name"] or "", "url": archive.safe_url(e["source_url"]),
-                    "link": link, "x": " ".join([title, summary, supplier, e["source_name"] or ""]).lower()})
+                    "link": link, "brand": brand, "brand_model": bm, "fab_status": fst,
+                    "x": " ".join([text, supplier, e["source_name"] or ""]).lower()})
     return out
 
 

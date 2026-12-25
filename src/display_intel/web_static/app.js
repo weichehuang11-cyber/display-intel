@@ -34,7 +34,7 @@ cmpShow();
 
 // ---------- Ctrl+K 指令面板 ----------
 // 任何一頁按 Ctrl+K／⌘K 或右上角「⌕」：打字找頁面、機型（品牌、機型、尺寸、技術）、期數（日期），Enter 打開。
-var PAGES=[['本週重點（首頁）','/'],['市場訊號','/signals'],['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
+var PAGES=[['本週重點（首頁）','/'],['市場訊號','/signals'],['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['策略分析','/strategy'],['趨勢雷達','/strategy#radar'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
 var pal=null,palData=null,palSel=0,palHits=[];
 function palLoad(){if(palData)return Promise.resolve(palData);
   return fetch('/api/palette',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){palData=j;return j})}

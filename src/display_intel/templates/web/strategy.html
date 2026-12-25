@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% block title %}策略分析・顯示器情報{% endblock %}{% block body %}
+<h1>策略分析<span class="muted small-note">從市場訊號用固定規則算出；「影響」與「建議」是推論，待你判斷</span></h1>
+<nav class="toc" aria-label="這一頁"><a href="#sowhat">So What</a><a href="#radar">趨勢雷達</a><a href="#tradeoff">取捨矩陣</a><a href="#supply">供應商動態</a><a href="#more">更多分析</a></nav>
+<h2 id="sowhat">So What：訊號 → 影響 → 建議動作</h2>
+{% if st.so_what %}<ol class="list sowhat">{% for w in st.so_what %}<li>
+<div><span class="tag ok">訊號</span>{{ w.signal }}{% if w.url %} <a href="{{ w.url }}" rel="noopener noreferrer nofollow" target="_blank">{{ w.src or "出處" }}</a>{% endif %}</div>
+<div><span class="tag">影響</span>{{ w.impact }}</div>
+<div><span class="tag">建議</span>{{ w.action }} <a href="{{ w.more }}">看相關訊號</a></div></li>{% endfor %}</ol>
+{% else %}<p class="muted">近 30 天沒有足夠的訊號可以整理。</p>{% endif %}
+<h2 id="radar">趨勢雷達<span class="muted small-note">近 90 天提到的則數；階段是依證據種類推的</span></h2>
+<div class="scroll"><table class="data radar"><tr><th>技術</th><th>7 天</th><th>30 天</th><th>前 30 天</th><th>90 天</th><th>品牌</th><th>第一次看到</th><th>階段（推論）</th></tr>
+{% for r in st.radar %}<tr{% if not r.d90 %} class="dim"{% endif %}><td><a href="/signals?days=90&amp;q={{ r.q|urlencode }}">{{ r.name }}</a></td>
+<td>{{ r.d7 }}</td><td>{% if r.d30 > r.prev30 %}<b>{{ r.d30 }}</b> ↑{% else %}{{ r.d30 }}{% endif %}</td><td>{{ r.prev30 }}</td><td>{{ r.d90 }}</td>
+<td>{{ r.brands|join("、") or "—" }}{% if r.more_brands %} 等 {{ r.brands|length + r.more_brands }} 個{% endif %}</td><td>{{ r.first or "—" }}</td><td>{{ r.stage }}</td></tr>{% endfor %}</table></div>
+<p class="muted">階段：有面板廠量產消息＝量產；3 款以上機型＝已有機種；1～2 款＝少數機種；只有平台或產業消息＝發表／早期。關鍵字比對，可能漏算或多算。</p>
+<h2 id="tradeoff">取捨矩陣（草稿）</h2>
+{% if st.tradeoff.rows %}<div class="scroll"><table class="data"><tr><th>技術</th>{% for a in st.tradeoff.axes %}<th>{{ a }}</th>{% endfor %}<th>狀態</th><th>出處</th></tr>
+{% for r in st.tradeoff.rows %}<tr><td>{{ r.tech }}</td>{% for a in st.tradeoff.axes %}<td>{{ r.cells[a] }}</td>{% endfor %}<td>{{ r.status }}</td>
+<td>{% for u in r.sources %}<a href="{{ u }}" rel="noopener noreferrer nofollow" target="_blank">出處 {{ loop.index }}</a> {% endfor %}</td></tr>{% endfor %}</table></div>
+{% else %}<p class="muted">還沒有放進有公開出處的判斷。內容在 repo 的 config/tradeoff.yaml，每一列都要附 https 出處，沒有出處的列不會顯示；你確認後把狀態改成「已確認」。</p>{% endif %}
+{% if st.tradeoff.note %}<p class="muted">{{ st.tradeoff.note }}</p>{% endif %}
+<h2 id="supply">供應商動態<span class="muted small-note">面板廠產線消息</span></h2>
+{% if st.suppliers %}<div class="scroll"><table class="data"><tr><th>面板廠</th><th>30 天</th><th>90 天</th><th>來源數</th><th>最新一則</th></tr>
+{% for s in st.suppliers %}<tr><td><a href="/signals?cat=fab&amp;days=90&amp;sup={{ s.name|urlencode }}">{{ s.name }}</a></td><td>{{ s.d30 }}</td><td>{{ s.d90 }}</td><td>{{ s.srcs }}</td>
+<td>{{ s.latest.date }} {{ s.latest.title }}{% if s.latest.url %} <a href="{{ s.latest.url }}" rel="noopener noreferrer nofollow" target="_blank">出處</a>{% endif %}</td></tr>{% endfor %}</table></div>
+{% else %}<p class="muted">近 90 天沒有面板廠消息。</p>{% endif %}
+<h2 id="more">更多分析</h2>
+<ul class="list"><li><a href="/analysis#charts">亮度 × 色域、面板廠占比圖</a></li><li><a href="/rank">排行榜</a></li><li><a href="/compare">並排比較</a></li><li><a href="/analysis#cross">交叉分析</a></li></ul>
+{% endblock %}
