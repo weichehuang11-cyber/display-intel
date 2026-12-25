@@ -538,3 +538,23 @@ def test_search_saved_filters_columns_and_shortcuts(site):
     assert set(go) == set("hsiarcue")
     for p in go.values():  # 每個快捷鍵都指到存在的頁
         assert req(base + p, headers={"Cookie": c})[0] == 200, p
+
+
+def test_redesign_nav_desktop_and_mobile_layouts(site):
+    """12-25 改版 PR-A：桌機上方選單＋更多、手機下方分頁列分開排；首頁晨讀；怎麼用頁；每個導覽連結都能開。"""
+    import re
+    _, base, _ = site
+    c = login(base, "correct%20horse")
+    code, _, page = req(base + "/", headers={"Cookie": c})
+    assert code == 200 and 'class="desk"' in page and 'class="tabbar"' in page and 'class="home-main"' in page
+    assert "本週重點" in page and "本期 3 個重點" in page and page.count('id="palbtn"') == 1
+    assert "style=" not in page.split("<main")[-1]
+    hrefs = set(re.findall(r'<a href="(/[a-z]*)"', page.split('<header class="top">')[1].split("</header>")[0]))
+    hrefs |= set(re.findall(r'<a href="(/[a-z]*)"', page.split('class="tabbar"')[1]))
+    assert {"/", "/search", "/analysis", "/unseen", "/issues", "/rank", "/compare", "/corrections", "/howto", "/status"} <= hrefs
+    for h in hrefs:
+        assert req(base + h, headers={"Cookie": c})[0] == 200, h
+    _, _, howto = req(base + "/howto", headers={"Cookie": c})
+    assert "每天早上 2 分鐘" in howto and "每週 15 分鐘" in howto
+    _, _, js = req(base + "/static/app.js")
+    assert "'/howto'" in js and "details.more[open]" in js

@@ -1,25 +1,34 @@
 {% extends "base.html" %}{% block body %}
 {% if latest and not latest_seen %}<div class="notice"><b>新一期週報 {{ latest.date }}</b>：新機 {{ latest.counts.new }}、規格更新 {{ latest.counts.updated }}、傳聞證實 {{ latest.counts.rumor_confirmed }}。
 <a href="/issue/{{ latest.date }}">打開這一期</a></div>{% endif %}
+<div class="home">
+<div class="home-main">
+<h1 class="morning">本週重點<span class="muted small-note">2 分鐘看完：重點 → 關注的機型 → 沒看過的</span></h1>
+{% if top3 %}<h2>本期 3 個重點<span class="muted small-note">（{{ latest.date }} 週報）</span></h2><ol class="list top3">{% for t in top3 %}
+<li><a href="{{ t.link }}">{{ t.title }}</a>{% if t.detail %}<div class="muted">{{ t.detail }}</div>{% endif %}</li>{% endfor %}</ol>
+{% else %}<p class="muted">還沒有寄出過的週報，重點會在第一期之後出現。</p>{% endif %}
 {% if watched %}<h2>關注的機型（{{ watched|length }}）</h2><ul class="list">{% for w in watched %}<li>
 {% if w.missing %}<span class="muted">{{ w.name }}：找不到了（可能被合併或排除）</span>{% else %}<a href="/model?k={{ w.cur|urlencode }}">{{ w.name }}</a>
 {% if w.changes %}<span class="tag new">有變動 {{ w.changes|length }}</span><div class="muted">{% for c in w.changes[:4] %}{{ c.label }}：{{ c.old or "—" }} → {{ c.new or "—" }}{% if not loop.last %}；{% endif %}{% endfor %}{% if w.changes|length > 4 %}…{% endif %}</div>
 {% else %}<span class="muted">{{ w.row.sz|num }}{% if w.row.sz %}"{% endif %} {{ w.row.t }} {{ w.row.r }}・沒有新變動</span>{% endif %}{% endif %}</li>{% endfor %}</ul>{% endif %}
-{% if top3 %}<h2>本期 3 個重點<span class="muted small-note">（{{ latest.date }} 週報）</span></h2><ol class="list top3">{% for t in top3 %}
-<li><a href="{{ t.link }}">{{ t.title }}</a>{% if t.detail %}<div class="muted">{{ t.detail }}</div>{% endif %}</li>{% endfor %}</ol>{% endif %}
+{% if un.signals %}<h2>你還沒看過的趨勢</h2><ul class="list">{% for g in un.signals[:4] %}
+<li class="sig"><span class="tag">{{ g.kind }}</span><a href="{{ g.link }}">{{ g.title }}</a><div class="muted">{{ g.detail }}</div></li>{% endfor %}</ul>
+{% if un.signals|length > 4 %}<p><a class="more-link" href="/unseen">全部 {{ un.signals|length }} 則</a></p>{% endif %}{% endif %}
+{% if un.new %}<h2>沒看過的新機（{{ un.new|length }}）</h2><ul class="list">{% for r in un.new[:8] %}
+<li><a href="/model?k={{ r.k|urlencode }}">{{ r.b }} {{ r.m }}</a> <span class="muted">{{ r.sz|num }}" {{ r.t }} {{ r.r }} {{ r.hz|num }}{% if r.hz %}Hz{% endif %}・{{ r.lu }}</span></li>{% endfor %}</ul>
+{% if un.new|length > 8 %}<p><a class="more-link" href="/unseen">全部 {{ un.new|length }} 款</a></p>{% endif %}{% endif %}
+</div>
+<aside class="home-side">
 <section class="cards4">
 <a class="stat" href="/unseen"><b>{{ un.count }}</b><span>沒看過的</span></a>
 <a class="stat" href="/search"><b>{{ snap.rows|length }}</b><span>機型</span></a>
 <a class="stat" href="/issues"><b>{{ snap.issues|length }}</b><span>期週報</span></a>
 <a class="stat" href="/corrections"><b>{{ snap.overlay.pending }}</b><span>待送更正</span></a></section>
 <h2>查找</h2><form action="/search" method="get" class="row"><input type="search" name="q" placeholder="例如 ASUS OLED 120" aria-label="查找"><button>查</button></form>
-<p class="muted kbd-hint">在任何一頁按 Ctrl+K（Mac 是 ⌘K）或右上角「⌕」，可以直接跳到機型、期數或頁面。</p>
-{% if un.signals %}<h2>你還沒看過的趨勢</h2><ul class="list">{% for g in un.signals[:6] %}
-<li class="sig"><span class="tag">{{ g.kind }}</span><a href="{{ g.link }}">{{ g.title }}</a><div class="muted">{{ g.detail }}</div></li>{% endfor %}</ul>
-{% if un.signals|length > 6 %}<p><a href="/unseen">全部 {{ un.signals|length }} 則</a></p>{% endif %}{% endif %}
-{% if un.new %}<h2>沒看過的新機（{{ un.new|length }}）</h2><ul class="list">{% for r in un.new[:8] %}
-<li><a href="/model?k={{ r.k|urlencode }}">{{ r.b }} {{ r.m }}</a> <span class="muted">{{ r.sz|num }}" {{ r.t }} {{ r.r }} {{ r.hz|num }}{% if r.hz %}Hz{% endif %}・{{ r.lu }}</span></li>{% endfor %}</ul>{% endif %}
+<p class="muted kbd-hint">在任何一頁按 Ctrl+K（Mac 是 ⌘K）或「⌕」，可以直接跳到機型、期數或頁面；按 ? 看快捷鍵。</p>
 <h2>最近幾期</h2><ul class="list">{% for i in snap.issues[:5] %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>
 <span class="muted">新機 {{ i.counts.new }}・更新 {{ i.counts.updated }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}</span></li>{% else %}<li>還沒有寄出過的週報。</li>{% endfor %}</ul>
-<p class="muted">每週日 22:00 的週報信照舊寄出；這裡是同一份資料庫，可隨時查。最近一次蒐集：{{ snap.last_run.stage or "—" }} {{ snap.last_run.finished or "" }}。</p>
+<p class="muted">每週日 22:00 的週報信照舊寄出；這裡是同一份資料庫，可隨時查。最近一次蒐集：{{ snap.last_run.stage or "—" }} {{ snap.last_run.finished or "" }}。<a href="/howto">怎麼用</a></p>
+</aside>
+</div>
 {% endblock %}
