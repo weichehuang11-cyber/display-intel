@@ -671,3 +671,105 @@ def test_innovation_room_store_pages_and_privacy(site):
     assert innovation.to_csv([innovation.clean({"title": "=cmd()"})]).splitlines()[1].startswith("'=cmd()")
     m = innovation.matrix([{"pains": ["a"], "enablers": ["x", "y"]}, {"pains": ["a"], "enablers": ["x"]}])
     assert m["cells"]["a"] == {"x": 2, "y": 1}
+
+
+# ---------------------------------------------------------------- 12-25 外網改走 Cloudflare（Grok 改版 PR-E）
+
+def _rsa_key():
+    import random
+    rnd = random.Random(20261225)
+
+    def prime(bits):
+        while True:
+            p = rnd.getrandbits(bits) | (1 << bits - 1) | 1
+            if all(pow(a, p - 1, p) == 1 for a in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)):
+                return p
+    e = 65537
+    while True:
+        p, q = prime(512), prime(512)
+        phi = (p - 1) * (q - 1)
+        if p != q and phi % e:
+            return p * q, e, pow(e, -1, phi)
+
+
+def _jwt(claims, n, d, kid="k1"):
+    import base64
+    import hashlib
+    b = lambda x: base64.urlsafe_b64encode(x).rstrip(b"=").decode()
+    h = b(json.dumps({"alg": "RS256", "kid": kid}).encode())
+    p = b(json.dumps(claims).encode())
+    k = (n.bit_length() + 7) // 8
+    t = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(f"{h}.{p}".encode()).digest()
+    em = b"\x00\x01" + b"\xff" * (k - len(t) - 3) + b"\x00" + t
+    sig = pow(int.from_bytes(em, "big"), d, n).to_bytes(k, "big")
+    return f"{h}.{p}.{b(sig)}"
+
+
+def test_cloudflare_headers_only_make_rules_stricter(site, monkeypatch):
+    from display_intel import cfaccess
+    app, base, _ = site
+    monkeypatch.delenv("WEB_EXTERNAL_PROXY", raising=False)
+    # 沒設 WEB_EXTERNAL_PROXY，帶 Cloudflare 標頭也當外網：短密碼登不進去
+    for hd in ({"CF-Connecting-IP": "203.0.113.5"}, {"Cf-Ray": "abc"}, {"Cf-Access-Jwt-Assertion": "x.y.z"}):
+        _, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=hd)
+        assert "16" in urllib.request.unquote(h["Location"]) and "Set-Cookie" not in h, hd
+    # 沒設 cloudflare 模式時不信 CF-Connecting-IP（假造 IP 躲不開鎖定）
+    env = {}
+    assert cfaccess.client_ip({"CF-Connecting-IP": "1.2.3.4", "X-Forwarded-For": "9.9.9.9"}, "127.0.0.1", env, "cloudflare") == "9.9.9.9"
+    env = {"WEB_EXTERNAL_PROXY": "cloudflare"}
+    assert cfaccess.client_ip({"CF-Connecting-IP": "1.2.3.4"}, "172.20.0.5", env, "cloudflare") == "1.2.3.4"
+    assert cfaccess.client_ip({"CF-Connecting-IP": "not-an-ip", "X-Forwarded-For": "9.9.9.9"}, "p", env, "cloudflare") == "9.9.9.9"
+    # cloudflared 容器的位址：標頭被拿掉也當外網；格式錯的網段略過
+    env = {"WEB_EXTERNAL_PROXY": "cloudflare", "WEB_CLOUDFLARED_PEERS": "172.20.0.0/24, bad"}
+    assert cfaccess.external_kind({}, "172.20.0.9", env) == "cloudflare"
+    assert cfaccess.external_kind({}, "127.0.0.1", env) == ""
+    assert cfaccess.external_kind({"Tailscale-Funnel-Request": "?1"}, "127.0.0.1", {}) == "funnel"
+    # 外網（Cloudflare）照樣不能送到 GitHub，狀態頁寫 Cloudflare
+    app.auth.pw_len = 20
+    cf = {"CF-Connecting-IP": "203.0.113.5"}
+    _, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=cf)
+    c = h["Set-Cookie"].split(";")[0]
+    code, _, body = req(base + "/api/push", data=json.dumps({"csv": "x.csv"}).encode(),
+                        headers={"Cookie": c, "X-DI": "1", "Content-Type": "application/json", **cf})
+    assert code == 403 and "外網" in json.loads(body)["error"]
+    _, _, page = req(base + "/status", headers={"Cookie": c, **cf})
+    assert "外網（Cloudflare）" in page and "沒有設定" in page
+
+
+def test_cloudflare_access_jwt_is_verified(site):
+    import time as _t
+    from display_intel import cfaccess
+    app, base, _ = site
+    n, e, d = _rsa_key()
+    b = lambda i: __import__("base64").urlsafe_b64encode(i.to_bytes((i.bit_length() + 7) // 8, "big")).rstrip(b"=").decode()
+    jwks = {"keys": [{"kty": "RSA", "kid": "k1", "n": b(n), "e": b(e)}]}
+    team = "myteam.cloudflareaccess.com"
+    app.access = cfaccess.AccessVerifier(team, "aud-123", fetch=lambda: jwks)
+    good = {"aud": ["aud-123"], "iss": f"https://{team}", "exp": _t.time() + 600}
+    tok = _jwt(good, n, d)
+    assert app.access.check(tok) == (True, "")
+    assert not app.access.check(_jwt(good | {"aud": ["other"]}, n, d))[0]
+    assert not app.access.check(_jwt(good | {"iss": "https://evil.cloudflareaccess.com"}, n, d))[0]
+    assert not app.access.check(_jwt(good | {"exp": _t.time() - 5}, n, d))[0]
+    assert not app.access.check(_jwt(good, n, d, kid="nope"))[0]
+    h, p, s = tok.split(".")
+    assert not app.access.check(f"{h}.{p[:-2]}AA.{s}")[0]  # 改內容簽章就不對
+    assert not app.access.check("")[0] and not app.access.check("a.b")[0]
+    none_alg = __import__("base64").urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode()
+    assert not app.access.check(f"{none_alg}.{p}.")[0]
+    # 網頁：外網（Cloudflare）沒帶 JWT 擋下；帶對的放行；家裡網路不需要
+    cf = {"CF-Connecting-IP": "203.0.113.5"}
+    code, _, body = req(base + "/login", headers=cf)
+    assert code == 403 and "Cloudflare Access" in body
+    assert req(base + "/login", headers=cf | {"Cf-Access-Jwt-Assertion": tok})[0] == 200
+    assert req(base + "/login", headers=cf | {"Cookie": "CF_Authorization=" + tok})[0] == 200
+    assert req(base + "/login")[0] == 200
+    code, _, body = req(base + "/login", data=b"password=x", headers=cf)
+    assert code == 403
+    # 金鑰抓不到：一律擋
+    def boom():
+        raise OSError("offline")
+    app.access = cfaccess.AccessVerifier(team, "aud-123", fetch=boom)
+    assert not app.access.check(tok)[0]
+    # 團隊網域不是 cloudflareaccess.com：一律擋（不會去抓別的網址）
+    assert not cfaccess.AccessVerifier("evil.example.com", "aud", fetch=lambda: jwks).check(tok)[0]

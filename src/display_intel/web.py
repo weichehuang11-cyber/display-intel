@@ -38,14 +38,14 @@ from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import analytics, archive, corrections, innovation, report, signals, strategy
+from . import analytics, archive, cfaccess, corrections, innovation, report, signals, strategy
 from .config import ROOT
 from .db import DB
 from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.11.0"
+WEB_VERSION = "1.12.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -63,7 +63,7 @@ HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
 SESSION_DAYS = 30
 LOCK_FAILS, LOCK_MINUTES = 5, 10
-EXT_MIN_PW, EXT_SESSION_DAYS, EXT_LOCK_FAILS = 16, 7, 30  # 外網（Tailscale Funnel）：密碼至少 16 字、登入 7 天、全外網 10 分鐘連錯 30 次暫停
+EXT_MIN_PW, EXT_SESSION_DAYS, EXT_LOCK_FAILS = 16, 7, 30  # 外網（Tailscale Funnel 或 Cloudflare）：密碼至少 16 字、登入 7 天、全外網 10 分鐘連錯 30 次暫停
 CODE_PATHS = ("src/", "requirements.txt", "nas/web/")
 EDIT_FIELDS = [(h, f) for h, f in corrections.SHEET_COLUMNS
                if f not in ("brand", "model", "match_size", "match_res", "exclude", "note")]
@@ -1184,6 +1184,8 @@ class App:
         self.cfg = cfg
         self.state = State(settings.state_dir)
         self.inno = innovation.Store(settings.state_dir)  # 只在 NAS 的 web-state
+        # 有設 WEB_CF_ACCESS_TEAM＋WEB_CF_ACCESS_AUD 時，外網（Cloudflare）請求要帶有效的 Access JWT
+        self.access = cfaccess.AccessVerifier(os.environ.get("WEB_CF_ACCESS_TEAM", ""), os.environ.get("WEB_CF_ACCESS_AUD", ""))
         self.auth = Auth(settings.password, self.state, settings.cookie_secure)
         self.snap: Snapshot | None = None
         self.build_lock = threading.Lock()
@@ -1398,14 +1400,25 @@ def make_handler(app: App):
         def _authed(self) -> bool:
             return app.auth.check(self.headers.get("Cookie"))
 
+        def _kind(self) -> str:
+            # ""＝家裡網路（Tailscale）；"funnel"＝Tailscale Funnel；"cloudflare"＝Cloudflare Tunnel（規則見 cfaccess.py）
+            return cfaccess.external_kind(self.headers, self.client_address[0], os.environ)
+
         def _client(self) -> str:
-            # 服務只聽 127.0.0.1（docker 只對本機開埠），進來的都經過 Tailscale；它把真正的來源加在 X-Forwarded-For 最後面
-            xff = [x.strip() for x in (self.headers.get("X-Forwarded-For") or "").split(",") if x.strip()]
-            return xff[-1] if xff else self.client_address[0]
+            # Tailscale 把真正的來源加在 X-Forwarded-For 最後面；WEB_EXTERNAL_PROXY=cloudflare 時改讀 CF-Connecting-IP
+            return cfaccess.client_ip(self.headers, self.client_address[0], os.environ, self._kind())
 
         def _external(self) -> bool:
-            # Tailscale Funnel（外網）轉進來的請求帶 Tailscale-Funnel-Request；tailnet 裡的不帶
-            return bool((self.headers.get("Tailscale-Funnel-Request") or "").strip())
+            return bool(self._kind())
+
+        def _access_block(self) -> str:
+            """外網（Cloudflare）請求在有設 Access 時要帶有效 JWT；回傳擋下的原因（空字串＝放行）。"""
+            if not app.access.enabled or self._kind() != "cloudflare":
+                return ""
+            ok, why = app.access.check(cfaccess.token_from(self.headers))
+            if not ok:
+                log.warning("Cloudflare Access 擋下 %s：%s", urlsplit(self.path).path, why)
+            return "" if ok else why
 
         def _same_origin(self) -> bool:
             # 瀏覽器自己加的 Sec-Fetch-Site（網頁的程式改不了，代理也不會動）：same-origin 就是同一個網站送的。
@@ -1431,6 +1444,9 @@ def make_handler(app: App):
         def _get(self):
             u = urlsplit(self.path)
             path, q = u.path, {k: v[0] for k, v in parse_qs(u.query).items()}
+            why = self._access_block()
+            if why:
+                return self._send(403, app.render("msg.html", title="要先通過 Cloudflare Access", msg=why))
             if path == "/healthz":
                 return self._json(200, {"ok": app.snap is not None})
             if path == "/version.json":
@@ -1600,7 +1616,8 @@ def make_handler(app: App):
             if path == "/api/palette":
                 return self._json(200, palette_items(snap))
             if path == "/status":
-                return self._send(200, app.render("status.html", external=self._external(), client=self._client()))
+                return self._send(200, app.render("status.html", external=self._external(), ext_kind=self._kind(),
+                                                  access_on=app.access.enabled, client=self._client()))
             return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一頁。"))
 
         # POST --------------------------------------------------------------
@@ -1615,6 +1632,9 @@ def make_handler(app: App):
 
         def _post(self):
             path = urlsplit(self.path).path
+            why = self._access_block()
+            if why:
+                return self._json(403, {"ok": False, "error": why})
             if not self._same_origin():
                 # 記下判斷用的標頭（不含 cookie、密碼），NAS 上 docker logs 看得到原因
                 log.warning("來源檢查擋下 %s：Origin=%r Host=%r X-Forwarded-Host=%r X-Forwarded-Port=%r Sec-Fetch-Site=%r",
