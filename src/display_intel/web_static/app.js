@@ -7,7 +7,10 @@ function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin
 function norm(s){return String(s==null?'':s).toLowerCase()}
 function el(tag,text,attrs){var e=document.createElement(tag);if(text!=null)e.textContent=text;for(var k in (attrs||{}))e.setAttribute(k,attrs[k]);return e}
 // 目前這頁的選單項目標出來
-$$('.top nav a').forEach(function(a){var p=a.getAttribute('href');if(p!=='/'&&location.pathname.indexOf(p)===0)a.setAttribute('aria-current','page')});
+$$('.top nav a,.tabbar a').forEach(function(a){var p=a.getAttribute('href');if(p==='/'?location.pathname==='/':location.pathname.indexOf(p)===0)a.setAttribute('aria-current','page')});
+// 「更多」選單：點外面或按 Esc 收起來
+document.addEventListener('click',function(e){$$('details.more[open]').forEach(function(d){if(!d.contains(e.target))d.removeAttribute('open')})});
+document.addEventListener('keydown',function(e){if(e.key==='Escape')$$('details.more[open]').forEach(function(d){d.removeAttribute('open')})});
 
 // ---------- 並排比較 ----------
 // 選的機型記在這台裝置（localStorage），最多 4 款；比較頁網址帶 k=，可以加書籤。
@@ -31,7 +34,7 @@ cmpShow();
 
 // ---------- Ctrl+K 指令面板 ----------
 // 任何一頁按 Ctrl+K／⌘K 或右上角「⌕」：打字找頁面、機型（品牌、機型、尺寸、技術）、期數（日期），Enter 打開。
-var PAGES=[['首頁','/'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
+var PAGES=[['本週重點（首頁）','/'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
 var pal=null,palData=null,palSel=0,palHits=[];
 function palLoad(){if(palData)return Promise.resolve(palData);
   return fetch('/api/palette',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){palData=j;return j})}

@@ -45,7 +45,16 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.7.0"
+WEB_VERSION = "1.8.0"
+
+# 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
+NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/search", "label": "查找"},
+            {"href": "/analysis", "label": "分析"}, {"href": "/unseen", "label": "沒看過的"}]
+NAV_MORE = [{"href": "/issues", "label": "歷期週報"}, {"href": "/rank", "label": "排行榜"},
+            {"href": "/compare", "label": "並排比較"}, {"href": "/corrections", "label": "更正"},
+            {"href": "/howto", "label": "怎麼用"}, {"href": "/status", "label": "狀態與更新"}]
+NAV_TABS = [{"href": "/", "short": "重點", "icon": "★"}, {"href": "/search", "short": "查找", "icon": "⌕"},
+            {"href": "/analysis", "short": "分析", "icon": "▤"}, {"href": "/unseen", "short": "沒看過", "icon": "●"}]
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
@@ -1236,7 +1245,8 @@ class App:
         un = unseen(snap, self.state.seen(), self.state.watches()) if snap else {"count": 0}
         sync = self.state.sync_info()
         html = self.env.get_template(name).render(snap=snap, unseen_count=un["count"], sync=sync, settings=self.settings,
-                                                  sync_at=tw(sync.get("at")), **ctx)
+                                                  sync_at=tw(sync.get("at")), nav_main=NAV_MAIN, nav_more=NAV_MORE,
+                                                  nav_tabs=NAV_TABS, **ctx)
         return html.encode("utf-8")
 
 
@@ -1458,6 +1468,8 @@ def make_handler(app: App):
                                                   watched=watch_items(snap, app.state.watches()),
                                                   top3=issue_top3(snap, latest["date"]) if latest else [],
                                                   latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"]))
+            if path == "/howto":
+                return self._send(200, app.render("howto.html"))
             if path == "/search":
                 return self._send(200, app.render("search.html", q=q.get("q", ""),
                                                   data=_json_script(snap.rows)))

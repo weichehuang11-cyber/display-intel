@@ -197,3 +197,8 @@ python -m display_intel demo # 產生 output/report-日期.html
 - `derive.clean_fab(payload, kind, when)`：廠區、產能要有原文片段；產能數字要對得上片段（2.25萬、2만2500、22,500、9k）；已確認的產線代號 `FAB_LINES`（CSOT t8／t9 廣州、t12 武漢、BOE B16 成都）和城市不符就更正成「城市 代號」；量產要有量產字眼：風險生產／試產／點亮 → 試產，計畫／預計而且時間還沒到 → 規劃，只寫開始生產 → 試產，都沒寫 → 一般動態
 - 新資料在 `extract.postprocess`；舊事件在出報告（report fab_rows）與週報存檔（archive.build_issue，網頁版也用）時套用，資料庫裡的事件不改。12-23 真資料 21 則顯示會變
 - FAB_LINES 只放確認過的產線，新增前要有可靠來源
+
+## 12-25 網頁改版（Grok 目標單 PR-A）
+
+- web 1.8.0：導覽 NAV_MAIN／NAV_MORE／NAV_TABS（web.py）；桌機上方選單＋「更多」，手機上方只有名稱與⌕、下方固定分頁列；首頁「本週重點」桌機兩欄（.home-main／.home-side）、手機單欄；新增 /howto（怎麼用 5 行）
+- 新頁面（/signals、/strategy、/innovation）在各自的 PR 才加進導覽與 Ctrl+K，避免 404

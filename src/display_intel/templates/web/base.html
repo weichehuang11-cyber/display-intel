@@ -1,12 +1,15 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="same-origin">
 <title>{% block title %}顯示器情報{% endblock %}</title><link rel="stylesheet" href="/static/app.css?v={{ static_v }}"></head>
 <body><header class="top"><a class="brand" href="/">顯示器情報</a>
-<nav><a href="/search">查找</a><a href="/issues">歷期週報</a><a href="/analysis">分析</a><a href="/rank">排行</a>
-<a href="/unseen">沒看過的{% if unseen_count %}<span class="badge">{{ unseen_count }}</span>{% endif %}</a><a href="/corrections">更正</a><button type="button" id="palbtn" class="palbtn" aria-label="快速跳轉（Ctrl+K）" title="快速跳轉（Ctrl+K）">⌕</button></nav></header>
+<nav class="desk" aria-label="主要頁面">{% for n in nav_main %}<a href="{{ n.href }}">{{ n.label }}{% if n.href == "/unseen" and unseen_count %}<span class="badge">{{ unseen_count }}</span>{% endif %}</a>{% endfor %}
+<details class="more"><summary>更多</summary><div class="menu">{% for n in nav_more %}<a href="{{ n.href }}">{{ n.label }}{% if n.href == "/unseen" and unseen_count %}<span class="badge">{{ unseen_count }}</span>{% endif %}</a>{% endfor %}</div></details></nav>
+<button type="button" id="palbtn" class="palbtn" aria-label="快速跳轉（Ctrl+K）" title="快速跳轉（Ctrl+K）">⌕</button></header>
 <a id="cmpbar" class="cmpbar" href="/compare" hidden>比較（<span id="cmpn">0</span>）</a>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <main>{% block body %}{% endblock %}</main>
 <footer class="muted">網頁版 {{ version }}{% if snap %}・程式 {{ snap.commit or "—" }}・資料 {{ snap.data_at or "—" }}{% endif %}{% if sync_at %}・上次同步 {{ sync_at }}{% endif %}
-・<a href="/status">狀態與更新</a>・<a href="/logout">登出</a></footer>
+・<a href="/howto">怎麼用</a>・<a href="/status">狀態與更新</a>・<a href="/logout">登出</a></footer>
+<nav class="tabbar" aria-label="手機分頁">{% for n in nav_tabs %}<a href="{{ n.href }}"><span class="ic" aria-hidden="true">{{ n.icon }}</span><span>{{ n.short }}</span>{% if n.href == "/unseen" and unseen_count %}<span class="badge">{{ unseen_count }}</span>{% endif %}</a>{% endfor %}
+<details class="more tabmore"><summary><span class="ic" aria-hidden="true">☰</span><span>更多</span></summary><div class="menu">{% for n in nav_more %}<a href="{{ n.href }}">{{ n.label }}</a>{% endfor %}</div></details></nav>
 <script src="/static/app.js?v={{ static_v }}"></script></body></html>
