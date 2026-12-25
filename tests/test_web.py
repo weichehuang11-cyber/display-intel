@@ -773,3 +773,23 @@ def test_cloudflare_access_jwt_is_verified(site):
     assert not app.access.check(tok)[0]
     # 團隊網域不是 cloudflareaccess.com：一律擋（不會去抓別的網址）
     assert not cfaccess.AccessVerifier("evil.example.com", "aud", fetch=lambda: jwks).check(tok)[0]
+
+
+def test_cloudflared_compose_keeps_secrets_apart():
+    """PR-F：cloudflared 只在加上 docker-compose.cloudflare.yml 時才跑；權杖只在 web-secrets/cloudflared.env；不對外開埠。"""
+    from pathlib import Path
+    import yaml
+    root = Path(__file__).resolve().parents[1]
+    cf = yaml.safe_load((root / "nas/web/docker-compose.cloudflare.yml").read_text(encoding="utf-8"))
+    base = yaml.safe_load((root / "nas/web/docker-compose.yml").read_text(encoding="utf-8"))
+    assert "cloudflared" not in base["services"]
+    c = cf["services"]["cloudflared"]
+    assert c["env_file"] == "../../../web-secrets/cloudflared.env" and "ports" not in c and c["read_only"] is True
+    assert "tunnel" in c["command"] and "--no-autoupdate" in c["command"] and c["cap_drop"] == ["ALL"]
+    assert "ports" not in cf["services"]["web"]
+    env = dict(x.split("=", 1) for x in cf["services"]["web"]["environment"])
+    assert env["WEB_EXTERNAL_PROXY"] == "cloudflare"
+    assert env["WEB_CLOUDFLARED_PEERS"] == c["networks"]["cfnet"]["ipv4_address"]
+    doc = (root / "docs/外網-Cloudflare-逐步.md").read_text(encoding="utf-8")
+    assert "2026-12-25" in doc and "http://web:8792" in doc and "路由器" in doc
+    assert "TUNNEL_TOKEN=" in doc and "eyJ" not in doc  # 手冊裡沒有真的權杖

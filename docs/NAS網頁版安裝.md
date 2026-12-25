@@ -198,6 +198,8 @@ cd /volume1/homes/display-intel/repo/nas/web && sudo sh set-token.sh
 
 ## 7.（選用）外網也能開：Tailscale Funnel【NAS 的 SSH】
 
+> 12-25 起建議改走 Cloudflare Tunnel＋Access（先驗 email 才看得到登入頁、不開路由器的埠）：步驟在 `docs/外網-Cloudflare-逐步.md`。換過去之後就把這裡的 Funnel 關掉。
+
 沒裝 Tailscale 的電腦也要能開時才做。網頁版 1.1.1 起，從 Funnel 進來的連線：密碼要 16 字以上才能登入、登入只維持 7 天、不能「送到 GitHub」；連錯鎖定以來源分開算，別人亂試不會把你在家裡（Tailscale）也鎖住；所有外網合計 10 分鐘連錯 30 次會暫停外網登入 10 分鐘。
 
 1. 密碼改成 16 字以上：編輯 `web-secrets/.env` 的 `WEB_PASSWORD=`，存檔後

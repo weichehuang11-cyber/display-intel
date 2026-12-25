@@ -1,0 +1,39 @@
+# 周報網頁版：外網改走 Cloudflare Tunnel（選用）。不開路由器的埠，NAS 主動連出去給 Cloudflare。
+# 只在要用外網時才加這個檔案啟動（平常的 docker compose up -d 不會跑 cloudflared）：
+#   cd /volume1/homes/display-intel/repo/nas/web
+#   sudo docker compose -f docker-compose.yml -f docker-compose.cloudflare.yml up -d
+# 步驟與退回：docs/外網-Cloudflare-逐步.md
+#
+# 權杖（Tunnel token）只放在 web-secrets/cloudflared.env（TUNNEL_TOKEN=…，600 權限，不進 git），
+# 而且只給 cloudflared 這個容器；網頁的登入密碼、GitHub 權杖（web-secrets/.env）cloudflared 看不到。
+services:
+  web:
+    environment:
+      - WEB_EXTERNAL_PROXY=cloudflare          # 這時才讀 CF-Connecting-IP 當來源 IP（登入鎖定用）
+      - WEB_CLOUDFLARED_PEERS=172.31.250.2     # 從 cloudflared 來的請求一律當外網，就算標頭被拿掉
+    networks:
+      default: {}
+      cfnet:
+        ipv4_address: 172.31.250.3
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest      # 待確認：Viktor 覆核時可改成固定版本號
+    container_name: display-intel-cloudflared
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    env_file: ../../../web-secrets/cloudflared.env   # 只有 TUNNEL_TOKEN=…
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 128m
+    depends_on: [web]
+    networks:
+      cfnet:
+        ipv4_address: 172.31.250.2
+
+networks:
+  cfnet:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/29
