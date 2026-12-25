@@ -1,0 +1,13 @@
+# 取捨矩陣（草稿）：網頁「策略分析」頁讀這個檔。
+# 規則（Grok 目標單 12-25）：只放有公開出處的判斷；每一列 sources 至少一個 https 網址，沒有出處的列不會顯示。
+# 不放公司內部代號、NDA 資料、未發表規格或內部報價。Freddy 確認後把 status 改成「已確認」。
+# 範例（移除 # 才會生效）：
+# axes: [功耗, 亮度, 成本, 量產成熟度]
+# rows:
+#   - tech: LTPO
+#     scores: {功耗: 較低, 亮度: 持平, 成本: 較高, 量產成熟度: 中}
+#     sources: [https://example.com/public-article]
+#     status: 待確認
+note: 草稿：目前還沒有放入判斷，等 Freddy 提供或確認有公開出處的內容。
+axes: []
+rows: []

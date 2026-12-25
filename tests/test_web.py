@@ -594,3 +594,33 @@ def test_signals_rules():
     assert signals.query(items, {"days": "0", "sup": "boe", "q": "OLED"})["total"] == 1
     assert signals.query(items, {"days": "99", "cat": "nope"})["args"] == {"cat": "", "conf": "", "tag": "", "days": 30, "sup": "", "q": ""}
     assert signals.recent_count(items, 7) == 1
+
+
+def test_strategy_page_and_rules(site, tmp_path):
+    """PR-C：/strategy 有 So What、趨勢雷達、取捨矩陣、供應商動態；取捨矩陣沒有 https 出處的列不顯示。"""
+    from display_intel import strategy
+    _, base, _ = site
+    c = login(base, "correct%20horse")
+    code, _, page = req(base + "/strategy", headers={"Cookie": c})
+    assert code == 200 and "趨勢雷達" in page and "取捨矩陣" in page and "Tandem OLED" in page and "style=" not in page.split("<main")[-1]
+    m = [{"id": 1, "age": 3, "cat": "fab", "supplier": "BOE", "src": "a.com", "url": "https://a.com/x", "iso": "2026-12-24", "date": "2026-12-24",
+          "title": "BOE B16 量產", "x": "boe tandem oled 量產", "fab_status": "mass_production", "conf": "C", "brand": "", "brand_model": "", "link": ""},
+         {"id": 2, "age": 5, "cat": "panel", "supplier": "", "src": "b.com", "url": "https://b.com/y", "iso": "2026-12-22", "date": "2026-12-22",
+          "title": "新機：Dell XPS 14", "x": "dell xps 14 tandem oled", "fab_status": "", "conf": "B", "brand": "Dell", "brand_model": "k1", "link": "/model?k=k1"},
+         {"id": 3, "age": 40, "cat": "platform", "supplier": "Intel", "src": "c.com", "url": "", "iso": "2026-11-15", "date": "2026-11-15",
+          "title": "Intel Panel Replay", "x": "intel panel replay", "fab_status": "", "conf": "A", "brand": "", "brand_model": "", "link": ""}]
+    st = strategy.build(m, {"axes": [], "rows": [], "note": ""})
+    tandem = next(r for r in st["radar"] if r["name"] == "Tandem OLED")
+    assert tandem["d30"] == 2 and tandem["prev30"] == 0 and tandem["stage"] == "量產" and tandem["brands"] == ["Dell"]
+    edp = next(r for r in st["radar"] if r["name"].startswith("eDP"))
+    assert edp["d30"] == 0 and edp["d90"] == 1 and edp["stage"] == "發表／早期"
+    assert st["suppliers"][0]["name"] == "BOE" and st["suppliers"][0]["d30"] == 1
+    assert 1 <= len(st["so_what"]) <= 5 and st["so_what"][0]["signal"].startswith("Tandem OLED")
+    p = tmp_path / "t.yaml"
+    p.write_text("axes: [功耗]\nrows:\n  - tech: LTPO\n    scores: {功耗: 較低}\n    sources: [https://x.org/a]\n  - tech: 沒出處\n    scores: {功耗: x}\n", encoding="utf-8")
+    t = strategy.load_tradeoff(p)
+    assert [r["tech"] for r in t["rows"]] == ["LTPO"] and t["rows"][0]["status"] == "待確認"
+    assert strategy.load_tradeoff(tmp_path / "missing.yaml")["rows"] == []
+    from pathlib import Path
+    real = strategy.load_tradeoff(Path(__file__).resolve().parents[1] / "config" / "tradeoff.yaml")
+    assert real["error"] is False and real["rows"] == []  # 草稿：沒有出處就不放

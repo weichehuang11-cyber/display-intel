@@ -122,3 +122,7 @@ ol.howto{padding-left:0}ol.howto li{line-height:1.6}
 .list.sigs li.fold{opacity:.85}.muted.small{font-size:.8rem}
 .sigf label{white-space:nowrap}
 @media (max-width:640px){.sigf label{white-space:normal;flex:1 1 45%}.sigf select{width:100%}.list.sigs li.sig .tag{display:inline-block;margin:0 4px 3px 0}}
+
+/* 策略分析（PR-C） */
+ol.sowhat{padding-left:0;counter-reset:none}ol.sowhat li div{margin:2px 0}ol.sowhat .tag{min-width:2.6em;text-align:center}
+table.radar td:nth-child(n+2):nth-child(-n+5){text-align:right;white-space:nowrap}

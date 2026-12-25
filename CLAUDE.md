@@ -203,3 +203,4 @@ python -m display_intel demo # 產生 output/report-日期.html
 - web 1.8.0：導覽 NAV_MAIN／NAV_MORE／NAV_TABS（web.py）；桌機上方選單＋「更多」，手機上方只有名稱與⌕、下方固定分頁列；首頁「本週重點」桌機兩欄（.home-main／.home-side）、手機單欄；新增 /howto（怎麼用 5 行）
 - 新頁面（/signals、/strategy、/innovation）在各自的 PR 才加進導覽與 Ctrl+K，避免 404
 - web 1.9.0（PR-B）：`signals.py` 市場訊號（events 全類別，回溯與 E 不列；CAT_TAG＋TAG_RULES 關鍵字標籤，英文整字比對；可信度沿用資料庫；新鮮度今天／3 天內／本週／兩週內／較舊）；`/signals` 篩選 days、cat、tag、conf（可 AB）、sup、q，最多列 300 則；首頁「近 7 天訊號」數字與最新 5 則非機型訊號；手機分頁列換成 重點／訊號／查找／沒看過，分析移到手機「更多」（NAV_TAB_MORE）
+- web 1.10.0（PR-C）：`strategy.py` 策略分析（So What 3～5 則＝訊號（事實＋出處）→ 影響 → 建議（固定句型推論）；RADAR 8 項技術的 7／30／前 30／90 天則數、品牌、第一次看到、階段推論；面板廠 30／90 天產線消息；取捨矩陣讀 `config/tradeoff.yaml`，沒有 https 出處的列不顯示，目前是空白草稿等 Freddy）；signals 多記 brand、brand_model、fab_status，x 用完整比對文字
