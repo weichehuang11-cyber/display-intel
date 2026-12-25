@@ -126,3 +126,9 @@ ol.howto{padding-left:0}ol.howto li{line-height:1.6}
 /* 策略分析（PR-C） */
 ol.sowhat{padding-left:0;counter-reset:none}ol.sowhat li div{margin:2px 0}ol.sowhat .tag{min-width:2.6em;text-align:center}
 table.radar td:nth-child(n+2):nth-child(-n+5){text-align:right;white-space:nowrap}
+
+/* 發想室（PR-D） */
+.btnlink{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--accent);border-radius:8px;text-decoration:none;cursor:pointer}
+form.inno textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit;font:inherit}
+form.inno input[name]{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card)}form.inno label{display:block;margin:8px 0}
+.list.inno li div{margin:2px 0}table.mx td{text-align:center}table.mx td:first-child{text-align:left}table.mx td.empty{color:var(--muted)}

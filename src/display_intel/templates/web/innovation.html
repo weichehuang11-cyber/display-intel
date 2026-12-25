@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block title %}發想室・顯示器情報{% endblock %}{% block body %}
+<h1>發想室<span class="muted small-note">只存在這台 NAS（web-state），不進 GitHub、資料庫或雲端硬碟</span></h1>
+<p class="row"><a class="btnlink" href="/innovation/new">新增點子</a>
+<a href="/innovation{% if not arch %}?arch=1{% endif %}">{{ "回到使用中的卡片" if arch else "看封存的卡片（%d）" % n_arch }}</a></p>
+<h2>這週可以想想</h2><ul class="list">{% for p in prompts %}<li>{{ p }} <a href="/innovation/new?t={{ p|urlencode }}">從這裡寫</a></li>{% endfor %}</ul>
+<h2>{{ "封存的卡片" if arch else "點子卡片" }}（{{ cards|length }}）</h2>
+<form method="get" action="/innovation" class="filters"><input type="search" name="q" value="{{ fq }}" placeholder="關鍵字" aria-label="關鍵字">
+<label>階段 <select name="stage"><option value="">全部</option>{% for s in stages %}<option{% if fst == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+{% if arch %}<input type="hidden" name="arch" value="1">{% endif %}<button>篩選</button></form>
+<ul class="list inno">{% for c in cards %}<li id="c-{{ c.id }}"><div class="sighead"><span class="tag">{{ c.stage }}</span>{% if c.feasibility %}<span class="tag ok">可行性 {{ c.feasibility }}</span>{% endif %}{% for t in c.tags %}<span class="tag tg">{{ t }}</span>{% endfor %}<span class="muted">更新 {{ c.updated[:10] }}</span></div>
+<b>{{ c.title }}</b>
+{% if c.pains %}<div><span class="muted">痛點：</span>{{ c.pains|join("；") }}</div>{% endif %}
+{% if c.enablers %}<div><span class="muted">使能技術：</span>{{ c.enablers|join("；") }}</div>{% endif %}
+{% if c.hypothesis %}<div><span class="muted">假設：</span>{{ c.hypothesis }}</div>{% endif %}
+{% if c.rfi %}<div><span class="muted">RFI 問題：</span>{{ c.rfi|join("；") }}</div>{% endif %}
+{% if c.sources %}<div class="muted small">出處：{% for s in c.sources %}<a href="{{ s }}"{% if s.startswith("https://") %} rel="noopener noreferrer nofollow" target="_blank"{% endif %}>{{ s[:60] }}</a> {% endfor %}</div>{% endif %}
+<div><a href="/innovation/edit?id={{ c.id }}">編輯</a><button type="button" class="small innoarch" data-id="{{ c.id }}" data-on="{{ "0" if c.archived else "1" }}">{{ "還原" if c.archived else "封存" }}</button></div></li>
+{% else %}<li>{{ "沒有封存的卡片。" if arch else "還沒有點子。可以從市場訊號、機型頁、週報頁的「記到發想室」開始。" }}</li>{% endfor %}</ul>
+{% if mx.pains and mx.enablers %}<h2>痛點 × 使能技術<span class="muted small-note">每格是同時寫了這兩項的卡片數</span></h2>
+<div class="scroll"><table class="data mx"><tr><th>痛點＼使能技術</th>{% for e in mx.enablers %}<th>{{ e }}</th>{% endfor %}</tr>
+{% for p in mx.pains %}<tr><td>{{ p }}</td>{% for e in mx.enablers %}<td{% if not mx.cells[p][e] %} class="empty"{% endif %}>{{ mx.cells[p][e] or "·" }}</td>{% endfor %}</tr>{% endfor %}</table></div>
+<p class="muted">空白的格子是還沒想過的組合。</p>{% endif %}
+<h2>匯出與匯入</h2><p class="row"><a href="/innovation/export.json">JSON</a><a href="/innovation/export.md">Markdown</a><a href="/innovation/export.csv">CSV（Excel）</a>
+<label class="btnlink">匯入 JSON<input type="file" id="innoimport" accept="application/json,.json" hidden></label></p>
+<p class="muted">匯入時同一張卡片（同 id）會被覆蓋，新的加上；匯入前會先備份。檔案只會在這台 NAS，最新 20 份備份在 web-state/innovations-backup。</p>
+{% endblock %}

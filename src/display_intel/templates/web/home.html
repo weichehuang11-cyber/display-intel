@@ -28,6 +28,7 @@
 <a class="stat" href="/issues"><b>{{ snap.issues|length }}</b><span>期週報</span></a>
 <a class="stat" href="/corrections"><b>{{ snap.overlay.pending }}</b><span>待送更正</span></a></section>
 <h2>查找</h2><form action="/search" method="get" class="row"><input type="search" name="q" placeholder="例如 ASUS OLED 120" aria-label="查找"><button>查</button></form>
+<p><a href="/innovation/new">有點子？記到發想室</a></p>
 <p class="muted kbd-hint">在任何一頁按 Ctrl+K（Mac 是 ⌘K）或「⌕」，可以直接跳到機型、期數或頁面；按 ? 看快捷鍵。</p>
 <h2>最近幾期</h2><ul class="list">{% for i in snap.issues[:5] %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>
 <span class="muted">新機 {{ i.counts.new }}・更新 {{ i.counts.updated }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}</span></li>{% else %}<li>還沒有寄出過的週報。</li>{% endfor %}</ul>

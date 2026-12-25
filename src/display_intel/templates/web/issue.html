@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}{{ d }} 週報{% endblock %}{% block body %}
 <nav class="pager"><a href="/issues">← 全部期數</a>{% if prev %}<a href="/issue/{{ prev }}">上一期 {{ prev }}</a>{% endif %}{% if next %}<a href="/issue/{{ next }}">下一期 {{ next }}</a>{% endif %}</nav>
-<h1>{{ d }} 週報</h1><p class="muted">規格以目前資料庫最新、已合併與人工更正後為準；之後的合併與更正會讓筆數和當時寄出的信略有不同。</p>
+<h1>{{ d }} 週報</h1><p class="muted"><a href="/innovation/new?from={{ ("/issue/" ~ d)|urlencode }}&amp;t={{ (d ~ " 週報")|urlencode }}">記到發想室</a></p><p class="muted">規格以目前資料庫最新、已合併與人工更正後為準；之後的合併與更正會讓筆數和當時寄出的信略有不同。</p>
 {% macro src(r) %}{% if r.source_url %}<a href="{{ r.source_url }}" rel="noopener noreferrer" target="_blank">{{ r.source_name or "原文" }}</a>{% else %}{{ r.source_name }}{% endif %}{% endmacro %}
 {% for key, label in sections %}{% set cards = issue.sections[key] %}{% if cards %}<h2 id="{{ key }}">{{ label }}（{{ cards|length }}）</h2>
 {% for c in cards %}<div class="card"><b><a href="/model?k={{ c.key|urlencode }}">{{ c.brand }} {{ c.model }}</a></b><span class="tag">{{ c.confidence }}</span>

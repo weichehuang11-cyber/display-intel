@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ rec.spec.brand }} {{ rec.spec.model }}{% endblock %}{% block body %}
 <p><a href="/search">← 查找</a></p>
 <h1>{{ rec.spec.brand }} {{ rec.spec.model }} <span class="tag">{{ rec.confidence.label }}</span>{% if row.manual %}<span class="tag ok">有人工更正</span>{% endif %}</h1>
+<p class="muted"><a href="/innovation/new?from={{ ("/model?k=" ~ rec.key)|urlencode }}&amp;t={{ (rec.spec.brand ~ " " ~ rec.spec.model)|urlencode }}">記到發想室</a></p>
 <p><button type="button" class="small cmpadd" data-k="{{ rec.key }}">加入比較</button>
 <button type="button" class="small watch" data-k="{{ rec.key }}" aria-pressed="{{ 'true' if watching else 'false' }}">{{ "取消關注" if watching else "關注" }}</button>
 <span class="muted">關注後，這款的規格或可信度有變就會出現在首頁和「沒看過的」。</span></p>

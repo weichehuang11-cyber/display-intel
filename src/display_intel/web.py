@@ -38,20 +38,20 @@ from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import analytics, archive, corrections, report, signals, strategy
+from . import analytics, archive, corrections, innovation, report, signals, strategy
 from .config import ROOT
 from .db import DB
 from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.10.0"
+WEB_VERSION = "1.11.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
-            {"href": "/strategy", "label": "策略分析"}, {"href": "/search", "label": "查找"},
-            {"href": "/analysis", "label": "分析"}, {"href": "/unseen", "label": "沒看過的"}]
-NAV_MORE = [{"href": "/issues", "label": "歷期週報"}, {"href": "/rank", "label": "排行榜"},
+            {"href": "/strategy", "label": "策略分析"}, {"href": "/innovation", "label": "發想室"},
+            {"href": "/search", "label": "查找"}]
+NAV_MORE = [{"href": "/analysis", "label": "分析"}, {"href": "/unseen", "label": "沒看過的"}, {"href": "/issues", "label": "歷期週報"}, {"href": "/rank", "label": "排行榜"},
             {"href": "/compare", "label": "並排比較"}, {"href": "/corrections", "label": "更正"},
             {"href": "/howto", "label": "怎麼用"}, {"href": "/status", "label": "狀態與更新"}]
 NAV_TABS = [{"href": "/", "short": "重點", "icon": "★"}, {"href": "/signals", "short": "訊號", "icon": "◆"},
@@ -1183,6 +1183,7 @@ class App:
         self.settings = settings
         self.cfg = cfg
         self.state = State(settings.state_dir)
+        self.inno = innovation.Store(settings.state_dir)  # 只在 NAS 的 web-state
         self.auth = Auth(settings.password, self.state, settings.cookie_secure)
         self.snap: Snapshot | None = None
         self.build_lock = threading.Lock()
@@ -1484,6 +1485,36 @@ def make_handler(app: App):
             if path == "/strategy":
                 trade = strategy.load_tradeoff(app.settings.repo_dir / "config" / "tradeoff.yaml")
                 return self._send(200, app.render("strategy.html", st=strategy.build(snap.market, trade)))
+            if path == "/innovation":
+                allc = app.inno.cards()
+                arch = q.get("arch") == "1"
+                fq, fst = q.get("q", "").strip()[:60], q.get("stage", "")
+                cards = [c for c in allc if c.get("archived") == arch and (not fst or c.get("stage") == fst)
+                         and (not fq or fq.lower() in json.dumps(c, ensure_ascii=False).lower())]
+                cards.sort(key=lambda c: c.get("updated", ""), reverse=True)
+                rising = [r["name"] for r in strategy.radar(snap.market) if r["d30"] > r["prev30"] and r["d30"] >= 2]
+                return self._send(200, app.render("innovation.html", cards=cards, arch=arch, fq=fq, fst=fst,
+                                                  stages=innovation.STAGES, n_arch=sum(1 for c in allc if c.get("archived")),
+                                                  mx=innovation.matrix([c for c in allc if not c.get("archived")]),
+                                                  prompts=innovation.prompts(now_utc().isocalendar()[1], rising)))
+            if path in ("/innovation/new", "/innovation/edit"):
+                if path == "/innovation/edit":
+                    c = app.inno.get(q.get("id", ""))
+                    if not c:
+                        return self._send(404, app.render("msg.html", title="找不到", msg="找不到這張卡片。"))
+                else:
+                    src = innovation.safe_source(q.get("from", ""))
+                    c = innovation.clean({"title": q.get("t", ""), "sources": [src] if src else []})
+                    c["id"] = ""
+                return self._send(200, app.render("innovation_edit.html", c=c, stages=innovation.STAGES, feas=innovation.FEAS))
+            if path in ("/innovation/export.json", "/innovation/export.md", "/innovation/export.csv"):
+                cards, ext = app.inno.cards(), path.rsplit(".", 1)[1]
+                body = {"json": lambda: json.dumps({"version": 1, "cards": cards}, ensure_ascii=False, indent=1),
+                        "md": lambda: innovation.to_md(cards), "csv": lambda: innovation.to_csv(cards)}[ext]()
+                ctype = {"json": "application/json", "md": "text/markdown", "csv": "text/csv"}[ext] + "; charset=utf-8"
+                name = f"innovations-{datetime.now(TZ).strftime('%Y%m%d')}.{ext}"
+                return self._send(200, body.encode("utf-8"), ctype, {"Content-Disposition": f'attachment; filename="{name}"',
+                                                                     "Cache-Control": "no-store"})
             if path == "/howto":
                 return self._send(200, app.render("howto.html"))
             if path == "/search":
@@ -1604,7 +1635,7 @@ def make_handler(app: App):
                 return self._json(401, {"ok": False, "error": "請重新登入"})
             if self.headers.get("X-DI") != "1":
                 return self._json(403, {"ok": False, "error": "請從網頁操作"})
-            data = json.loads(self._body() or b"{}")
+            data = json.loads(self._body(2_100_000 if path == "/api/innovation/import" else 65536) or b"{}")
             if path == "/api/seen":
                 snap = app.snap
                 wacks = {}
@@ -1633,6 +1664,24 @@ def make_handler(app: App):
                 label = f"{n} 項標為已看" if data.get("all") else "標為已看"
                 uid = app.state.push_undo("seenw", {"seen": prev, "watch": prevw}, label) if (prev or prevw) else ""
                 return self._json(200, {"ok": True, "marked": n, "undo": uid})
+            if path == "/api/innovation/save":
+                try:
+                    c = app.inno.save(data if isinstance(data, dict) else {})
+                except ValueError as exc:
+                    return self._json(400, {"ok": False, "error": str(exc)})
+                return self._json(200, {"ok": True, "id": c["id"]})
+            if path == "/api/innovation/archive":
+                try:
+                    c = app.inno.archive(str(data.get("id", "")), bool(data.get("on")))
+                except ValueError as exc:
+                    return self._json(404, {"ok": False, "error": str(exc)})
+                return self._json(200, {"ok": True, "archived": c["archived"]})
+            if path == "/api/innovation/import":
+                try:
+                    r = app.inno.import_cards(data.get("cards") if isinstance(data, dict) else None)
+                except ValueError as exc:
+                    return self._json(400, {"ok": False, "error": str(exc)})
+                return self._json(200, {"ok": True} | r)
             if path == "/api/watch":
                 snap = app.snap
                 rec = snap.records.get(str(data.get("key", ""))) if snap else None
