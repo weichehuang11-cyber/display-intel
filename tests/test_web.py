@@ -738,3 +738,90 @@ def test_batch_1226_search_table_shortcuts_recent_and_highlight(site):
         assert out.returncode == 0, out.stderr
         assert json.loads(out.stdout) == [[[0, 4], [5, 9]], [[0, 6]], []]
         assert subprocess.run([node, "--check", str(web.STATIC / "app.js")], capture_output=True, timeout=30).returncode == 0
+
+
+INNO_HARNESS = r"""
+var calls=[],alerts=[],nav={href:'',reloaded:0};
+function mkEl(attrs){var h={};return {attrs:attrs||{},elements:[],files:null,
+  getAttribute:function(k){return k in this.attrs?this.attrs[k]:null},
+  addEventListener:function(t,f){h[t]=f},fire:function(t,e){return h[t](e||{preventDefault:function(){}})}}}
+var form=mkEl({'data-id':''});form.elements=[{name:'title',value:'低反射 OLED'},{name:'tags',value:'會議室，OLED'},{name:'',value:'x'}];
+var arch=mkEl({'data-id':'c1','data-on':'1'});
+var imp=mkEl({});imp.files=[{size:10,text:function(){return Promise.resolve('[{"title":"a"}]')}}];
+global.document={getElementById:function(id){return {innoform:form,innoimport:imp}[id]||null},
+  querySelectorAll:function(s){return s==='button.innoarch'?[arch]:[]}};
+global.window={alert:function(m){alerts.push(m)},confirm:function(){return true}};
+global.location={reload:function(){nav.reloaded++},set href(v){nav.href=v},get href(){return nav.href}};
+global.fetch=function(url,opt){calls.push([url,JSON.parse(opt.body),opt.headers['X-DI']]);var used=false;
+  var body={'/api/innovation/save':{ok:true,id:'c9'},'/api/innovation/archive':{ok:true,archived:true},
+            '/api/innovation/import':{ok:true,added:1,replaced:0,skipped:0}}[url];
+  return Promise.resolve({status:200,json:function(){if(used)return Promise.reject(new TypeError('body used'));used=true;return Promise.resolve(body)}})};
+eval(BLOCK);
+form.fire('submit');arch.fire('click');imp.fire('change');
+setTimeout(function(){console.log(JSON.stringify({calls:calls,alerts:alerts,href:nav.href,reloaded:nav.reloaded}))},50);
+"""
+
+
+def test_batch_1226b_innovation_js_top3_glossary_svg(site):
+    """1.12.0 第二批：發想室按鈕真的會送出（post 在區塊外看不到、回應被讀兩次的錯）、
+    本期重點關注的機型排前面（I2）、名詞解釋與縮寫（166、167）、圖表下載 SVG（140、178）。"""
+    import shutil
+    import subprocess
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    _, _, js = req(base + "/static/app.js")
+    block = js.split("// 發想室：")[1]
+    assert "function post(" in block and "r.json()}).then" not in block  # 自己定義 post，回應只讀一次
+    node = shutil.which("node")
+    if node:  # 用假的 DOM 實際跑一次發想室區塊：存卡片、封存、匯入都要打到 API，而且不出錯
+        prog = "var BLOCK=" + json.dumps("(function(){" + block.split("(function(){", 1)[1]) + ";" + INNO_HARNESS
+        out = subprocess.run([node, "-e", prog], capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0, out.stderr
+        r = json.loads(out.stdout)
+        assert [x[0] for x in r["calls"]] == ["/api/innovation/save", "/api/innovation/archive", "/api/innovation/import"]
+        assert all(x[2] == "1" for x in r["calls"]) and r["calls"][0][1]["tags"] == ["會議室", "OLED"]
+        assert r["calls"][1][1] == {"id": "c1", "on": True} and r["calls"][2][1] == {"cards": [{"title": "a"}]}
+        assert r["href"] == "/innovation#c-c9" and r["reloaded"] == 2 and r["alerts"] == ["新增 1、覆蓋 0、略過 0"]
+    # 同樣三個動作打真的 API（同來源＋X-DI）
+    code, j = api(base, "/api/innovation/save", c, {"title": "測試卡", "tags": ["a"]})
+    assert code == 200 and j["ok"]
+    assert api(base, "/api/innovation/archive", c, {"id": j["id"], "on": True})[1]["archived"] is True
+    assert api(base, "/api/innovation/archive", c, {"id": j["id"], "on": False})[1]["archived"] is False
+
+    # I2：關注的機型排在本期重點最前面
+    d = app.snap.issues[0]["date"]
+    sec = app.snap.issue_by_date[d]["sections"]
+    cards = [x for k in ("rumor_confirmed", "new", "updated") for x in sec.get(k) or []]
+    plain = web.issue_top3(app.snap, d)
+    assert not any(t["watch"] for t in plain)
+    target = next((x for x in cards if x["key"] not in {t["link"].split("k=")[-1] for t in plain[:1]}), cards[-1])
+    top = web.issue_top3(app.snap, d, {target["key"]: {}})
+    assert top[0]["watch"] and top[0]["title"].startswith("關注的機型") and target["model"] in top[0]["title"]
+    assert len(top) <= 3 and len({t["link"] for t in top}) == len(top)
+    assert web.issue_top3(app.snap, d, {"沒有|這款": {}}) == plain
+    app.state.set_watch(target["key"], web.watch_snapshot(app.snap.records[target["key"]]))
+    try:
+        _, _, body = req(base + "/", headers={"Cookie": c})
+        assert '<span class="tag new">關注</span><a href="/model?k=' in body.split("本期 3 個重點")[1]
+    finally:
+        app.state.set_watch(target["key"], None)
+
+    # 166、167：名詞解釋與縮寫在怎麼用頁
+    code, _, page = req(base + "/howto", headers={"Cookie": c})
+    assert code == 200 and 'id="glossary"' in page and 'id="abbrev"' in page and "style=" not in page.split("<main")[-1]
+    assert page.count("<dt>") == len(web.GLOSSARY) >= 15 and page.count("<tr><td><b>") == len(web.ABBREV) >= 20
+    assert "<dt>LTPO</dt>" in page and "Embedded DisplayPort" in page and "京東方" in page
+    assert len({t for t, _ in web.GLOSSARY}) == len(web.GLOSSARY) and len({a for a, *_ in web.ABBREV}) == len(web.ABBREV)
+
+    # 140、178：分析頁的圖旁邊有下載 SVG，按鈕指到存在的圖
+    import re
+    rows = [{"k": f"B|M{i}", "b": "B", "m": f"M{i}", "t": "OLED" if i % 2 else "IPS", "sdr": 300 + i * 50, "p3": 60 + i * 5,
+             "mk": "BOE" if i % 2 else "AUO"} for i in range(6)]
+    page = app.render("analysis.html", an=app.snap.analysis, sc=web.chart_scatter(rows), mkc=web.chart_makers(rows),
+                      ch_w=web.CH_W, ch_h=web.CH_H, ch_pad=web.CH_PAD).decode("utf-8")
+    fors = re.findall(r'class="small svgdl" data-for="([\w-]+)"', page)
+    assert fors == ["ch-scatter", "ch-makers"] and all(f'<svg class="chart" id="{f}"' in page for f in fors)
+    assert req(base + "/analysis", headers={"Cookie": c})[0] == 200
+    assert "function svgText" in js and "image/svg+xml" in js and "setAttribute('style'" not in js
+    if node:
+        assert subprocess.run([node, "--check", str(web.STATIC / "app.js")], capture_output=True, timeout=30).returncode == 0

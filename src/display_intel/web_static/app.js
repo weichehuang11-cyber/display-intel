@@ -244,6 +244,23 @@ $$('button.push').forEach(function(b){b.addEventListener('click',function(){
 $$('button.withdraw').forEach(function(b){b.addEventListener('click',function(){
   var tr=b.closest('tr');post('/api/withdraw',{csv:tr.getAttribute('data-csv')}).then(function(j){toastLater('已撤回這筆更正',j.undo);location.reload()})})});
 
+// ---------- 圖表下載 SVG（140、178） ----------
+// 頁面的顏色寫在 app.css，單獨的 SVG 檔看不到，所以把算好的顏色、字型寫成 SVG 屬性（不用 style 屬性）再存檔；底色用頁面底色
+var SVG_PROPS=['fill','fill-opacity','stroke','stroke-width','stroke-opacity','opacity','font-size','font-family','font-weight'];
+function svgText(svg){var c=svg.cloneNode(true),src=[svg].concat($$('*',svg)),dst=[c].concat($$('*',c));
+  src.forEach(function(n,i){var cs=getComputedStyle(n);SVG_PROPS.forEach(function(p){var v=cs.getPropertyValue(p);if(v)dst[i].setAttribute(p,v)})});
+  c.removeAttribute('class');c.setAttribute('xmlns','http://www.w3.org/2000/svg');
+  var vb=(svg.getAttribute('viewBox')||'').split(/\s+/),bg=document.createElementNS('http://www.w3.org/2000/svg','rect');
+  bg.setAttribute('width',vb[2]||svg.getAttribute('width')||'100%');bg.setAttribute('height',vb[3]||svg.getAttribute('height')||'100%');
+  bg.setAttribute('fill',getComputedStyle(document.body).backgroundColor||'#fff');c.insertBefore(bg,c.firstChild);
+  return '<?xml version="1.0" encoding="UTF-8"?>\n'+new XMLSerializer().serializeToString(c)}
+function svgName(n){var d=new Date();function z(x){return (x<10?'0':'')+x}
+  return 'display-intel-'+String(n||'chart').replace(/[^a-z0-9-]/gi,'')+'-'+d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'.svg'}
+$$('button.svgdl').forEach(function(b){b.addEventListener('click',function(){var svg=document.getElementById(b.getAttribute('data-for'));
+  if(!svg){toast('找不到這張圖');return}
+  var url=URL.createObjectURL(new Blob([svgText(svg)],{type:'image/svg+xml'})),a=el('a',null,{href:url,download:svgName(b.getAttribute('data-name'))});
+  document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url)},10000);toast('已下載 SVG，可以直接拉進簡報')})});
+
 // ---------- 立即更新 ----------
 var up=$('#update');
 if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m.textContent='更新中，最多幾分鐘…';
@@ -267,20 +284,24 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
   show()})();
 
 // 發想室：存卡片、封存／還原、匯入（資料只送到這台 NAS）
+// 這個區塊在上面那個大區塊外面，看不到那裡的 post，所以自己定義一個；回來的已經是 JSON，不要再 .json()
 (function(){var f=document.getElementById('innoform');
+  function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify(body||{})})
+    .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
   if(f)f.addEventListener('submit',function(e){e.preventDefault();var d={id:f.getAttribute('data-id')||''};
     Array.prototype.forEach.call(f.elements,function(x){if(x.name)d[x.name]=x.value});
     d.tags=(d.tags||'').split(/[,，、]/).map(function(s){return s.trim()}).filter(Boolean);
-    post('/api/innovation/save',d).then(function(r){return r.json()}).then(function(j){
+    post('/api/innovation/save',d).then(function(j){
       if(j.ok)location.href='/innovation#c-'+j.id;else window.alert(j.error||'沒有存成功')}).catch(function(){window.alert('沒有存成功，請再試一次')})});
   Array.prototype.forEach.call(document.querySelectorAll('button.innoarch'),function(b){b.addEventListener('click',function(){
-    post('/api/innovation/archive',{id:b.getAttribute('data-id'),on:b.getAttribute('data-on')==='1'}).then(function(r){return r.json()}).then(function(j){
-      if(j.ok)location.reload();else window.alert(j.error||'沒有成功')})})});
+    post('/api/innovation/archive',{id:b.getAttribute('data-id'),on:b.getAttribute('data-on')==='1'}).then(function(j){
+      if(j.ok)location.reload();else window.alert(j.error||'沒有成功')}).catch(function(){window.alert('連不到 NAS，沒有成功')})})});
   var imp=document.getElementById('innoimport');
   if(imp)imp.addEventListener('change',function(){var file=imp.files&&imp.files[0];if(!file)return;
     if(file.size>2e6){window.alert('檔案太大（上限 2 MB）');return}
     file.text().then(function(t){var j;try{j=JSON.parse(t)}catch(e){window.alert('不是 JSON 檔');return}
       if(!window.confirm('匯入後同 id 的卡片會被覆蓋（匯入前會先備份），要繼續嗎？'))return;
-      post('/api/innovation/import',{cards:j}).then(function(r){return r.json()}).then(function(r){
-        if(r.ok){window.alert('新增 '+r.added+'、覆蓋 '+r.replaced+'、略過 '+r.skipped);location.reload()}else window.alert(r.error||'匯入失敗')})})});
+      post('/api/innovation/import',{cards:j}).then(function(r){
+        if(r.ok){window.alert('新增 '+r.added+'、覆蓋 '+r.replaced+'、略過 '+r.skipped);location.reload()}else window.alert(r.error||'匯入失敗')})
+        .catch(function(){window.alert('連不到 NAS，沒有匯入')})})});
 })();

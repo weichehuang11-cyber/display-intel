@@ -213,3 +213,8 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 鍵盤 j／k（app.js 快捷鍵 handler，打字時不觸發、g 換頁 1.5 秒內不觸發）：依序找 #ftable 列、歷期搜尋結果、main 裡的 table.data 列、.list 項目，目前那一筆加 class kcur、焦點放在第一個連結（Enter 打開）
 - 查找頁「最近搜尋」：全文框打過的字（Enter、離開框、點結果時記）存在這台裝置的 localStorage di-recent，最多 10 筆、不分大小寫去重、可清除；和 di-saved 一樣不送到 NAS
 - 歷期搜尋結果把符合的字用 <mark> 標出來（`markRanges` 合併重疊、不分大小寫；`markWords` 只用 textContent，不用 HTML 字串）
+- 第二批（同 1.12.0）：
+  - 發想室修正：app.js 最後的發想室區塊在大區塊外面，原本呼叫的 `post` 不存在（ReferenceError），回應又多 `.json()` 一次；現在區塊內自己定義 `post`（同樣 X-DI、同來源），存卡片、封存／還原、匯入真的會送出，連不到 NAS 會提示。測試用 node＋假 DOM 實際跑這個區塊
+  - 本期 3 個重點（I2）：`issue_top3(snap, d, watched)`，關注清單的機型這期有傳聞證實／新機／規格更新就排最前面（被合併或改名的用 resolve_key 對），首頁標「關注」；沒關注的照原本順序
+  - 怎麼用頁加「名詞解釋」與「縮寫對照」（166、167）：資料在 web.py 的 `GLOSSARY`／`ABBREV`，只寫一般公認的定義，量法不一的地方直接講；可信度 A～E 照 schema.Confidence
+  - 分析頁兩張圖（亮度×色域、面板廠占比）旁邊「下載 SVG」（140、178）：app.js `svgText` 把 app.css 算好的顏色、字型寫成 SVG 屬性（不用 style 屬性，符合 CSP），加頁面底色，檔名 display-intel-<圖>-YYYYMMDD.svg；只做 SVG，沒做 PNG

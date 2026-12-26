@@ -141,3 +141,6 @@ tr.kcur td{background:rgba(11,107,203,.10)}#ftable tr.kcur td:first-child{backgr
 li.kcur{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
 mark{background:rgba(250,204,21,.45);color:inherit;border-radius:2px;padding:0 1px}
 .recent{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:6px 0}.recent[hidden]{display:none}
+/* 12-26 第二批：圖表下載、名詞解釋 */
+.chartdl{margin:4px 0 0;text-align:right}.chartdl button.small{margin-left:0}
+dl.gloss{margin:0 0 12px}dl.gloss dt{font-weight:600;margin-top:10px}dl.gloss dd{margin:2px 0 0 0;line-height:1.6}table.abbrev td:first-child{white-space:nowrap}
