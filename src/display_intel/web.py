@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.12.0"
+WEB_VERSION = "1.13.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -658,6 +658,24 @@ def pending_items(state: State, repo_corrections: Path) -> tuple[list[dict], set
     return out, in_repo
 
 
+def _run_stats(raw) -> dict:
+    """runs.stats（JSON）只留首頁健康那句要用的：sources、source_errors 的來源名稱、llm_probe。"""
+    try:
+        st = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(st, dict):
+        return {}
+    out = {}
+    if isinstance(st.get("sources"), dict):
+        out["sources"] = {str(k): v for k, v in st["sources"].items()}
+    if isinstance(st.get("source_errors"), dict):
+        out["source_errors"] = {str(k): True for k in st["source_errors"]}
+    if isinstance(st.get("llm_probe"), dict):
+        out["llm_probe"] = {str(k): v for k, v in st["llm_probe"].items()}
+    return out
+
+
 def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
     src = Path(cfg["report"]["database"])
     view = state.root / "view.sqlite"
@@ -722,7 +740,8 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
         sig = build_signals(recs, an, now)
         market = signals.build(db, by_key, now)
         run = db.conn.execute("SELECT stage, finished, stats FROM runs ORDER BY id DESC LIMIT 1").fetchone()
-        last_run = {"stage": run["stage"], "finished": tw(run["finished"])} if run else {}
+        last_run = {"stage": run["stage"], "finished": tw(run["finished"]), "iso": run["finished"] or "",
+                    "stats": _run_stats(run["stats"])} if run else {}
     finally:
         db.close()
     code, data_at = _git(settings.repo_dir, "log", "-1", "--format=%cI", "--", "data/intel.sqlite", timeout=20) \
@@ -1083,6 +1102,195 @@ def issue_top3(snap: "Snapshot", d: str, watched=()) -> list[dict]:
     upd = sec.get("updated") or []
     if upd:
         add(f"規格更新 {len(upd)} 款", "、".join(f"{c['brand']} {c['model']}" for c in upd[:3]), f"/issue/{d}#updated", "_upd")
+    return out
+
+
+# ---------------------------------------------------------------- 1.13.0：行事曆、RSS、健康一句話、同價位
+
+
+def launch_range(lp: str | None):
+    """文章寫的上市時間 → (開始日, 結束日（不含）, 文字)。只認「YYYY-MM」與「YYYY Qn」（Qn YYYY 也可）；只有年份的不算。"""
+    from datetime import date
+    s = (lp or "").strip()
+    m = re.search(r"(20\d\d)\D{0,3}[Qq]([1-4])", s) or re.search(r"[Qq]([1-4])\D{0,3}(20\d\d)", s)
+    if m:
+        y, q = (int(m.group(1)), int(m.group(2))) if m.group(1).startswith("20") else (int(m.group(2)), int(m.group(1)))
+        start = date(y, 3 * (q - 1) + 1, 1)
+        end = date(y + 1, 1, 1) if q == 4 else date(y, 3 * q + 1, 1)
+        return start, end, f"{y} Q{q}"
+    m = re.search(r"(20\d\d)[-/年.\s]*(\d{1,2})(?!\d)", s)
+    if m and 1 <= int(m.group(2)) <= 12:
+        y, mo = int(m.group(1)), int(m.group(2))
+        start = date(y, mo, 1)
+        end = date(y + 1, 1, 1) if mo == 12 else date(y, mo + 1, 1)
+        return start, end, f"{y}-{mo:02d}"
+    return None
+
+
+def _ics_text(s: str) -> str:
+    """iCalendar 文字跳脫（RFC 5545 3.3.11）：\\ ; , 換行。"""
+    return (s or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\r", "").replace("\n", "\\n")
+
+
+def _ics_fold(line: str) -> str:
+    """一行超過 75 個位元組就折行（續行以一個空白開頭），不切斷中文字。"""
+    out, cur = [], b""
+    for ch in line:
+        b = ch.encode("utf-8")
+        if len(cur) + len(b) > (75 if not out else 74):
+            out.append(cur.decode("utf-8"))
+            cur = b""
+        cur += b
+    out.append(cur.decode("utf-8"))
+    return "\r\n ".join(out)
+
+
+def launch_ics(snap: "Snapshot", now: datetime | None = None) -> str:
+    """146：文章寫明上市月份或季度的機型 → .ics 全天事件（月份＝整個月、季度＝整季）。
+    不含 E；D 傳聞的標題前加「傳聞」。UID 由機型 key 雜湊而來，重新匯入不會重複。"""
+    now = now or now_utc()
+    stamp = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//display-intel//web " + WEB_VERSION + "//ZH-TW",
+             "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:" + _ics_text("顯示器情報：機型上市時間")]
+    items = []
+    for rec in snap.records.values():
+        if rec.confidence == Confidence.E:
+            continue
+        r = launch_range(rec.spec.launch_period)
+        if not r:
+            continue
+        items.append((r, rec))
+    items.sort(key=lambda x: (x[0][0], (x[1].spec.brand or "").lower(), (x[1].spec.model or "").lower(), x[1].key))
+    for (start, end, label), rec in items:
+        s = rec.spec
+        name = " ".join(x for x in [s.brand, s.model] if x) or rec.key
+        screen = " ".join(x for x in [f'{_num(s.size_inch or rec.size_inferred)}"' if (s.size_inch or rec.size_inferred) else "",
+                                       s.panel_tech or "", f"{s.res_w}×{s.res_h}" if s.res_w and s.res_h else "",
+                                       f"{_num(s.refresh_hz)}Hz" if s.refresh_hz else ""] if x)
+        title = ("傳聞：" if rec.confidence == Confidence.D else "") + name + " 上市"
+        desc = f"上市時間（文章寫的）：{label}；可信度 {rec.confidence.value}" + (f"；螢幕 {screen}" if screen else "")
+        uid = hashlib.sha256(rec.key.encode("utf-8")).hexdigest()[:24] + "@display-intel"
+        lines += ["BEGIN:VEVENT", "UID:" + uid, "DTSTAMP:" + stamp,
+                  "DTSTART;VALUE=DATE:" + start.strftime("%Y%m%d"), "DTEND;VALUE=DATE:" + end.strftime("%Y%m%d"),
+                  "SUMMARY:" + _ics_text(title), "DESCRIPTION:" + _ics_text(desc), "TRANSP:TRANSPARENT", "END:VEVENT"]
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(_ics_fold(x) for x in lines) + "\r\n"
+
+
+def _xml(s) -> str:
+    """XML 文字跳脫；拿掉 XML 1.0 不允許的控制字元。"""
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(s or ""))
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+FEED_MAX = 20
+
+
+def issues_feed(snap: "Snapshot") -> str:
+    """30：歷期週報的 Atom 訂閱（/feed.xml，要登入）。連結用相對路徑（依訂閱網址解析，不讀 Host 標頭）。
+    每期一則：標題＝日期，內容＝各類數字＋本期 3 個重點。"""
+    issues = snap.issues[:FEED_MAX]
+    updated = (issues[0]["date"] if issues else datetime.now(TZ).strftime("%Y-%m-%d")) + "T22:00:00+08:00"
+    out = ['<?xml version="1.0" encoding="utf-8"?>', '<feed xmlns="http://www.w3.org/2005/Atom">',
+           "<title>顯示器情報週報</title>", '<link rel="alternate" href="/issues"/>', '<link rel="self" href="/feed.xml"/>',
+           "<id>tag:display-intel,2026:issues</id>", f"<updated>{updated}</updated>",
+           "<author><name>顯示器情報</name></author>"]
+    for i in issues:
+        d, c = i["date"], i["counts"]
+        nums = (f"新機 {c.get('new', 0)}、規格更新 {c.get('updated', 0)}、傳聞證實 {c.get('rumor_confirmed', 0)}、"
+                f"平台 {c.get('platform', 0)}、面板廠 {c.get('fab', 0)}")
+        try:
+            tops = [t["title"] for t in issue_top3(snap, d)]
+        except Exception:
+            tops = []
+        body = nums + ("。重點：" + "；".join(tops) if tops else "。")
+        out += ["<entry>", f"<title>{_xml('週報 ' + d)}</title>", f'<link rel="alternate" href="/issue/{_xml(d)}"/>',
+                f"<id>tag:display-intel,2026:issue-{_xml(d)}</id>", f"<updated>{_xml(d)}T22:00:00+08:00</updated>",
+                f"<summary>{_xml(body)}</summary>", "</entry>"]
+    out.append("</feed>")
+    return "\n".join(out) + "\n"
+
+
+HEALTH_WARN_DAYS, HEALTH_BAD_DAYS = 3, 7  # 蒐集一週跑 5 次，最長間隔 2 天
+
+
+def health_line(last_run: dict, sync: dict, now: datetime | None = None) -> dict:
+    """I85：首頁一句白話的系統健康（level ok／warn／bad、text、tips）。
+    只看已經有的資料：最近一次蒐集多久以前、來源有幾個出錯、AI 檢查、NAS 同步有沒有失敗。不另外連網。"""
+    now = now or now_utc()
+    tips: list[str] = []
+    level = "ok"
+    iso = (last_run or {}).get("iso") or ""
+    try:
+        fin = datetime.fromisoformat(iso)
+        if fin.tzinfo is None:
+            fin = fin.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        fin = None
+    if fin is None:
+        return {"level": "warn", "text": "還看不到蒐集紀錄，第一次蒐集完成後這裡會顯示系統狀態。", "tips": []}
+    days = max(0.0, (now - fin).total_seconds() / 86400)
+    ago = "不到 1 天前" if days < 1 else f"{int(days)} 天前"
+    if days > HEALTH_BAD_DAYS:
+        level = "bad"
+        tips.append(f"已經 {int(days)} 天沒有蒐集，到 GitHub 的 Actions 看 collect 有沒有跑")
+    elif days > HEALTH_WARN_DAYS:
+        level = "warn"
+        tips.append(f"{int(days)} 天沒有蒐集（平常最多隔 2 天）")
+    st = (last_run or {}).get("stats") or {}
+    srcs = st.get("sources") if isinstance(st.get("sources"), dict) else {}
+    errs = st.get("source_errors") if isinstance(st.get("source_errors"), dict) else {}
+    if srcs:
+        bad = sum(1 for n in srcs if n in errs)
+        if bad * 2 > len(srcs):
+            level = "bad" if level == "bad" else "warn"
+            tips.append(f"{len(srcs)} 個來源有 {bad} 個抓不到")
+        elif bad:
+            tips.append(f"{bad} 個來源抓不到（其他 {len(srcs) - bad} 個正常）")
+    probe = st.get("llm_probe") if isinstance(st.get("llm_probe"), dict) else {}
+    if probe and not any(v == "ok" for v in probe.values()):
+        level = "bad" if level == "bad" else "warn"
+        tips.append("AI 檢查沒通過，這次可能沒有萃取新規格")
+    if (sync or {}).get("error"):
+        level = "bad" if level == "bad" else "warn"
+        tips.append("NAS 最近一次同步失敗，網頁可能不是最新資料（看「狀態與更新」）")
+    head = {"ok": "系統正常", "warn": "要留意", "bad": "有問題"}[level]
+    text = f"{head}：最近一次蒐集是 {ago}（{tw(fin, '%m-%d %H:%M')}）"
+    return {"level": level, "text": text + ("。" if not tips else "，" + "；".join(tips) + "。"), "tips": tips}
+
+
+PEER_PCT, PEER_MAX = 15, 8
+
+
+def price_peers(snap: "Snapshot", key: str, pct: int = PEER_PCT, limit: int = PEER_MAX) -> list[dict]:
+    """161：同價位競品。美元起價在這款 ±pct% 內、不是 E 也不是 D 傳聞、不是同品牌同機型的其他選配；
+    同一個品牌＋機型只列一次（價差最小的那筆）。價差小的在前，同價差時尺寸接近的在前。沒有價格回傳空清單。"""
+    rec = snap.records.get(key)
+    base = _price_usd(rec) if rec else None
+    if not base:
+        return []
+    me = ((rec.spec.brand or "").lower(), (rec.spec.model or "").lower())
+    msz = rec.spec.size_inch or rec.size_inferred or 0
+    best: dict[tuple, tuple] = {}
+    for r in snap.records.values():
+        if r.key == key or r.confidence in (Confidence.D, Confidence.E):
+            continue
+        bm = ((r.spec.brand or "").lower(), (r.spec.model or "").lower())
+        if bm == me:
+            continue
+        p = _price_usd(r)
+        if not p or abs(p - base) > base * pct / 100:
+            continue
+        sz = r.spec.size_inch or r.size_inferred or 0
+        score = (abs(p - base), abs(sz - msz) if sz and msz else 99, r.key)
+        if bm not in best or score < best[bm][0]:
+            best[bm] = (score, r, p)
+    out = []
+    for score, r, p in sorted(best.values(), key=lambda x: x[0])[:limit]:
+        row = model_row(r)
+        diff = p - base
+        row["diff"] = "同價" if diff == 0 else (f"貴 US${diff:,}" if diff > 0 else f"便宜 US${-diff:,}")
+        out.append(row)
     return out
 
 
@@ -1564,6 +1772,7 @@ def make_handler(app: App):
                 latest = snap.issues[0] if snap.issues else None
                 return self._send(200, app.render("home.html", un=un, latest=latest,
                                                   watched=watch_items(snap, app.state.watches()),
+                                                  health=health_line(snap.last_run, app.state.sync_info()),
                                                   top3=issue_top3(snap, latest["date"], app.state.watches()) if latest else [],
                                                   latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"],
                                                   new_signals=signals.recent_count(snap.market, 7),
@@ -1607,6 +1816,13 @@ def make_handler(app: App):
                 name = f"innovations-{datetime.now(TZ).strftime('%Y%m%d')}.{ext}"
                 return self._send(200, body.encode("utf-8"), ctype, {"Content-Disposition": f'attachment; filename="{name}"',
                                                                      "Cache-Control": "no-store"})
+            if path == "/launches.ics":
+                name = f"display-intel-launches-{datetime.now(TZ).strftime('%Y%m%d')}.ics"
+                return self._send(200, launch_ics(snap).encode("utf-8"), "text/calendar; charset=utf-8",
+                                  {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+            if path == "/feed.xml":
+                return self._send(200, issues_feed(snap).encode("utf-8"), "application/atom+xml; charset=utf-8",
+                                  {"Cache-Control": "no-store"})
             if path == "/howto":
                 return self._send(200, app.render("howto.html", glossary=GLOSSARY, abbrev=ABBREV))
             if path == "/search":
@@ -1637,7 +1853,8 @@ def make_handler(app: App):
                                                   edit=edit_values(rec), edit_fields=EDIT_FIELDS, pending=pend,
                                                   can_push=bool(app.settings.github_token) and not self._external(),
                                                   today=datetime.now(TZ).strftime("%Y-%m-%d"),
-                                                  card=report.panel_card(rec), watching=watching))
+                                                  card=report.panel_card(rec), watching=watching,
+                                                  peers=price_peers(snap, rec.key), peer_pct=PEER_PCT))
             if path == "/issues":
                 return self._send(200, app.render("issues.html", issues=snap.issues, q=q.get("q", ""),
                                                   seen=app.state.seen()["items"], data=_json_script(snap.issue_search)))
