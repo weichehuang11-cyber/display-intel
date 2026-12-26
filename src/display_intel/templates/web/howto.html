@@ -11,4 +11,11 @@
 <li><b>資料錯了：</b>機型頁下方填更正，先存在這台 NAS；要寫回 GitHub 再到「更正」頁送出。</li>
 </ol>
 <p class="muted">手機：下方分頁列切換頁面，「更多」裡有其他頁。電腦：上方選單，Ctrl+K（Mac ⌘K）跳到任何頁或機型，/ 跳到搜尋框，? 看全部快捷鍵。</p>
+<h2 id="glossary">名詞解釋</h2>
+<dl class="gloss">{% for t, d in glossary %}<dt>{{ t }}</dt><dd>{{ d }}</dd>{% endfor %}</dl>
+<h2 id="abbrev">縮寫對照</h2>
+<div class="scroll"><table class="data abbrev"><thead><tr><th>縮寫</th><th>英文全名</th><th>中文</th></tr></thead><tbody>
+{% for a, en, zh in abbrev %}<tr><td><b>{{ a }}</b></td><td>{{ en or "—" }}</td><td>{{ zh }}</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="muted">各家量測方法不一樣，同一個名詞的數字不一定能直接比；有疑問以原始來源為準。</p>
 {% endblock %}

@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.11.0"
+WEB_VERSION = "1.12.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -814,14 +814,90 @@ def compare_table(snap: "Snapshot", keys: list[str]) -> dict:
     return {"recs": recs, "rows": rows, "missing": missing, "sel": [r.key for r in recs]}
 
 
+# 怎麼用頁的名詞解釋（166）與縮寫對照（167）。只寫一般公認的定義；各家量法不同的地方直接講。
+GLOSSARY = [
+    ("OLED", "每個像素自己發光，不需要背光；黑色可以整個關掉，所以對比很高。長時間顯示同一個畫面可能留下殘影（烙印）。"),
+    ("Tandem OLED（雙層 OLED）", "兩層發光層疊在一起。同樣亮度下每層用的電流比較小，比較耐用、也能做得更亮；代價是成本比較高。"),
+    ("Mini LED", "還是 LCD，只是背光改成很多顆小 LED、分區控制明暗（區域調光），亮度高、對比比一般 LCD 好；亮的東西旁邊可能看到光暈。"),
+    ("LCD 與 IPS", "LCD 靠背光加液晶控制亮暗；IPS 是其中一種液晶排列方式，斜著看顏色變化比較小。"),
+    ("LTPO", "一種面板背板（驅動像素的電晶體）技術，刷新率可以降得很低，畫面不動時比較省電。"),
+    ("IGZO（氧化物背板）", "用銦鎵鋅氧化物做的電晶體背板，漏電小，適合高解析度與低刷新率省電。"),
+    ("刷新率（Hz）", "畫面每秒更新幾次。120Hz 以上捲動、遊戲看起來比較順。"),
+    ("VRR（可變刷新率）", "螢幕跟著電腦送出的畫面張數調整刷新率，減少畫面撕裂和卡頓。"),
+    ("亮度（nits）", "nits 等於 cd/m²。SDR 亮度是平常畫面的亮度；HDR 峰值通常是小面積、短時間能到的最高亮度，兩個數字不能直接比。"),
+    ("色域（sRGB、DCI-P3、Adobe RGB）", "螢幕能顯示的顏色範圍，數字是相對那個標準的百分比。有的寫覆蓋率、有的寫面積比，數字不一定能直接比。"),
+    ("色準 ΔE", "顯示出來的顏色和標準顏色差多少，越小越準。各家量的色塊和軟體不同，不同來源的 ΔE 只能參考。"),
+    ("對比", "最亮和最暗的比值。OLED 黑色幾乎不亮，常寫 1,000,000:1，多半是行銷數字。"),
+    ("PWM 調光", "用很快的開關來調暗螢幕。頻率越低，對閃爍敏感的人越容易不舒服；頻率越高越好。"),
+    ("PPI（像素密度）", "每英吋有幾個像素，越高越細。解析度一樣時，螢幕越小 PPI 越高。"),
+    ("面板料號", "面板廠給每一種面板的型號，查得到原廠規格；同一款筆電可能用不同廠的面板。"),
+    ("EDID", "螢幕回報給電腦的識別資料，裡面有廠商代碼（例如 BOE、SDC）和產品代碼，可以用來判斷面板廠。"),
+    ("可信度 A～E", "本站的標示：A 官方、B 實測（評測、拆機）、C 媒體報導、D 傳聞、E 待確認（不列進週報）。"),
+    ("傳聞證實", "本站的分類：之前只有傳聞的機型，後來有官方或可信來源證實。"),
+]
+ABBREV = [
+    ("OLED", "Organic Light-Emitting Diode", "有機發光二極體"),
+    ("LCD", "Liquid Crystal Display", "液晶顯示器"),
+    ("IPS", "In-Plane Switching", "平面轉換（一種液晶排列）"),
+    ("TFT", "Thin-Film Transistor", "薄膜電晶體"),
+    ("LTPS", "Low-Temperature Polycrystalline Silicon", "低溫多晶矽"),
+    ("LTPO", "Low-Temperature Polycrystalline Oxide", "低溫多晶氧化物"),
+    ("IGZO", "Indium Gallium Zinc Oxide", "銦鎵鋅氧化物"),
+    ("HDR／SDR", "High／Standard Dynamic Range", "高／標準動態範圍"),
+    ("VRR", "Variable Refresh Rate", "可變刷新率"),
+    ("PWM", "Pulse-Width Modulation", "脈寬調變"),
+    ("PPI", "Pixels Per Inch", "每英吋像素數"),
+    ("EDID", "Extended Display Identification Data", "延伸顯示識別資料"),
+    ("eDP", "Embedded DisplayPort", "筆電內建螢幕用的 DisplayPort 介面"),
+    ("VESA", "Video Electronics Standards Association", "視訊電子標準協會（制定 DisplayPort、DisplayHDR）"),
+    ("FHD", "Full HD", "1920×1080"),
+    ("WUXGA", "Widescreen Ultra Extended Graphics Array", "1920×1200"),
+    ("QHD", "Quad HD", "2560×1440"),
+    ("WQXGA", "Wide Quad Extended Graphics Array", "2560×1600"),
+    ("UHD（4K）", "Ultra HD", "3840×2160"),
+    ("BOE", "", "京東方（面板廠）"),
+    ("AUO", "", "友達光電（面板廠）"),
+    ("CSOT", "TCL China Star Optoelectronics Technology", "TCL 華星光電（面板廠）"),
+    ("SDC", "Samsung Display", "三星顯示器（面板廠）"),
+    ("LGD", "LG Display", "樂金顯示器（面板廠）"),
+    ("RFI", "Request for Information", "向供應商詢問資訊的問題清單"),
+]
+
+
 RANK_METRICS = [
     ("refresh_hz", "刷新率", "Hz", True), ("sdr_nits", "SDR 亮度", "nits", True), ("hdr_peak_nits", "HDR 峰值亮度", "nits", True),
     ("dci_p3_pct", "DCI-P3", "%", True), ("ppi", "像素密度", "PPI", True), ("response_ms", "反應時間", "ms", False),
     ("pwm_hz", "PWM 頻率", "Hz", True), ("usd", "美元起價（低到高）", "US$", False),
+    ("contrast", "對比（高到低）", ":1", True), ("delta_e", "色準 ΔE（越小越準）", "", False),
 ]
 RANK_SIZES = {"": ("全部尺寸", 0, 99), "13": ("13–14.9 吋", 13, 14.95), "15": ("15–16.9 吋", 15, 16.95), "17": ("17 吋以上", 17, 99),
               "12": ("13 吋以下", 0, 12.95)}
 RANK_TOP = 30
+
+
+def contrast_ratio(v) -> float | None:
+    """對比欄位是文字（「1,000,000:1」「1.000:1」「700 : 1 (Typ.)」「1,500：1」「800」）→ 數字；看不懂或「∞:1」回傳 None。
+    「1.000」「1.200」這種點後剛好三位、沒有其他小數的當千分位。冒號後面不是 1 的不算（例如寫反了）。"""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) if v >= 100 else None
+    s = str(v).replace("：", ":")
+    head, sep, tail = s.partition(":")
+    if sep and not re.match(r"\s*1(?![\d.,])", tail):
+        return None
+    m = re.search(r"\d[\d,.]*", head)
+    if not m:
+        return None
+    t = m.group(0).rstrip(".,")
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+", t):
+        t = t.replace(".", "")
+    t = t.replace(",", "")
+    try:
+        x = float(t)
+    except ValueError:
+        return None
+    return x if x >= 100 else None
 
 
 def rank_rows(snap: "Snapshot", metric: str, size: str = "", tech: str = "", rumor: bool = False) -> list[dict]:
@@ -844,6 +920,8 @@ def rank_rows(snap: "Snapshot", metric: str, size: str = "", tech: str = "", rum
             v = rec.ppi
         elif m[0] == "usd":
             v = _price_usd(rec)
+        elif m[0] == "contrast":
+            v = contrast_ratio(rec.spec.contrast)
         else:
             v = getattr(rec.spec, m[0], None)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
@@ -854,7 +932,7 @@ def rank_rows(snap: "Snapshot", metric: str, size: str = "", tech: str = "", rum
         if v != prev:
             place, prev = i + 1, v
         r = model_row(rec)
-        r.update(place=place, v=_num(round(v, 1)), unit=m[2])
+        r.update(place=place, v=f"{v:,.0f}" if m[0] == "contrast" else _num(round(v, 2 if m[0] == "delta_e" else 1)), unit=m[2])
         rows.append(r)
     return rows
 
@@ -941,24 +1019,38 @@ def chart_makers(rows: list[dict], top: int = 10) -> dict:
 # ---------------------------------------------------------------- 本期 3 個重點
 
 
-def issue_top3(snap: "Snapshot", d: str) -> list[dict]:
-    """一期週報的 3 個重點（程式挑，不經 AI）：傳聞證實 → 新機最高刷新率、最亮、最高 PPI → 首見面板技術 → 面板廠、平台。
-    每個重點：title、detail、link。同一款只出現一次。"""
+def issue_top3(snap: "Snapshot", d: str, watched=()) -> list[dict]:
+    """一期週報的 3 個重點（程式挑，不經 AI）：你關注的機型（這期有傳聞證實、新機、規格更新）→ 傳聞證實 →
+    新機最高刷新率、最亮、最高 PPI → 首見面板技術 → 面板廠、平台。
+    每個重點：title、detail、link、watch（是不是關注的機型）。同一款只出現一次。
+    watched：關注清單的 key；被合併或改名的用 resolve_key 換成現在那一筆再比。"""
     iss = snap.issue_by_date.get(d)
     if not iss:
         return []
     out: list[dict] = []
     used: set[str] = set()
+    wset: set[str] = set()
+    for k in watched or ():
+        wset.add(k)
+        if k not in snap.records:
+            alt = resolve_key(snap, k)
+            if len(alt) == 1:
+                wset.add(alt[0])
 
     def add(title, detail, link, key=""):
         if len(out) < 3 and (not key or key not in used):
-            out.append({"title": title, "detail": detail, "link": link})
+            out.append({"title": title, "detail": detail, "link": link, "watch": bool(key) and key in wset})
             used.add(key)
 
     def mlink(k):
         return "/model?k=" + quote(k, safe="")
 
     sec = iss["sections"]
+    if wset:  # I2：關注的機型排最前面
+        for kind, label in (("rumor_confirmed", "傳聞證實"), ("new", "新機"), ("updated", "規格更新")):
+            for c in sec.get(kind) or []:
+                if c.get("key") in wset:
+                    add(f"關注的機型{label}：{c['brand']} {c['model']}", c["screen"], mlink(c["key"]), c["key"])
     rc = sec.get("rumor_confirmed") or []
     if rc:
         c = rc[0]
@@ -1472,7 +1564,7 @@ def make_handler(app: App):
                 latest = snap.issues[0] if snap.issues else None
                 return self._send(200, app.render("home.html", un=un, latest=latest,
                                                   watched=watch_items(snap, app.state.watches()),
-                                                  top3=issue_top3(snap, latest["date"]) if latest else [],
+                                                  top3=issue_top3(snap, latest["date"], app.state.watches()) if latest else [],
                                                   latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"],
                                                   new_signals=signals.recent_count(snap.market, 7),
                                                   market_top=sorted([s for s in snap.market if s["age"] <= 7 and s["cat"] != "panel"],
@@ -1516,7 +1608,7 @@ def make_handler(app: App):
                 return self._send(200, body.encode("utf-8"), ctype, {"Content-Disposition": f'attachment; filename="{name}"',
                                                                      "Cache-Control": "no-store"})
             if path == "/howto":
-                return self._send(200, app.render("howto.html"))
+                return self._send(200, app.render("howto.html", glossary=GLOSSARY, abbrev=ABBREV))
             if path == "/search":
                 return self._send(200, app.render("search.html", q=q.get("q", ""),
                                                   data=_json_script(snap.rows)))

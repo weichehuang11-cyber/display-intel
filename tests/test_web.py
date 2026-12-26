@@ -671,3 +671,157 @@ def test_innovation_room_store_pages_and_privacy(site):
     assert innovation.to_csv([innovation.clean({"title": "=cmd()"})]).splitlines()[1].startswith("'=cmd()")
     m = innovation.matrix([{"pains": ["a"], "enablers": ["x", "y"]}, {"pains": ["a"], "enablers": ["x"]}])
     assert m["cells"]["a"] == {"x": 2, "y": 1}
+
+
+def test_contrast_ratio_parsing():
+    """1.12.0：對比是文字欄位，排行前先轉成數字；∞、寫反、看不懂的不列。"""
+    cr = web.contrast_ratio
+    assert cr("1,000,000:1") == 1_000_000 and cr("1000000:1") == 1_000_000 and cr("1000:1") == 1000
+    assert cr("1.000:1") == 1000 and cr("1.200:1") == 1200  # 歐式千分位
+    assert cr("1,500：1") == 1500 and cr("700 : 1 (Typ.) ( Transmission )") == 700 and cr("700:1 typical") == 700
+    assert cr("800") == 800 and cr(1500) == 1500
+    for bad in ["∞:1", "1:1000", "", None, "高對比", 3.5, True]:
+        assert cr(bad) is None, bad
+
+
+def test_rank_contrast_and_delta_e(site):
+    """1.12.0（清單 57、58）：排行榜可依對比（高到低）與色準 ΔE（越小越前面）排。"""
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    ka = next(r["k"] for r in app.snap.rows if r["b"] == "Acme")
+    kb = next(r["k"] for r in app.snap.rows if r["b"] == "Bolt")
+    assert {"contrast", "delta_e"} <= {m[0] for m in web.RANK_METRICS}
+    assert next(m for m in web.RANK_METRICS if m[0] == "contrast")[3] is True       # 對比越高越好
+    assert next(m for m in web.RANK_METRICS if m[0] == "delta_e")[3] is False       # ΔE 越小越好
+    assert "delta_e" in web.LOWER_BETTER
+    app.snap.records[ka].spec.contrast, app.snap.records[kb].spec.contrast = "1,000,000:1", "1500:1"
+    app.snap.records[ka].spec.delta_e, app.snap.records[kb].spec.delta_e = 1.47, 0.49
+    r = web.rank_rows(app.snap, "contrast")
+    assert [x["b"] for x in r] == ["Acme", "Bolt"] and r[0]["v"] == "1,000,000" and r[0]["unit"] == ":1"
+    r = web.rank_rows(app.snap, "delta_e")
+    assert [x["b"] for x in r] == ["Bolt", "Acme"] and r[0]["v"] == "0.49"
+    app.snap.records[kb].spec.contrast = "∞:1"
+    assert [x["b"] for x in web.rank_rows(app.snap, "contrast")] == ["Acme"]
+    for f in ("contrast", "delta_e"):
+        code, _, body = req(base + "/rank?f=" + f, headers={"Cookie": c})
+        assert code == 200 and "<x>" not in body and f'value="{f}" selected' in body
+    _, _, body = req(base + "/rank?f=contrast", headers={"Cookie": c})
+    assert "<b>1,000,000</b>:1" in body
+
+
+def test_batch_1226_search_table_shortcuts_recent_and_highlight(site):
+    """1.12.0：第一欄固定（I25）、j／k 移動（I76）、最近搜尋（I34）、歷期搜尋標出符合的字（I45）。"""
+    import re
+    import shutil
+    import subprocess
+    _, base, _ = site
+    c = login(base, "correct%20horse")
+    _, _, css = req(base + "/static/app.css")
+    sticky = css.split("#ftable th:first-child,#ftable td:first-child")[1].split("}")[0]
+    assert "position:sticky" in sticky and "left:0" in sticky and "background:var(--card)" in sticky
+    _, _, page = req(base + "/search", headers={"Cookie": c})
+    assert 'id="recent"' in page and "j／k" in page and "style=" not in page.split("<main")[-1]
+    _, _, js = req(base + "/static/app.js")
+    # j／k 在快捷鍵處理裡，打字時不觸發（同一個 handler 先檢查 typing）
+    handler = js.split("var GO=")[1].split("var dataEl=")[0]
+    assert "e.key==='j'||e.key==='k'" in handler and "rowMove(" in handler and "typing(e.target)" in handler
+    assert set(dict(re.findall(r"(\w):'(/[a-z]*)'", handler.split(";")[0]))) & {"j", "k"} == set()  # 不和 g 換頁衝突
+    # 最近搜尋：localStorage di-recent、最多 10 筆、可清除
+    assert "di-recent" in js and "RECENT_MAX=10" in js and "清除最近搜尋" in js
+    # 標出符合的字：不用 innerHTML
+    assert "function markWords" in js and "innerHTML" not in js and "markWords(el('a'" in js
+    node = shutil.which("node")
+    if node:  # 有 node 就實際跑一次 markRanges（合併重疊、不分大小寫）
+        src = re.search(r"function markRanges\(.*?return out\}", js, re.S).group(0)
+        prog = src + ";console.log(JSON.stringify([markRanges('OLED oled Samsung',['oled']),markRanges('abcabc',['abc','bca']),markRanges('x',[''])]))"
+        out = subprocess.run([node, "-e", prog], capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout) == [[[0, 4], [5, 9]], [[0, 6]], []]
+        assert subprocess.run([node, "--check", str(web.STATIC / "app.js")], capture_output=True, timeout=30).returncode == 0
+
+
+INNO_HARNESS = r"""
+var calls=[],alerts=[],nav={href:'',reloaded:0};
+function mkEl(attrs){var h={};return {attrs:attrs||{},elements:[],files:null,
+  getAttribute:function(k){return k in this.attrs?this.attrs[k]:null},
+  addEventListener:function(t,f){h[t]=f},fire:function(t,e){return h[t](e||{preventDefault:function(){}})}}}
+var form=mkEl({'data-id':''});form.elements=[{name:'title',value:'低反射 OLED'},{name:'tags',value:'會議室，OLED'},{name:'',value:'x'}];
+var arch=mkEl({'data-id':'c1','data-on':'1'});
+var imp=mkEl({});imp.files=[{size:10,text:function(){return Promise.resolve('[{"title":"a"}]')}}];
+global.document={getElementById:function(id){return {innoform:form,innoimport:imp}[id]||null},
+  querySelectorAll:function(s){return s==='button.innoarch'?[arch]:[]}};
+global.window={alert:function(m){alerts.push(m)},confirm:function(){return true}};
+global.location={reload:function(){nav.reloaded++},set href(v){nav.href=v},get href(){return nav.href}};
+global.fetch=function(url,opt){calls.push([url,JSON.parse(opt.body),opt.headers['X-DI']]);var used=false;
+  var body={'/api/innovation/save':{ok:true,id:'c9'},'/api/innovation/archive':{ok:true,archived:true},
+            '/api/innovation/import':{ok:true,added:1,replaced:0,skipped:0}}[url];
+  return Promise.resolve({status:200,json:function(){if(used)return Promise.reject(new TypeError('body used'));used=true;return Promise.resolve(body)}})};
+eval(BLOCK);
+form.fire('submit');arch.fire('click');imp.fire('change');
+setTimeout(function(){console.log(JSON.stringify({calls:calls,alerts:alerts,href:nav.href,reloaded:nav.reloaded}))},50);
+"""
+
+
+def test_batch_1226b_innovation_js_top3_glossary_svg(site):
+    """1.12.0 第二批：發想室按鈕真的會送出（post 在區塊外看不到、回應被讀兩次的錯）、
+    本期重點關注的機型排前面（I2）、名詞解釋與縮寫（166、167）、圖表下載 SVG（140、178）。"""
+    import shutil
+    import subprocess
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    _, _, js = req(base + "/static/app.js")
+    block = js.split("// 發想室：")[1]
+    assert "function post(" in block and "r.json()}).then" not in block  # 自己定義 post，回應只讀一次
+    node = shutil.which("node")
+    if node:  # 用假的 DOM 實際跑一次發想室區塊：存卡片、封存、匯入都要打到 API，而且不出錯
+        prog = "var BLOCK=" + json.dumps("(function(){" + block.split("(function(){", 1)[1]) + ";" + INNO_HARNESS
+        out = subprocess.run([node, "-e", prog], capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0, out.stderr
+        r = json.loads(out.stdout)
+        assert [x[0] for x in r["calls"]] == ["/api/innovation/save", "/api/innovation/archive", "/api/innovation/import"]
+        assert all(x[2] == "1" for x in r["calls"]) and r["calls"][0][1]["tags"] == ["會議室", "OLED"]
+        assert r["calls"][1][1] == {"id": "c1", "on": True} and r["calls"][2][1] == {"cards": [{"title": "a"}]}
+        assert r["href"] == "/innovation#c-c9" and r["reloaded"] == 2 and r["alerts"] == ["新增 1、覆蓋 0、略過 0"]
+    # 同樣三個動作打真的 API（同來源＋X-DI）
+    code, j = api(base, "/api/innovation/save", c, {"title": "測試卡", "tags": ["a"]})
+    assert code == 200 and j["ok"]
+    assert api(base, "/api/innovation/archive", c, {"id": j["id"], "on": True})[1]["archived"] is True
+    assert api(base, "/api/innovation/archive", c, {"id": j["id"], "on": False})[1]["archived"] is False
+
+    # I2：關注的機型排在本期重點最前面
+    d = app.snap.issues[0]["date"]
+    sec = app.snap.issue_by_date[d]["sections"]
+    cards = [x for k in ("rumor_confirmed", "new", "updated") for x in sec.get(k) or []]
+    plain = web.issue_top3(app.snap, d)
+    assert not any(t["watch"] for t in plain)
+    target = next((x for x in cards if x["key"] not in {t["link"].split("k=")[-1] for t in plain[:1]}), cards[-1])
+    top = web.issue_top3(app.snap, d, {target["key"]: {}})
+    assert top[0]["watch"] and top[0]["title"].startswith("關注的機型") and target["model"] in top[0]["title"]
+    assert len(top) <= 3 and len({t["link"] for t in top}) == len(top)
+    assert web.issue_top3(app.snap, d, {"沒有|這款": {}}) == plain
+    app.state.set_watch(target["key"], web.watch_snapshot(app.snap.records[target["key"]]))
+    try:
+        _, _, body = req(base + "/", headers={"Cookie": c})
+        assert '<span class="tag new">關注</span><a href="/model?k=' in body.split("本期 3 個重點")[1]
+    finally:
+        app.state.set_watch(target["key"], None)
+
+    # 166、167：名詞解釋與縮寫在怎麼用頁
+    code, _, page = req(base + "/howto", headers={"Cookie": c})
+    assert code == 200 and 'id="glossary"' in page and 'id="abbrev"' in page and "style=" not in page.split("<main")[-1]
+    assert page.count("<dt>") == len(web.GLOSSARY) >= 15 and page.count("<tr><td><b>") == len(web.ABBREV) >= 20
+    assert "<dt>LTPO</dt>" in page and "Embedded DisplayPort" in page and "京東方" in page
+    assert len({t for t, _ in web.GLOSSARY}) == len(web.GLOSSARY) and len({a for a, *_ in web.ABBREV}) == len(web.ABBREV)
+
+    # 140、178：分析頁的圖旁邊有下載 SVG，按鈕指到存在的圖
+    import re
+    rows = [{"k": f"B|M{i}", "b": "B", "m": f"M{i}", "t": "OLED" if i % 2 else "IPS", "sdr": 300 + i * 50, "p3": 60 + i * 5,
+             "mk": "BOE" if i % 2 else "AUO"} for i in range(6)]
+    page = app.render("analysis.html", an=app.snap.analysis, sc=web.chart_scatter(rows), mkc=web.chart_makers(rows),
+                      ch_w=web.CH_W, ch_h=web.CH_H, ch_pad=web.CH_PAD).decode("utf-8")
+    fors = re.findall(r'class="small svgdl" data-for="([\w-]+)"', page)
+    assert fors == ["ch-scatter", "ch-makers"] and all(f'<svg class="chart" id="{f}"' in page for f in fors)
+    assert req(base + "/analysis", headers={"Cookie": c})[0] == 200
+    assert "function svgText" in js and "image/svg+xml" in js and "setAttribute('style'" not in js
+    if node:
+        assert subprocess.run([node, "--check", str(web.STATIC / "app.js")], capture_output=True, timeout=30).returncode == 0
