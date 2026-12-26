@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.11.0"
+WEB_VERSION = "1.12.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -818,10 +818,36 @@ RANK_METRICS = [
     ("refresh_hz", "刷新率", "Hz", True), ("sdr_nits", "SDR 亮度", "nits", True), ("hdr_peak_nits", "HDR 峰值亮度", "nits", True),
     ("dci_p3_pct", "DCI-P3", "%", True), ("ppi", "像素密度", "PPI", True), ("response_ms", "反應時間", "ms", False),
     ("pwm_hz", "PWM 頻率", "Hz", True), ("usd", "美元起價（低到高）", "US$", False),
+    ("contrast", "對比（高到低）", ":1", True), ("delta_e", "色準 ΔE（越小越準）", "", False),
 ]
 RANK_SIZES = {"": ("全部尺寸", 0, 99), "13": ("13–14.9 吋", 13, 14.95), "15": ("15–16.9 吋", 15, 16.95), "17": ("17 吋以上", 17, 99),
               "12": ("13 吋以下", 0, 12.95)}
 RANK_TOP = 30
+
+
+def contrast_ratio(v) -> float | None:
+    """對比欄位是文字（「1,000,000:1」「1.000:1」「700 : 1 (Typ.)」「1,500：1」「800」）→ 數字；看不懂或「∞:1」回傳 None。
+    「1.000」「1.200」這種點後剛好三位、沒有其他小數的當千分位。冒號後面不是 1 的不算（例如寫反了）。"""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) if v >= 100 else None
+    s = str(v).replace("：", ":")
+    head, sep, tail = s.partition(":")
+    if sep and not re.match(r"\s*1(?![\d.,])", tail):
+        return None
+    m = re.search(r"\d[\d,.]*", head)
+    if not m:
+        return None
+    t = m.group(0).rstrip(".,")
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+", t):
+        t = t.replace(".", "")
+    t = t.replace(",", "")
+    try:
+        x = float(t)
+    except ValueError:
+        return None
+    return x if x >= 100 else None
 
 
 def rank_rows(snap: "Snapshot", metric: str, size: str = "", tech: str = "", rumor: bool = False) -> list[dict]:
@@ -844,6 +870,8 @@ def rank_rows(snap: "Snapshot", metric: str, size: str = "", tech: str = "", rum
             v = rec.ppi
         elif m[0] == "usd":
             v = _price_usd(rec)
+        elif m[0] == "contrast":
+            v = contrast_ratio(rec.spec.contrast)
         else:
             v = getattr(rec.spec, m[0], None)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
@@ -854,7 +882,7 @@ def rank_rows(snap: "Snapshot", metric: str, size: str = "", tech: str = "", rum
         if v != prev:
             place, prev = i + 1, v
         r = model_row(rec)
-        r.update(place=place, v=_num(round(v, 1)), unit=m[2])
+        r.update(place=place, v=f"{v:,.0f}" if m[0] == "contrast" else _num(round(v, 2 if m[0] == "delta_e" else 1)), unit=m[2])
         rows.append(r)
     return rows
 

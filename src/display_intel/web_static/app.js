@@ -74,12 +74,20 @@ var pb=$('#palbtn');if(pb)pb.addEventListener('click',palOpen);
 // 打字時不觸發；按 g 之後 1.5 秒內按第二個鍵
 var GO={h:'/',s:'/search',i:'/issues',a:'/analysis',r:'/rank',c:'/compare',u:'/unseen',e:'/corrections'};
 var gAt=0;
+// j／k：在這頁的結果（查找表、排行、比較、歷期搜尋、訊號、沒看過的…）一筆一筆移動，焦點放在那一筆的第一個連結，按 Enter 打開
+var ROW_SEL=['#ftable tbody tr','#ihits>li','main table.data tr','main .list>li'];
+function rowItems(){for(var i=0;i<ROW_SEL.length;i++){var it=$$(ROW_SEL[i]).filter(function(x){return (x.tagName==='LI'||x.querySelector('td'))&&x.querySelector('a[href]')&&x.offsetParent!==null});if(it.length)return it}return []}
+function rowMove(it,d){var cur=-1;for(var i=0;i<it.length;i++)if(it[i].classList.contains('kcur')||it[i].contains(document.activeElement)){cur=i;break}
+  var n=cur<0?(d>0?0:it.length-1):Math.max(0,Math.min(it.length-1,cur+d));
+  $$('.kcur').forEach(function(x){x.classList.remove('kcur')});it[n].classList.add('kcur');
+  var a=it[n].querySelector('a[href]');if(a)a.focus({preventScroll:true});if(it[n].scrollIntoView)it[n].scrollIntoView({block:'nearest'})}
 function typing(t){return !!t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable)}
 document.addEventListener('keydown',function(e){
   if(e.ctrlKey||e.metaKey||e.altKey||typing(e.target)||(pal&&!pal.wrap.hidden))return;
   if(e.key==='/'){e.preventDefault();var f=$('#fq')||$('#iq');if(f)f.focus();else palOpen();return}
-  if(e.key==='?'){e.preventDefault();toast('快捷鍵：/ 搜尋、Ctrl+K 跳到任何頁或機型、g 再按 h 首頁、s 查找、i 歷期、a 分析、r 排行、c 比較、u 沒看過的、e 更正');return}
+  if(e.key==='?'){e.preventDefault();toast('快捷鍵：/ 搜尋、j／k 下一筆／上一筆（Enter 打開）、Ctrl+K 跳到任何頁或機型、g 再按 h 首頁、s 查找、i 歷期、a 分析、r 排行、c 比較、u 沒看過的、e 更正');return}
   if(e.key==='g'){gAt=Date.now();return}
+  if((e.key==='j'||e.key==='k')&&Date.now()-gAt>=1500){var it=rowItems();if(!it.length)return;e.preventDefault();rowMove(it,e.key==='j'?1:-1);return}
   if(Date.now()-gAt<1500&&GO.hasOwnProperty(e.key)){gAt=0;location.href=GO[e.key]}});
 
 var dataEl=$('#data');var DATA=dataEl?JSON.parse(dataEl.textContent):null;
@@ -142,6 +150,21 @@ if(table&&DATA){
     var n=window.prompt('這組條件叫什麼？',($('#fq').value||'我的條件').slice(0,30));if(!n)return;n=n.trim().slice(0,30);if(!n)return;
     var v=savedGet().filter(function(s){return s.n!==n});v.unshift({n:n,q:q});savedSet(v);toast('已存「'+n+'」')});
   savedShow();
+  // 最近搜尋（全文框打過的字，只記在這台裝置，最多 10 筆）
+  var RECENT_MAX=10;
+  function recentGet(){try{var v=JSON.parse(localStorage.getItem('di-recent')||'[]');return Array.isArray(v)?v.filter(function(x){return typeof x==='string'&&x.trim()}).slice(0,RECENT_MAX):[]}catch(e){return []}}
+  function recentSet(v){try{if(v.length)localStorage.setItem('di-recent',JSON.stringify(v.slice(0,RECENT_MAX)));else localStorage.removeItem('di-recent')}catch(e){}recentShow()}
+  function recentAdd(){var q=$('#fq').value.trim().slice(0,60);if(q.length<2)return;
+    var v=recentGet().filter(function(x){return norm(x)!==norm(q)});v.unshift(q);recentSet(v)}
+  function recentShow(){var box=$('#recent'),v=recentGet();if(!box)return;box.textContent='';box.hidden=!v.length;if(!v.length)return;
+    box.appendChild(el('span','最近搜尋：',{'class':'muted'}));
+    v.forEach(function(q){box.appendChild(el('a',q,{href:'/search?q='+encodeURIComponent(q)}))});
+    var x=el('button','清除',{type:'button','class':'small','aria-label':'清除最近搜尋'});
+    x.addEventListener('click',function(){recentSet([]);toast('已清除最近搜尋')});box.appendChild(x)}
+  $('#fq').addEventListener('change',recentAdd);
+  $('#fq').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();recentAdd()}});
+  table.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('tbody a'))recentAdd()});
+  recentShow();
   // 表格欄位自選（只記在這台裝置；機型欄一定顯示）
   var COLS=$$('thead th',table).map(function(th){return th.textContent});
   function hiddenGet(){try{var v=JSON.parse(localStorage.getItem('di-cols')||'[]');return Array.isArray(v)?v:[]}catch(e){return []}}
@@ -156,6 +179,17 @@ if(table&&DATA){
   run();
 }
 
+// ---------- 搜尋字標出來 ----------
+// 不用 HTML 字串：文字切段後用 textContent＋<mark>，資料裡的 < > 不會變成標籤
+function markRanges(text,words){var low=String(text).toLowerCase(),rs=[];if(low.length!==String(text).length)return rs;
+  words.forEach(function(w){if(!w)return;var i=low.indexOf(w);while(i>=0){rs.push([i,i+w.length]);i=low.indexOf(w,i+w.length)}});
+  rs.sort(function(a,b){return a[0]-b[0]||b[1]-a[1]});var out=[];
+  rs.forEach(function(r){var l=out[out.length-1];if(l&&r[0]<=l[1])l[1]=Math.max(l[1],r[1]);else out.push([r[0],r[1]])});return out}
+function markWords(node,text,words){text=String(text==null?'':text);var at=0;
+  markRanges(text,words).forEach(function(r){if(r[0]>at)node.appendChild(document.createTextNode(text.slice(at,r[0])));
+    node.appendChild(el('mark',text.slice(r[0],r[1])));at=r[1]});
+  if(at<text.length)node.appendChild(document.createTextNode(text.slice(at)));return node}
+
 // ---------- 歷期週報搜尋 ----------
 var iq=$('#iq');
 if(iq&&DATA){
@@ -163,9 +197,9 @@ if(iq&&DATA){
     var hits=DATA.filter(function(r){var s=norm(r.t+' '+r.d);return w.every(function(x){return s.indexOf(x)>=0})});
     $('#in').textContent='找到 '+hits.length+' 筆'+(hits.length>300?'（只列前 300）':'');
     hits.slice(0,300).forEach(function(r){var li=document.createElement('li');
-      li.appendChild(el('a',r.d+' '+r.k+'：'+r.n,{href:r.key?'/model?k='+encodeURIComponent(r.key):'/issue/'+r.d}));
+      li.appendChild(markWords(el('a',null,{href:r.key?'/model?k='+encodeURIComponent(r.key):'/issue/'+r.d}),r.d+' '+r.k+'：'+r.n,w));
       li.appendChild(document.createTextNode(' '));li.appendChild(el('a','（那一期）',{href:'/issue/'+r.d,'class':'muted'}));
-      if(r.s)li.appendChild(el('div',r.s,{'class':'muted'}));out.appendChild(li)})}
+      if(r.s)li.appendChild(markWords(el('div',null,{'class':'muted'}),r.s,w));out.appendChild(li)})}
   iq.addEventListener('input',irun);irun();
 }
 

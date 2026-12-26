@@ -671,3 +671,70 @@ def test_innovation_room_store_pages_and_privacy(site):
     assert innovation.to_csv([innovation.clean({"title": "=cmd()"})]).splitlines()[1].startswith("'=cmd()")
     m = innovation.matrix([{"pains": ["a"], "enablers": ["x", "y"]}, {"pains": ["a"], "enablers": ["x"]}])
     assert m["cells"]["a"] == {"x": 2, "y": 1}
+
+
+def test_contrast_ratio_parsing():
+    """1.12.0：對比是文字欄位，排行前先轉成數字；∞、寫反、看不懂的不列。"""
+    cr = web.contrast_ratio
+    assert cr("1,000,000:1") == 1_000_000 and cr("1000000:1") == 1_000_000 and cr("1000:1") == 1000
+    assert cr("1.000:1") == 1000 and cr("1.200:1") == 1200  # 歐式千分位
+    assert cr("1,500：1") == 1500 and cr("700 : 1 (Typ.) ( Transmission )") == 700 and cr("700:1 typical") == 700
+    assert cr("800") == 800 and cr(1500) == 1500
+    for bad in ["∞:1", "1:1000", "", None, "高對比", 3.5, True]:
+        assert cr(bad) is None, bad
+
+
+def test_rank_contrast_and_delta_e(site):
+    """1.12.0（清單 57、58）：排行榜可依對比（高到低）與色準 ΔE（越小越前面）排。"""
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    ka = next(r["k"] for r in app.snap.rows if r["b"] == "Acme")
+    kb = next(r["k"] for r in app.snap.rows if r["b"] == "Bolt")
+    assert {"contrast", "delta_e"} <= {m[0] for m in web.RANK_METRICS}
+    assert next(m for m in web.RANK_METRICS if m[0] == "contrast")[3] is True       # 對比越高越好
+    assert next(m for m in web.RANK_METRICS if m[0] == "delta_e")[3] is False       # ΔE 越小越好
+    assert "delta_e" in web.LOWER_BETTER
+    app.snap.records[ka].spec.contrast, app.snap.records[kb].spec.contrast = "1,000,000:1", "1500:1"
+    app.snap.records[ka].spec.delta_e, app.snap.records[kb].spec.delta_e = 1.47, 0.49
+    r = web.rank_rows(app.snap, "contrast")
+    assert [x["b"] for x in r] == ["Acme", "Bolt"] and r[0]["v"] == "1,000,000" and r[0]["unit"] == ":1"
+    r = web.rank_rows(app.snap, "delta_e")
+    assert [x["b"] for x in r] == ["Bolt", "Acme"] and r[0]["v"] == "0.49"
+    app.snap.records[kb].spec.contrast = "∞:1"
+    assert [x["b"] for x in web.rank_rows(app.snap, "contrast")] == ["Acme"]
+    for f in ("contrast", "delta_e"):
+        code, _, body = req(base + "/rank?f=" + f, headers={"Cookie": c})
+        assert code == 200 and "<x>" not in body and f'value="{f}" selected' in body
+    _, _, body = req(base + "/rank?f=contrast", headers={"Cookie": c})
+    assert "<b>1,000,000</b>:1" in body
+
+
+def test_batch_1226_search_table_shortcuts_recent_and_highlight(site):
+    """1.12.0：第一欄固定（I25）、j／k 移動（I76）、最近搜尋（I34）、歷期搜尋標出符合的字（I45）。"""
+    import re
+    import shutil
+    import subprocess
+    _, base, _ = site
+    c = login(base, "correct%20horse")
+    _, _, css = req(base + "/static/app.css")
+    sticky = css.split("#ftable th:first-child,#ftable td:first-child")[1].split("}")[0]
+    assert "position:sticky" in sticky and "left:0" in sticky and "background:var(--card)" in sticky
+    _, _, page = req(base + "/search", headers={"Cookie": c})
+    assert 'id="recent"' in page and "j／k" in page and "style=" not in page.split("<main")[-1]
+    _, _, js = req(base + "/static/app.js")
+    # j／k 在快捷鍵處理裡，打字時不觸發（同一個 handler 先檢查 typing）
+    handler = js.split("var GO=")[1].split("var dataEl=")[0]
+    assert "e.key==='j'||e.key==='k'" in handler and "rowMove(" in handler and "typing(e.target)" in handler
+    assert set(dict(re.findall(r"(\w):'(/[a-z]*)'", handler.split(";")[0]))) & {"j", "k"} == set()  # 不和 g 換頁衝突
+    # 最近搜尋：localStorage di-recent、最多 10 筆、可清除
+    assert "di-recent" in js and "RECENT_MAX=10" in js and "清除最近搜尋" in js
+    # 標出符合的字：不用 innerHTML
+    assert "function markWords" in js and "innerHTML" not in js and "markWords(el('a'" in js
+    node = shutil.which("node")
+    if node:  # 有 node 就實際跑一次 markRanges（合併重疊、不分大小寫）
+        src = re.search(r"function markRanges\(.*?return out\}", js, re.S).group(0)
+        prog = src + ";console.log(JSON.stringify([markRanges('OLED oled Samsung',['oled']),markRanges('abcabc',['abc','bca']),markRanges('x',[''])]))"
+        out = subprocess.run([node, "-e", prog], capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout) == [[[0, 4], [5, 9]], [[0, 6]], []]
+        assert subprocess.run([node, "--check", str(web.STATIC / "app.js")], capture_output=True, timeout=30).returncode == 0

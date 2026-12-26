@@ -205,3 +205,11 @@ python -m display_intel demo # 產生 output/report-日期.html
 - web 1.9.0（PR-B）：`signals.py` 市場訊號（events 全類別，回溯與 E 不列；CAT_TAG＋TAG_RULES 關鍵字標籤，英文整字比對；可信度沿用資料庫；新鮮度今天／3 天內／本週／兩週內／較舊）；`/signals` 篩選 days、cat、tag、conf（可 AB）、sup、q，最多列 300 則；首頁「近 7 天訊號」數字與最新 5 則非機型訊號；手機分頁列換成 重點／訊號／查找／沒看過，分析移到手機「更多」（NAV_TAB_MORE）
 - web 1.10.0（PR-C）：`strategy.py` 策略分析（So What 3～5 則＝訊號（事實＋出處）→ 影響 → 建議（固定句型推論）；RADAR 8 項技術的 7／30／前 30／90 天則數、品牌、第一次看到、階段推論；面板廠 30／90 天產線消息；取捨矩陣讀 `config/tradeoff.yaml`，沒有 https 出處的列不顯示，目前是空白草稿等 Freddy）；signals 多記 brand、brand_model、fab_status，x 用完整比對文字
 - web 1.11.0（PR-D，等 Viktor 覆核、Freddy 合併）：`innovation.py` 發想室。卡片只存 NAS web-state 的 innovations.json（600 權限、先寫暫存檔再取代），每次寫入前備份到 innovations-backup/、留 20 份；不進 git、data/intel.sqlite、雲端硬碟。`/innovation`（卡片、篩選、封存／還原、痛點 × 使能技術矩陣、每週提示、匯出 JSON／Markdown／CSV、匯入 JSON）、`/innovation/new?from=&t=`（from 只收站內路徑或 https）、`/innovation/edit?id=`；POST `/api/innovation/save`／`archive`／`import`（登入＋同來源＋X-DI，匯入上限約 2 MB）。導覽改成 本週重點／市場訊號／策略分析／發想室／查找，分析與沒看過的移到「更多」
+
+## 12-26 小改善一批（display-intel-0039，web 1.12.0）
+
+- 查找表（#ftable）與並排比較表左右捲時第一欄固定（app.css position:sticky，底色 var(--card)，人工更正列與 j／k 目前列的底色疊上去）
+- 排行榜加「對比（高到低）」與「色準 ΔE（越小越準）」：`web.contrast_ratio` 把文字對比（1,000,000:1、1.000:1 歐式千分位、700 : 1 (Typ.)、1,500：1、800）轉成數字；∞、冒號後不是 1、低於 100 的不列；對比顯示成 1,000,000:1，ΔE 留兩位小數；頁尾說明對比是行銷數字、ΔE 各家量法不同
+- 鍵盤 j／k（app.js 快捷鍵 handler，打字時不觸發、g 換頁 1.5 秒內不觸發）：依序找 #ftable 列、歷期搜尋結果、main 裡的 table.data 列、.list 項目，目前那一筆加 class kcur、焦點放在第一個連結（Enter 打開）
+- 查找頁「最近搜尋」：全文框打過的字（Enter、離開框、點結果時記）存在這台裝置的 localStorage di-recent，最多 10 筆、不分大小寫去重、可清除；和 di-saved 一樣不送到 NAS
+- 歷期搜尋結果把符合的字用 <mark> 標出來（`markRanges` 合併重疊、不分大小寫；`markWords` 只用 textContent，不用 HTML 字串）
