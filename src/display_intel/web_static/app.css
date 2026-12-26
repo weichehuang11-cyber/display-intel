@@ -146,3 +146,12 @@ mark{background:rgba(250,204,21,.45);color:inherit;border-radius:2px;padding:0 1
 dl.gloss{margin:0 0 12px}dl.gloss dt{font-weight:600;margin-top:10px}dl.gloss dd{margin:2px 0 0 0;line-height:1.6}table.abbrev td:first-child{white-space:nowrap}
 /* 1.13.0：首頁健康一句話（I85） */
 .health{margin:10px 0;font-size:.9rem}.health.warn{color:var(--warn)}.health.bad{color:#dc2626}
+/* 1.14.0：字級與密度（I79）、複製表格（I70） */
+html.fs-s{font-size:93.75%}html.fs-l{font-size:112.5%}
+@media (max-width:640px){html.fs-s body{font-size:14px}html.fs-l body{font-size:17px}}
+html.dense body{line-height:1.4}html.dense table.data td,html.dense table.data th{padding:3px 5px}
+html.dense .list li{padding:5px 9px;margin:3px 0}html.dense .card{padding:6px 9px;margin:5px 0}html.dense .notice{padding:6px 10px}
+html.dense h2{margin:1.1em 0 .35em}html.dense .cards4{gap:6px;margin:8px 0}
+.uiopt button.small{min-height:30px;padding:1px 8px;margin-left:2px}.uiopt button[aria-pressed=true]{background:var(--accent);color:#fff}
+.tcopy{text-align:right;margin:4px 0 2px}.tcopy button.small{margin-left:0}
+.offscreen{position:fixed;left:-9999px;top:0;opacity:0}

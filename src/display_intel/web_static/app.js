@@ -261,6 +261,51 @@ $$('button.svgdl').forEach(function(b){b.addEventListener('click',function(){var
   var url=URL.createObjectURL(new Blob([svgText(svg)],{type:'image/svg+xml'})),a=el('a',null,{href:url,download:svgName(b.getAttribute('data-name'))});
   document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url)},10000);toast('已下載 SVG，可以直接拉進簡報')})});
 
+// ---------- 字級與密度（I79）----------
+// 只記在這台裝置（localStorage di-ui）；字級 s／m／l，密度 n（標準）／d（緊湊）
+var UI_FS={s:'小',m:'標準',l:'大'},UI_DN={n:'標準',d:'緊湊'};
+function uiGet(){try{var v=JSON.parse(localStorage.getItem('di-ui')||'{}');return {fs:UI_FS.hasOwnProperty(v.fs)?v.fs:'m',dn:UI_DN.hasOwnProperty(v.dn)?v.dn:'n'}}catch(e){return {fs:'m',dn:'n'}}}
+function uiClasses(o){var c=[];if(o.fs==='s')c.push('fs-s');if(o.fs==='l')c.push('fs-l');if(o.dn==='d')c.push('dense');return c}
+function uiApply(){var o=uiGet(),r=document.documentElement;['fs-s','fs-l','dense'].forEach(function(c){r.classList.remove(c)});
+  uiClasses(o).forEach(function(c){r.classList.add(c)});
+  $$('button.uiset').forEach(function(b){var k=b.getAttribute('data-k'),v=b.getAttribute('data-v');b.setAttribute('aria-pressed',o[k]===v?'true':'false')})}
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button.uiset');if(!b)return;
+  var o=uiGet(),k=b.getAttribute('data-k'),v=b.getAttribute('data-v');if(k!=='fs'&&k!=='dn')return;o[k]=v;
+  try{if(o.fs==='m'&&o.dn==='n')localStorage.removeItem('di-ui');else localStorage.setItem('di-ui',JSON.stringify(o))}catch(x){}
+  uiApply();toast(k==='fs'?'字級：'+UI_FS[v]:'密度：'+UI_DN[v])});
+uiApply();
+
+// ---------- 表格複製成 Excel 格式（I70）----------
+// 每張資料表上面一個「複製表格」：複製成 Tab 分隔文字，直接貼到 Excel／Google 試算表就是一格一格；
+// 欄位自選藏起來的欄、篩選藏起來的列不複製；按鈕文字（加入比較…）不算內容；= + - @ 開頭的前面加 ' 避免被當公式
+function tsvCell(v){v=String(v==null?'':v).replace(/[\t\r\n]+/g,' ').replace(/\s{2,}/g,' ').trim();return /^[=+\-@]/.test(v)?"'"+v:v}
+function tsvJoin(rows){return rows.map(function(r){return r.map(tsvCell).join('\t')}).join('\r\n')}
+function tableRows(t){var out=[];$$('tr',t).forEach(function(tr){if(tr.hidden||tr.offsetParent===null&&tr.getClientRects&&!tr.getClientRects().length)return;
+  var r=[];Array.prototype.forEach.call(tr.children,function(td){if(td.classList.contains('colhide'))return;var c=td.cloneNode(true);
+    $$('button,script,.sr-only',c).forEach(function(x){x.remove()});r.push(c.textContent)});
+  if(r.some(function(x){return String(x).trim()}))out.push(r)});return out}
+function copyText(text){if(navigator.clipboard&&navigator.clipboard.writeText)return navigator.clipboard.writeText(text);
+  return new Promise(function(ok,bad){var ta=el('textarea',null,{readonly:'','aria-hidden':'true','class':'offscreen'});ta.value=text;document.body.appendChild(ta);ta.select();
+    var done=false;try{done=document.execCommand('copy')}catch(e){}ta.remove();done?ok():bad()})}
+$$('main table.data').forEach(function(t,i){if($$('tr',t).length<2)return;var host=t.parentNode&&t.parentNode.classList&&t.parentNode.classList.contains('scroll')?t.parentNode:t;
+  var bar=el('div',null,{'class':'tcopy'}),b=el('button','複製表格',{type:'button','class':'small','aria-label':'複製這張表（貼到 Excel）'});
+  b.addEventListener('click',function(){var rows=tableRows(t);if(rows.length<2){toast('這張表沒有可以複製的列');return}
+    copyText(tsvJoin(rows)).then(function(){toast('已複製 '+(rows.length-1)+' 列，可以直接貼到 Excel')},function(){toast('瀏覽器不讓複製，改用匯出或選取後 Ctrl+C')})});
+  bar.appendChild(b);host.parentNode.insertBefore(bar,host)});
+
+// ---------- 回上一頁保留捲動位置（I83）----------
+// 離開頁面時記下捲到哪（sessionStorage，只在這個分頁、最多 30 頁）；按上一頁回來時捲回去。查找表是 JS 畫的，瀏覽器自己不一定捲得回來
+var SCROLL_MAX=30;
+function scrollPut(map,key,y){var m={};Object.keys(map||{}).forEach(function(k){if(k!==key)m[k]=map[k]});
+  if(y>0)m[key]={y:Math.round(y),t:Date.now()};var ks=Object.keys(m).map(function(k,i){return [k,i]}).sort(function(a,b){return m[b[0]].t-m[a[0]].t||b[1]-a[1]});
+  ks.slice(SCROLL_MAX).forEach(function(x){delete m[x[0]]});return m}
+function scrollMap(){try{var v=JSON.parse(sessionStorage.getItem('di-scroll')||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch(e){return {}}}
+function scrollKey(){return location.pathname+location.search}
+window.addEventListener('pagehide',function(){try{sessionStorage.setItem('di-scroll',JSON.stringify(scrollPut(scrollMap(),scrollKey(),window.scrollY||0)))}catch(e){}});
+(function(){var nav=performance.getEntriesByType&&performance.getEntriesByType('navigation')[0];if(!nav||nav.type!=='back_forward'||location.hash)return;
+  var s=scrollMap()[scrollKey()];if(!s||!(s.y>0))return;if('scrollRestoration' in history)history.scrollRestoration='manual';
+  var go=function(){if((window.scrollY||0)<5)window.scrollTo(0,s.y)};go();window.addEventListener('load',go)})();
+
 // ---------- 立即更新 ----------
 var up=$('#update');
 if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m.textContent='更新中，最多幾分鐘…';

@@ -947,3 +947,45 @@ def test_v113_routes(site):
         app.snap.records[k].spec.price, app.snap.records[k].spec.price_currency = 1200, "USD"
     code, _, page = req(base + "/model?k=" + urllib.request.quote(keys[0], safe=""), headers={"Cookie": c})
     assert code == 200 and "同價位競品" in page and "同價" in page and "Foo 14 <b>" not in page
+
+
+# ---------------------------------------------------------------- 1.14.0（清單 I79、I70、I83）
+
+def test_v114_ui_copy_scroll(site):
+    """I79 字級與密度、I70 表格複製成 Excel 格式、I83 回上一頁保留捲動位置：都只在瀏覽器，不送到 NAS。"""
+    import re
+    import shutil
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    _, _, page = req(base + "/search", headers={"Cookie": c})
+    foot = page.split("<footer")[1].split("</footer>")[0]
+    sets = re.findall(r'class="small uiset" data-k="(\w+)" data-v="(\w)"', foot)
+    assert sets == [("fs", "s"), ("fs", "m"), ("fs", "l"), ("dn", "n"), ("dn", "d")]
+    assert "style=" not in page.split("<main")[-1]
+    _, _, css = req(base + "/static/app.css")
+    for sel in ("html.fs-s", "html.fs-l", "html.dense table.data td", ".tcopy", ".offscreen"):
+        assert sel in css
+    _, _, js = req(base + "/static/app.js")
+    assert "di-ui" in js and "di-scroll" in js and "SCROLL_MAX=30" in js and "複製表格" in js
+    assert "innerHTML" not in js and "setAttribute('style'" not in js
+    # 都不打 NAS 的 API
+    blk = js.split("// ---------- 字級與密度")[1].split("// ---------- 立即更新")[0]
+    assert "post(" not in blk and "fetch(" not in blk
+    node = shutil.which("node")
+    if node:
+        assert subprocess.run([node, "--check", str(web.STATIC / "app.js")], capture_output=True, timeout=30).returncode == 0
+        fns = [re.search(r"function %s\(.*?\n" % n, js).group(0) for n in ("tsvCell", "tsvJoin", "uiClasses")]
+        fns.append(re.search(r"function scrollPut\(.*?return m\}", js, re.S).group(0))
+        prog = "var SCROLL_MAX=30;" + "".join(fns) + r"""
+var m={};for(var i=0;i<35;i++)m=scrollPut(m,'/p'+i,100+i);
+var m2=scrollPut(m,'/p34',0);
+console.log(JSON.stringify({
+  tsv:tsvJoin([['品牌','機型'],['=1+1','a\tb\nc'],['  x  ',null],['-5',' @x']]),
+  ui:[uiClasses({fs:'m',dn:'n'}),uiClasses({fs:'s',dn:'d'}),uiClasses({fs:'l',dn:'n'})],
+  n:Object.keys(m).length,has0:'/p0' in m,has34:m['/p34'].y,gone:'/p34' in m2}))"""
+        out = subprocess.run([node, "-e", prog], capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0, out.stderr
+        r = json.loads(out.stdout)
+        assert r["tsv"] == "品牌\t機型\r\n'=1+1\ta b c\r\nx\t\r\n'-5\t'@x"
+        assert r["ui"] == [[], ["fs-s", "dense"], ["fs-l"]]
+        assert r["n"] == 30 and r["has0"] is False and r["has34"] == 134 and r["gone"] is False
