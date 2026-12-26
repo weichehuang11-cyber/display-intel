@@ -226,3 +226,10 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 首頁健康一句話（I85）：`web.health_line(last_run, sync)` 只用已有資料：最近一次蒐集多久以前（>3 天留意、>7 天有問題）、來源出錯幾個（過半才算留意）、AI 檢查、NAS 同步錯誤。快照的 last_run 多存 iso 與 `_run_stats`（只留 sources、source_errors 的名稱、llm_probe，不留錯誤全文）
 - 同價位競品（161）：機型頁 `web.price_peers`：美元起價（_price_usd）±PEER_PCT（15）%、不含 D／E、不含同品牌同機型其他選配、同機型只列價差最小那筆、最多 8 款；附「和前 3 款並排比較」
 - 清單 160（規格性價比＝規格分數÷價格）沒做：要先定「規格分數」怎麼算（權重是主觀選擇），等 Freddy 決定
+
+## 12-26 字級與密度、複製表格、回上一頁捲動位置（display-intel-0041，web 1.14.0）
+
+- 字級與密度（I79）：每頁底部「字級 小／標準／大」「密度 標準／緊湊」，只記在這台裝置（localStorage di-ui，回到預設就刪掉）；app.js `uiApply` 在 <html> 加 class fs-s／fs-l／dense，app.css 用 html 字級（手機另設 body 14／17px）與縮小表格、清單、卡片間距
+- 表格複製成 Excel 格式（I70）：每張 `main table.data`（兩列以上）上面「複製表格」，複製成 Tab 分隔文字（`tableRows`＋`tsvJoin`），貼到 Excel／Google 試算表就是一格一格；欄位自選藏起來的欄（colhide）、看不到的列不複製，按鈕文字不算；= + - @ 開頭前面加 '；沒有 navigator.clipboard 時用隱藏 textarea＋execCommand('copy')
+- 回上一頁保留捲動位置（I83）：pagehide 時把 scrollY 記在 sessionStorage di-scroll（路徑＋查詢字串為 key，最多 SCROLL_MAX=30 頁，`scrollPut` 留最新的）；只有「上一頁／下一頁」回來（navigation type back_forward）、網址沒有 # 時才捲回去，瀏覽器自己已經捲了就不動
+- 三項都只在瀏覽器，不打 NAS API、不碰登入
