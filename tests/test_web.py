@@ -825,3 +825,125 @@ def test_batch_1226b_innovation_js_top3_glossary_svg(site):
     assert "function svgText" in js and "image/svg+xml" in js and "setAttribute('style'" not in js
     if node:
         assert subprocess.run([node, "--check", str(web.STATIC / "app.js")], capture_output=True, timeout=30).returncode == 0
+
+
+# ---------------------------------------------------------------- 1.13.0（清單 146、30、I85、161）
+
+def _rec(key, brand, model, conf="C", price=None, cur="USD", lp=None, size=14, tech="OLED"):
+    from display_intel.schema import Confidence, PanelRecord
+    now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    return PanelRecord(key=key, spec=PanelSpec(brand=brand, model=model, size_inch=size, panel_tech=tech, price=price,
+                                               price_currency=cur if price else None, launch_period=lp),
+                       confidence=Confidence(conf), source_url="https://example.com", source_name="S",
+                       first_seen=now, last_updated=now)
+
+
+def _snap(recs, issues=()):
+    from types import SimpleNamespace
+    return SimpleNamespace(records={r.key: r for r in recs}, issues=list(issues), issue_by_date={})
+
+
+def test_launch_range_month_and_quarter():
+    """146：只認 YYYY-MM 與 YYYY Qn（Qn YYYY 也可）；只寫年份或看不懂的不列。"""
+    from datetime import date
+    assert web.launch_range("2026-03")[:2] == (date(2026, 3, 1), date(2026, 4, 1))
+    assert web.launch_range("2026-12")[:2] == (date(2026, 12, 1), date(2027, 1, 1))
+    assert web.launch_range("2027 Q1")[:2] == (date(2027, 1, 1), date(2027, 4, 1))
+    assert web.launch_range("Q4 2026")[:2] == (date(2026, 10, 1), date(2027, 1, 1))
+    assert web.launch_range("2026年5月")[2] == "2026-05"
+    for bad in [None, "", "2026", "2026-13", "soon"]:
+        assert web.launch_range(bad) is None, bad
+
+
+def test_launch_ics_format_and_filtering():
+    """146：.ics 是合法 iCalendar（CRLF、折行 ≤75 位元組、跳脫逗號分號），E 不列，D 標「傳聞」，UID 固定。"""
+    recs = [_rec("a", "Acme", "Foo, 14; <b>", lp="2026-03"), _rec("b", "Bolt", "Bar", conf="D", lp="2026 Q3"),
+            _rec("c", "Cee", "Gone", conf="E", lp="2026-05"), _rec("d", "Dee", "NoDate"),
+            _rec("e", "Eee", "非常長的中文機型名稱" * 6, lp="2026-04")]
+    t = web.launch_ics(_snap(recs), datetime(2026, 12, 26, tzinfo=timezone.utc))
+    assert t.startswith("BEGIN:VCALENDAR\r\n") and t.endswith("END:VCALENDAR\r\n")
+    assert t.count("BEGIN:VEVENT") == 3 and "Gone" not in t and "NoDate" not in t
+    assert "SUMMARY:Acme Foo\\, 14\\; <b> 上市" in t
+    assert "DTSTART;VALUE=DATE:20260301" in t and "DTEND;VALUE=DATE:20260401" in t
+    assert "SUMMARY:傳聞：Bolt Bar 上市" in t and "DTEND;VALUE=DATE:20261001" in t
+    for line in t.split("\r\n"):
+        assert len(line.encode("utf-8")) <= 75, line
+    unfolded = t.replace("\r\n ", "")
+    assert ("非常長的中文機型名稱" * 6) in unfolded  # 折行沒有切壞中文字
+    assert t.index("Acme") < t.index("Eee") < t.index("Bolt")  # 依上市時間排
+    assert web.launch_ics(_snap(recs)).count("UID:") == 3
+    assert t.split("UID:")[1][:24] == web.launch_ics(_snap(recs)).split("UID:")[1][:24]
+
+
+def test_issues_feed_is_valid_atom_and_escaped():
+    """30：Atom 訂閱是合法 XML、文字跳脫、連結是相對路徑（不讀 Host 標頭）、最多 FEED_MAX 期。"""
+    import xml.etree.ElementTree as ET
+    iss = [{"date": f"2026-12-{d:02d}", "counts": {"new": 2, "updated": 1, "rumor_confirmed": 0, "platform": 0, "fab": 1}}
+           for d in range(25, 0, -1)]
+    x = web.issues_feed(_snap([], iss))
+    root = ET.fromstring(x.encode("utf-8"))
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    entries = root.findall("a:entry", ns)
+    assert len(entries) == web.FEED_MAX
+    assert entries[0].find("a:title", ns).text == "週報 2026-12-25"
+    assert entries[0].find("a:link", ns).get("href") == "/issue/2026-12-25"
+    assert "新機 2" in entries[0].find("a:summary", ns).text
+    assert web._xml('<a href="x">&\x01') == "&lt;a href=&quot;x&quot;&gt;&amp;"
+    assert ET.fromstring(web.issues_feed(_snap([], [])).encode("utf-8")).findall("a:entry", ns) == []
+
+
+def test_health_line_plain_language():
+    """I85：首頁健康一句話。正常、太久沒蒐集、多數來源出錯、AI 沒通過、NAS 同步失敗、沒有紀錄。"""
+    now = datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
+    ok = {"iso": (now - timedelta(hours=10)).isoformat(),
+          "stats": {"sources": {"A": 3, "B": 4, "C": 0}, "source_errors": {"C": True}, "llm_probe": {"m": "ok"}}}
+    h = web.health_line(ok, {}, now)
+    assert h["level"] == "ok" and h["text"].startswith("系統正常：最近一次蒐集是 不到 1 天前") and "1 個來源抓不到" in h["text"]
+    h = web.health_line({**ok, "iso": (now - timedelta(days=5)).isoformat()}, {}, now)
+    assert h["level"] == "warn" and "5 天沒有蒐集" in h["text"]
+    h = web.health_line({**ok, "iso": (now - timedelta(days=9)).isoformat()}, {"error": "同步失敗"}, now)
+    assert h["level"] == "bad" and "Actions" in h["text"] and "同步失敗" in h["text"]
+    h = web.health_line({"iso": ok["iso"], "stats": {"sources": {"A": 0, "B": 0}, "source_errors": {"A": 1, "B": 1},
+                                                      "llm_probe": {"m": "429"}}}, {}, now)
+    assert h["level"] == "warn" and "2 個來源有 2 個抓不到" in h["text"] and "AI 檢查沒通過" in h["text"]
+    assert web.health_line({}, {}, now)["level"] == "warn"
+    assert web.health_line({"iso": "壞掉"}, {}, now)["level"] == "warn"
+    assert web._run_stats('{"sources": {"A": 1}, "source_errors": {"A": "長錯誤訊息 url"}, "x": 1}') == \
+        {"sources": {"A": 1}, "source_errors": {"A": True}}
+    assert web._run_stats("not json") == {} and web._run_stats("[1]") == {}
+
+
+def test_price_peers_same_band():
+    """161：±15% 同價位、不含 D／E、不含同機型其他選配、同機型只列一次、價差小的在前；沒價格回傳空。"""
+    recs = [_rec("me", "Acme", "Foo", price=1000), _rec("me2", "Acme", "Foo", price=1010, size=16),
+            _rec("p1", "Bolt", "Bar", price=1050), _rec("p1b", "Bolt", "Bar", price=1100, size=16),
+            _rec("p2", "Cee", "Cat", price=900), _rec("far", "Dee", "Dog", price=1300),
+            _rec("rum", "Eee", "Eel", conf="D", price=1000), _rec("none", "Fee", "Fox")]
+    s = _snap(recs)
+    got = web.price_peers(s, "me")
+    assert [r["k"] for r in got] == ["p1", "p2"]
+    assert got[0]["diff"] == "貴 US$50" and got[1]["diff"] == "便宜 US$100"
+    assert web.price_peers(s, "none") == [] and web.price_peers(s, "missing") == []
+
+
+def test_v113_routes(site):
+    """146、30、I85、161：新網址要登入；home 有健康一句話；機型頁有同價位競品。"""
+    app, base, _ = site
+    assert req(base + "/launches.ics")[0] == 303 and req(base + "/feed.xml")[0] == 303
+    c = login(base, "correct%20horse")
+    code, h, body = req(base + "/launches.ics", headers={"Cookie": c})
+    assert code == 200 and h["Content-Type"].startswith("text/calendar") and "attachment" in h["Content-Disposition"]
+    assert body.startswith("BEGIN:VCALENDAR")
+    code, h, body = req(base + "/feed.xml", headers={"Cookie": c})
+    assert code == 200 and "atom+xml" in h["Content-Type"] and "<entry>" in body and "/issue/" in body
+    _, _, home = req(base + "/", headers={"Cookie": c})
+    assert 'id="health"' in home
+    _, _, iss = req(base + "/issues", headers={"Cookie": c})
+    assert 'href="/feed.xml"' in iss
+    _, _, how = req(base + "/howto", headers={"Cookie": c})
+    assert 'href="/launches.ics"' in how
+    keys = list(app.snap.records)
+    for k in keys:
+        app.snap.records[k].spec.price, app.snap.records[k].spec.price_currency = 1200, "USD"
+    code, _, page = req(base + "/model?k=" + urllib.request.quote(keys[0], safe=""), headers={"Cookie": c})
+    assert code == 200 and "同價位競品" in page and "同價" in page and "Foo 14 <b>" not in page

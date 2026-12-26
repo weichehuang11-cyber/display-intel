@@ -144,3 +144,5 @@ mark{background:rgba(250,204,21,.45);color:inherit;border-radius:2px;padding:0 1
 /* 12-26 第二批：圖表下載、名詞解釋 */
 .chartdl{margin:4px 0 0;text-align:right}.chartdl button.small{margin-left:0}
 dl.gloss{margin:0 0 12px}dl.gloss dt{font-weight:600;margin-top:10px}dl.gloss dd{margin:2px 0 0 0;line-height:1.6}table.abbrev td:first-child{white-space:nowrap}
+/* 1.13.0：首頁健康一句話（I85） */
+.health{margin:10px 0;font-size:.9rem}.health.warn{color:var(--warn)}.health.bad{color:#dc2626}

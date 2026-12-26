@@ -10,6 +10,10 @@
 {% if rec.source_url and safe_url(rec.source_url) %}・<a href="{{ safe_url(rec.source_url) }}" rel="noopener noreferrer" target="_blank">建立紀錄的文章</a>{% endif %}</p>
 {% if flags %}<div class="notice warn"><b>查核提醒</b><ul>{% for f in flags %}<li>{{ f }}</li>{% endfor %}</ul></div>{% endif %}
 {% if same %}<p class="muted">同機型其他螢幕選配：{% for s in same %}<a href="/model?k={{ s.k|urlencode }}">{{ ((s.sz|num) ~ '"') if s.sz }} {{ s.t }} {{ s.r }}{{ (" " ~ (s.hz|num) ~ "Hz") if s.hz }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</p>{% endif %}
+{% if peers %}<h2 id="peers">同價位競品<span class="muted small-note">美元起價 ±{{ peer_pct }}%，這款 US${{ "{:,}".format(row.usd) }}</span></h2><div class="scroll"><table class="data"><tr><th>機型</th><th>螢幕</th><th>起價</th><th>差多少</th></tr>
+{% for p in peers %}<tr><td><a href="/model?k={{ p.k|urlencode }}">{{ p.b }} {{ p.m }}</a></td><td>{{ ((p.sz|num) ~ '"') if p.sz }} {{ p.t }} {{ p.r }}{{ (" " ~ (p.hz|num) ~ "Hz") if p.hz }}{{ (" " ~ (p.sdr|num) ~ " nits") if p.sdr }}</td>
+<td>US${{ "{:,}".format(p.usd) }}</td><td>{{ p.diff }}</td></tr>{% endfor %}</table></div>
+<p class="muted">價格是文章寫的上市起價（換算美元），不是即時售價；不含傳聞（D）。<a href="/compare?k={{ rec.key|urlencode }}{% for p in peers[:3] %}&amp;k={{ p.k|urlencode }}{% endfor %}">和前 3 款並排比較</a></p>{% endif %}
 <h2>全部欄位</h2><div class="scroll"><table class="data"><tr><th>欄位</th><th>數值</th><th>出處</th><th>原文依據</th></tr>
 {% for f in fields %}<tr{% if f.manual %} class="manual"{% endif %}><td>{{ f.label }}</td><td>{{ f.v }}</td>
 <td>{% if f.url %}<a href="{{ f.url }}" rel="noopener noreferrer" target="_blank">{{ f.src }}</a>{% else %}{{ f.src }}{% endif %}{% if f.corroborated %}<div class="muted">一致：{{ f.corroborated }}</div>{% endif %}</td>

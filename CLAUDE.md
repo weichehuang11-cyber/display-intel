@@ -218,3 +218,11 @@ python -m display_intel demo # 產生 output/report-日期.html
   - 本期 3 個重點（I2）：`issue_top3(snap, d, watched)`，關注清單的機型這期有傳聞證實／新機／規格更新就排最前面（被合併或改名的用 resolve_key 對），首頁標「關注」；沒關注的照原本順序
   - 怎麼用頁加「名詞解釋」與「縮寫對照」（166、167）：資料在 web.py 的 `GLOSSARY`／`ABBREV`，只寫一般公認的定義，量法不一的地方直接講；可信度 A～E 照 schema.Confidence
   - 分析頁兩張圖（亮度×色域、面板廠占比）旁邊「下載 SVG」（140、178）：app.js `svgText` 把 app.css 算好的顏色、字型寫成 SVG 屬性（不用 style 屬性，符合 CSP），加頁面底色，檔名 display-intel-<圖>-YYYYMMDD.svg；只做 SVG，沒做 PNG
+
+## 12-26 行事曆、訂閱、健康一句話、同價位（display-intel-0040，web 1.13.0）
+
+- 上市時間行事曆（146）：`/launches.ics`（要登入、下載檔）。`web.launch_range` 只認文章寫的 launch_period「YYYY-MM」「YYYY Qn」（Qn YYYY、2026年5月 也可），只寫年份不列；月份＝整個月、季度＝整季的全天事件。不含 E，D 標「傳聞：」；UID 由機型 key 雜湊，重新匯入不重複；RFC 5545 跳脫與 75 位元組折行（不切中文字）。怎麼用頁有連結
+- 週報訂閱（30）：`/feed.xml`（Atom，要登入）。`web.issues_feed`：最近 FEED_MAX（20）期，每期標題＝日期、內容＝各類數字＋本期 3 個重點；連結是相對路徑（依訂閱網址解析），不讀 Host 標頭。歷期週報頁有連結。閱讀器要能帶這個網站的登入 cookie 才讀得到
+- 首頁健康一句話（I85）：`web.health_line(last_run, sync)` 只用已有資料：最近一次蒐集多久以前（>3 天留意、>7 天有問題）、來源出錯幾個（過半才算留意）、AI 檢查、NAS 同步錯誤。快照的 last_run 多存 iso 與 `_run_stats`（只留 sources、source_errors 的名稱、llm_probe，不留錯誤全文）
+- 同價位競品（161）：機型頁 `web.price_peers`：美元起價（_price_usd）±PEER_PCT（15）%、不含 D／E、不含同品牌同機型其他選配、同機型只列價差最小那筆、最多 8 款；附「和前 3 款並排比較」
+- 清單 160（規格性價比＝規格分數÷價格）沒做：要先定「規格分數」怎麼算（權重是主觀選擇），等 Freddy 決定
