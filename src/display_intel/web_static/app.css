@@ -173,3 +173,5 @@ details.term p{margin:.3rem 0}
   tr,li,details{break-inside:avoid}
   details.term > p{display:block}
 }
+/* 1.15.0 第二批：圖表一句結論（I40）、圖表切成表格（I35） */
+.chartnote{margin:4px 0;font-weight:600}.charttable{margin:4px 0 12px}.charttable summary{cursor:pointer;color:var(--muted)}
