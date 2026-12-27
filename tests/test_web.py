@@ -1090,3 +1090,47 @@ def test_v115_model_page_and_print(site):
     node = __import__("shutil").which("node")
     if node:
         assert subprocess.run([node, "--check", str(web.STATIC / "app.js")], capture_output=True, timeout=30).returncode == 0
+
+
+def test_chart_notes_and_tables():
+    """I40 每張圖附一句結論、I35 圖表可切成表格（1.15.0 第二批）。"""
+    rows = [{"k": f"k{i}", "b": "B", "m": f"M{i}", "t": "OLED" if i % 2 else "IPS LCD", "sdr": 300 + i * 50, "p3": 60 + i * 4,
+             "mk": "Samsung Display" if i < 5 else "BOE"} for i in range(8)]
+    sc = web.chart_scatter(rows)
+    # OLED 是 i=1,3,5,7：SDR 350,450,550,650 → 中位數 500；P3 64,72,80,88 → 76
+    assert "OLED 4 款：SDR 中位數 500 nits、DCI-P3 中位數 76%" in sc["note"] and "LCD 4 款" in sc["note"]
+    assert len(sc["table"]) == 8 and sc["table"][0]["sdr"] == 650 and sc["table"][0]["tech"] == "OLED"
+    mk = web.chart_makers(rows)
+    assert mk["note"].startswith("Samsung Display 最多（5 款，占 62%") and "前 3 家" not in mk["note"]
+    assert [r["mk"] for r in mk["table"]] == ["Samsung Display", "BOE"] and mk["table"][0]["o"] + mk["table"][0]["l"] == 5
+    assert web.scatter_note([]) == ""
+
+
+def test_chart_issue_counts():
+    """174 每期新機數圖：舊到新畫、表格新到舊，結論比較最近一期與平均。"""
+    issues = [{"date": f"2026-12-{d:02d}", "counts": {"new": n, "updated": 1}} for d, n in ((20, 9), (13, 3), (6, 3))]
+    ic = web.chart_issue_counts(issues)
+    assert [b["date"] for b in ic["bars"]] == ["2026-12-06", "2026-12-13", "2026-12-20"]
+    assert [r["date"] for r in ic["rows"]] == ["2026-12-20", "2026-12-13", "2026-12-06"]
+    assert "最近一期（2026-12-20）新機 9 款，高於這 3 期平均 5.0 款" in ic["note"]
+    assert all(0 <= float(b["y"]) <= web.CH_H and float(b["h"]) >= 0 for b in ic["bars"])
+    assert float(ic["bars"][-1]["h"]) > float(ic["bars"][0]["h"])
+    assert web.chart_issue_counts(issues[:1])["bars"] == []  # 只有一期不畫
+    many = [{"date": f"2026-{m:02d}-{d:02d}", "counts": {"new": 1}} for m in range(1, 13) for d in (1, 15)][::-1] * 2
+    assert len(web.chart_issue_counts(many)["bars"]) == web.ISSUE_CHART_MAX
+    assert "接近" in web.chart_issue_counts([{"date": "2026-12-20", "counts": {"new": 4}},
+                                              {"date": "2026-12-13", "counts": {"new": 4}}])["note"]
+
+
+def test_issues_and_analysis_pages_show_notes_and_tables(site):
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    app.snap.issues = [{"date": "2026-12-20", "counts": {"new": 5, "updated": 2}},
+                       {"date": "2026-12-13", "counts": {"new": 2, "updated": 0}}]
+    code, _, body = req(base + "/issues", headers={"Cookie": c})
+    assert code == 200 and 'id="ch-issues"' in body and "每期新機數" in body and "看成表格" in body
+    assert 'class="chartnote"' in body and 'style="' not in body
+    rows = [{"k": f"k{i}", "b": "B", "m": f"M{i}", "t": "OLED", "sdr": 300 + i * 50, "p3": 60 + i * 4, "mk": "BOE"} for i in range(6)]
+    page = app.render("analysis.html", an=app.snap.analysis, sc=web.chart_scatter(rows), mkc=web.chart_makers(rows),
+                      ch_w=web.CH_W, ch_h=web.CH_H, ch_pad=web.CH_PAD).decode()
+    assert page.count('class="charttable"') == 2 and page.count('class="chartnote"') == 2 and "BOE 最多（6 款" in page
