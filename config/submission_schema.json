@@ -1,0 +1,748 @@
+{
+ "schema_version": "1.0.0",
+ "schema_name": "display-intel-open-submission",
+ "generated_at": "2026-12-27",
+ "note": "依 SPEC-display-intel-open-submission-schema-2026-12-27 第 1.2 節。這個檔只有欄位設定、沒有任何資料；填報資料只存 NAS web-state/submissions.json。要關掉欄位或模組，把 enabled 改成 false。",
+ "status_values": [
+  "pending",
+  "approved",
+  "rejected"
+ ],
+ "public_visible_status": [
+  "approved"
+ ],
+ "duplicate_key": [
+  "panel_maker",
+  "case_alias"
+ ],
+ "core": {
+  "enabled": true,
+  "fields": [
+   {
+    "key": "record_id",
+    "label": "紀錄編號",
+    "type": "string",
+    "required": false,
+    "enabled": true,
+    "default": null,
+    "system": true,
+    "note": "系統自動產生，填報者不用填"
+   },
+   {
+    "key": "panel_maker",
+    "label": "面板廠",
+    "type": "select",
+    "required": true,
+    "enabled": true,
+    "options": [
+     "AUO",
+     "Innolux",
+     "BOE",
+     "CSOT",
+     "LGD",
+     "SDC",
+     "Sharp",
+     "JDI",
+     "Tianma",
+     "Other"
+    ],
+    "default": null
+   },
+   {
+    "key": "panel_maker_other",
+    "label": "面板廠（選 Other 時填寫）",
+    "type": "string",
+    "required": false,
+    "enabled": true,
+    "default": "",
+    "show_when": {
+     "field": "panel_maker",
+     "equals": "Other"
+    }
+   },
+   {
+    "key": "case_alias",
+    "label": "案名／料號代稱",
+    "type": "string",
+    "required": true,
+    "enabled": true,
+    "default": "",
+    "note": "只用代稱；不要填公司內部正式代號或客戶名稱"
+   },
+   {
+    "key": "size_inch",
+    "label": "尺寸（吋）",
+    "type": "number",
+    "required": false,
+    "enabled": true,
+    "default": null,
+    "min": 0
+   },
+   {
+    "key": "resolution",
+    "label": "解析度",
+    "type": "string",
+    "required": false,
+    "enabled": true,
+    "default": "",
+    "placeholder_hint": "例如 1920x1200"
+   },
+   {
+    "key": "panel_tech",
+    "label": "面板技術",
+    "type": "select",
+    "required": false,
+    "enabled": true,
+    "options": [
+     "TN",
+     "IPS",
+     "VA",
+     "OLED",
+     "Mini-LED LCD",
+     "Other"
+    ],
+    "default": null,
+    "allow_custom": true,
+    "note": "選項為通用分類，可由設定檔增刪"
+   },
+   {
+    "key": "refresh_rate_hz",
+    "label": "更新率（Hz）",
+    "type": "number",
+    "required": false,
+    "enabled": true,
+    "default": null,
+    "min": 0
+   },
+   {
+    "key": "status",
+    "label": "審核狀態",
+    "type": "select",
+    "required": true,
+    "enabled": true,
+    "options": [
+     "pending",
+     "approved",
+     "rejected"
+    ],
+    "default": "pending",
+    "system": true,
+    "writable_by": "reviewer_only",
+    "note": "填報者送出時一律寫入 pending，前端傳來的 status 一律忽略"
+   },
+   {
+    "key": "source_ref",
+    "label": "資料來源",
+    "type": "object",
+    "required": false,
+    "enabled": true,
+    "default": {
+     "source_type": null,
+     "title": "",
+     "sender_or_publisher": "",
+     "source_date": null,
+     "url": ""
+    },
+    "fields": [
+     {
+      "key": "source_type",
+      "label": "來源類型",
+      "type": "select",
+      "required": false,
+      "enabled": true,
+      "options": [
+       "manual",
+       "email_summary",
+       "public_web",
+       "datasheet",
+       "other"
+      ],
+      "default": null
+     },
+     {
+      "key": "title",
+      "label": "原文主旨／標題",
+      "type": "string",
+      "required": false,
+      "enabled": true,
+      "default": ""
+     },
+     {
+      "key": "sender_or_publisher",
+      "label": "寄件人／發布者",
+      "type": "string",
+      "required": false,
+      "enabled": true,
+      "default": ""
+     },
+     {
+      "key": "source_date",
+      "label": "來源日期",
+      "type": "date",
+      "required": false,
+      "enabled": true,
+      "default": null
+     },
+     {
+      "key": "url",
+      "label": "公開連結",
+      "type": "url",
+      "required": false,
+      "enabled": true,
+      "default": ""
+     }
+    ]
+   },
+   {
+    "key": "submitted_by",
+    "label": "填報者",
+    "type": "string",
+    "required": false,
+    "enabled": true,
+    "default": "",
+    "note": "只填暱稱或角色，不填信箱"
+   },
+   {
+    "key": "created_at",
+    "label": "建立時間",
+    "type": "datetime",
+    "required": false,
+    "enabled": true,
+    "default": null,
+    "system": true
+   },
+   {
+    "key": "updated_at",
+    "label": "更新時間",
+    "type": "datetime",
+    "required": false,
+    "enabled": true,
+    "default": null,
+    "system": true
+   },
+   {
+    "key": "reviewed_by",
+    "label": "審核者",
+    "type": "string",
+    "required": false,
+    "enabled": true,
+    "default": "",
+    "system": true
+   },
+   {
+    "key": "reviewed_at",
+    "label": "審核時間",
+    "type": "datetime",
+    "required": false,
+    "enabled": true,
+    "default": null,
+    "system": true
+   },
+   {
+    "key": "review_note",
+    "label": "審核備註",
+    "type": "string",
+    "required": false,
+    "enabled": true,
+    "default": "",
+    "system": true
+   }
+  ]
+ },
+ "modules": {
+  "r_corner": {
+   "label": "R 角設計",
+   "enabled": true,
+   "fields": [
+    {
+     "key": "r_corner_design",
+     "label": "R 角設計方式",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "TCON",
+      "BM",
+      "Hybrid",
+      "None"
+     ],
+     "default": null
+    },
+    {
+     "key": "r_value_mm",
+     "label": "R 值（mm）",
+     "type": "number",
+     "required": false,
+     "enabled": true,
+     "default": null,
+     "min": 0
+    },
+    {
+     "key": "corner_compensation_note",
+     "label": "角部補償備註",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": ""
+    }
+   ]
+  },
+  "ihv_features": {
+   "label": "IHV 功能",
+   "enabled": true,
+   "fields": [
+    {
+     "key": "gsync",
+     "label": "G-Sync",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "yes",
+      "no",
+      "unknown"
+     ],
+     "default": null
+    },
+    {
+     "key": "freesync",
+     "label": "FreeSync",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "yes",
+      "no",
+      "unknown"
+     ],
+     "default": null
+    },
+    {
+     "key": "adaptive_sync",
+     "label": "Adaptive-Sync",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "yes",
+      "no",
+      "unknown"
+     ],
+     "default": null
+    },
+    {
+     "key": "vrr_min_hz",
+     "label": "VRR 最低更新率（Hz）",
+     "type": "number",
+     "required": false,
+     "enabled": true,
+     "default": null,
+     "min": 0
+    },
+    {
+     "key": "vrr_max_hz",
+     "label": "VRR 最高更新率（Hz）",
+     "type": "number",
+     "required": false,
+     "enabled": true,
+     "default": null,
+     "min": 0
+    },
+    {
+     "key": "psr",
+     "label": "PSR",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "yes",
+      "no",
+      "unknown"
+     ],
+     "default": null
+    },
+    {
+     "key": "panel_replay",
+     "label": "Panel Replay",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "yes",
+      "no",
+      "unknown"
+     ],
+     "default": null
+    },
+    {
+     "key": "hdr_certification",
+     "label": "HDR 認證",
+     "type": "multi_select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "None",
+      "DisplayHDR 400",
+      "DisplayHDR 500",
+      "DisplayHDR 600",
+      "DisplayHDR 1000",
+      "DisplayHDR True Black",
+      "Other"
+     ],
+     "default": null,
+     "allow_custom": true,
+     "note": "選項可由設定檔增刪；未提供為 null，不是 None"
+    }
+   ]
+  },
+  "tcon_features": {
+   "label": "TCON 功能",
+   "enabled": true,
+   "fields": [
+    {
+     "key": "edp_version",
+     "label": "eDP 版本",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": ""
+    },
+    {
+     "key": "dpcd_features",
+     "label": "DPCD 特性",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": ""
+    },
+    {
+     "key": "local_dimming",
+     "label": "Local Dimming 支援",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "yes",
+      "no",
+      "unknown"
+     ],
+     "default": null
+    },
+    {
+     "key": "demura",
+     "label": "Demura",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "yes",
+      "no",
+      "unknown"
+     ],
+     "default": null
+    },
+    {
+     "key": "overdrive",
+     "label": "OD／Overdrive",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "yes",
+      "no",
+      "unknown"
+     ],
+     "default": null
+    },
+    {
+     "key": "low_power_mode",
+     "label": "低功耗模式",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": ""
+    }
+   ]
+  },
+  "optical_mech": {
+   "label": "光學與機構",
+   "enabled": true,
+   "fields": [
+    {
+     "key": "brightness_nits",
+     "label": "亮度（nits）",
+     "type": "number",
+     "required": false,
+     "enabled": true,
+     "default": null,
+     "min": 0
+    },
+    {
+     "key": "contrast_ratio",
+     "label": "對比",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": "",
+     "placeholder_hint": "例如 1000:1"
+    },
+    {
+     "key": "color_gamut",
+     "label": "色域",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": "",
+     "placeholder_hint": "例如 100% sRGB"
+    },
+    {
+     "key": "response_time_ms",
+     "label": "反應時間（ms）",
+     "type": "number",
+     "required": false,
+     "enabled": true,
+     "default": null,
+     "min": 0
+    },
+    {
+     "key": "thickness_mm",
+     "label": "厚度（mm）",
+     "type": "number",
+     "required": false,
+     "enabled": true,
+     "default": null,
+     "min": 0
+    },
+    {
+     "key": "border_mm",
+     "label": "邊框（mm）",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": ""
+    },
+    {
+     "key": "surface_treatment",
+     "label": "表面處理",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "Glossy",
+      "Anti-Glare",
+      "Anti-Reflection",
+      "Other"
+     ],
+     "default": null,
+     "allow_custom": true
+    },
+    {
+     "key": "touch_integration",
+     "label": "觸控整合",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "None",
+      "On-cell",
+      "In-cell",
+      "Add-on",
+      "Other"
+     ],
+     "default": null,
+     "allow_custom": true
+    }
+   ]
+  },
+  "ground_truth_eval": {
+   "label": "預測與對答案（模型閉環）",
+   "enabled": true,
+   "optional": true,
+   "visibility": "reviewer_only",
+   "purpose": "落實「資料 → 預測 → 對答案 → 調參數」：填報或審核當下留下預測快照，之後回填實際結果，定期統計誤差並調整規則或來源可信度",
+   "fields": [
+    {
+     "key": "prediction_snapshot_at",
+     "label": "預測快照時間",
+     "type": "datetime",
+     "required": false,
+     "enabled": true,
+     "default": null,
+     "note": "寫下預測的當下時間；之後不可覆寫，修正預測要新增一筆快照"
+    },
+    {
+     "key": "predicted_mp_quarter",
+     "label": "預測量產季別",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": "",
+     "placeholder_hint": "例如 2027Q3"
+    },
+    {
+     "key": "predicted_tech_judgment",
+     "label": "預測技術判斷",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": ""
+    },
+    {
+     "key": "prediction_basis",
+     "label": "預測依據",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": "",
+     "note": "寫出處或理由，方便事後檢查哪個假設先破功"
+    },
+    {
+     "key": "prediction_confidence",
+     "label": "預測信心",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "high",
+      "medium",
+      "low"
+     ],
+     "default": null
+    },
+    {
+     "key": "actual_mp_quarter",
+     "label": "實際量產季別",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": ""
+    },
+    {
+     "key": "actual_outcome",
+     "label": "實際落地結果",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "as_predicted",
+      "delayed",
+      "pulled_in",
+      "changed",
+      "cancelled",
+      "unknown"
+     ],
+     "default": null
+    },
+    {
+     "key": "actual_outcome_note",
+     "label": "實際結果說明",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": ""
+    },
+    {
+     "key": "error_category",
+     "label": "誤差分類",
+     "type": "select",
+     "required": false,
+     "enabled": true,
+     "options": [
+      "none",
+      "timing_error",
+      "spec_error",
+      "source_unreliable",
+      "missing_data",
+      "other"
+     ],
+     "default": null
+    },
+    {
+     "key": "verified_at",
+     "label": "驗證日期",
+     "type": "date",
+     "required": false,
+     "enabled": true,
+     "default": null
+    },
+    {
+     "key": "verified_source_ref",
+     "label": "驗證來源",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": ""
+    },
+    {
+     "key": "tuning_note",
+     "label": "調參數紀錄",
+     "type": "string",
+     "required": false,
+     "enabled": true,
+     "default": "",
+     "note": "對答案後調整了哪條規則、哪個來源權重"
+    }
+   ],
+   "eval_metrics": [
+    {
+     "key": "hit_rate",
+     "label": "預測命中率",
+     "formula": "actual_outcome = as_predicted 的筆數 ÷ 已驗證筆數"
+    },
+    {
+     "key": "quarter_error",
+     "label": "量產季別平均誤差（季）",
+     "formula": "實際季別 − 預測季別，取絕對值平均"
+    },
+    {
+     "key": "error_breakdown",
+     "label": "誤差分類分布",
+     "formula": "依 error_category 計數"
+    },
+    {
+     "key": "pending_verification",
+     "label": "到期待驗證筆數",
+     "formula": "預測量產季別已過、verified_at 仍為 null 的筆數"
+    }
+   ]
+  }
+ },
+ "extra_attributes": {
+  "label": "自訂欄位（Key-Value）",
+  "enabled": true,
+  "type": "object",
+  "default": {},
+  "max_items": 30,
+  "key_pattern": "^[A-Za-z0-9_\\-\\u4e00-\\u9fff]{1,64}$",
+  "rules": [
+   "用來暫存尚未定案、或還沒決定要不要升級成正式模組欄位的資料",
+   "key 只允許英數字、底線、連字號與中文，長度 1～64；不可與 core 或任何模組的 key 重複",
+   "value 只允許字串、數字、布林或 null；未知就填 null 或 \"\"，不要填「推測值」",
+   "單筆最多 30 組；超過時匯入要報錯，不可自動截斷",
+   "某個 key 長期被使用時，再由設定檔把它升級成模組欄位"
+  ]
+ },
+ "import_rules": {
+  "accepted_format": "JSON（最外層為 records 陣列，或直接是陣列）",
+  "dry_run_default": true,
+  "missing_field": "補 null（文字欄補 \"\"），不推測",
+  "unknown_field": "不丟棄，移入 extra_attributes 並在預覽中列出",
+  "invalid_option": "該筆標記錯誤，不寫入",
+  "duplicate": "以 duplicate_key 比對既有資料與同批資料；重複時預設跳過並列出，由審核者決定是否覆蓋",
+  "status_on_import": "pending（匯入檔內的 status 一律忽略）",
+  "disabled_module_field": "模組 enabled = false 時，匯入該模組欄位不報錯，原值保留在資料中但不顯示"
+ },
+ "export_rules": {
+  "formats": [
+   "csv",
+   "json"
+  ],
+  "scope": "只匯出目前篩選結果；預設只含 approved，審核者可選含 pending",
+  "columns": "依 schema_config 中 enabled = true 的欄位順序輸出；CSV 另把 extra_attributes 展開成 extra.<key> 欄",
+  "csv_formula_guard": "以 = + - @ 開頭的文字前面加 '"
+ },
+ "layout": {
+  "mobile": "單欄、分步填寫（基本資料 → 啟用模組 → 自訂欄位 → 確認送出）、模組可摺疊、列表用精簡卡片、篩選器收在底部抽屜",
+  "desktop": "雙欄高密度表單（左：core，右：啟用模組與自訂欄位）、列表用可排序可篩選資料表、審核佇列與資料表並排"
+ }
+}
