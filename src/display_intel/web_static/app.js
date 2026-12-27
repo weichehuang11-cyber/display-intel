@@ -312,6 +312,13 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
   post('/api/update',{}).then(function(j){m.textContent=j.message||j.error;up.disabled=false}).catch(function(){m.textContent='網頁正在重開，請過 30 秒重新整理';up.disabled=false})});
 })();
 
+// ---------- 列印／存成 PDF（32）：用瀏覽器自己的列印，app.css 的 @media print 只留內容；列印前把名詞解釋全部展開
+(function(){var opened=[];
+  window.addEventListener('beforeprint',function(){opened=[];Array.prototype.forEach.call(document.querySelectorAll('details.term:not([open])'),function(d){d.setAttribute('open','');opened.push(d)})});
+  window.addEventListener('afterprint',function(){opened.forEach(function(d){d.removeAttribute('open')});opened=[]});
+  Array.prototype.forEach.call(document.querySelectorAll('button.printbtn'),function(b){b.addEventListener('click',function(){window.print()})});
+})();
+
 // 市場訊號：條件改了就送出；存下的條件只記在這台裝置
 (function(){var f=document.getElementById('sigform');if(!f)return;
   Array.prototype.forEach.call(f.querySelectorAll('select'),function(s){s.addEventListener('change',function(){f.submit()})});
@@ -350,3 +357,4 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
         if(r.ok){window.alert('新增 '+r.added+'、覆蓋 '+r.replaced+'、略過 '+r.skipped);location.reload()}else window.alert(r.error||'匯入失敗')})
         .catch(function(){window.alert('連不到 NAS，沒有匯入')})})});
 })();
+

@@ -7,6 +7,7 @@
 <span class="muted">關注後，這款的規格或可信度有變就會出現在首頁和「沒看過的」。</span></p>
 <p>{{ card.screen }}{% if card.bright %}<br>{{ card.bright }}{% endif %}{% if card.gamut %}<br>{{ card.gamut }}{% endif %}<br>{{ card.panel }}{% if card.price %}・{{ card.price }}{% endif %}</p>
 <p class="muted">第一次看到 {{ row.fs }}・最後更新 {{ row.lu }}・規格完整度 {{ row.done }}%{% if row.q %}・{{ row.q }}{% endif %}
+・<span class="tag" id="life" title="依第一次看到與最後更新推算，不是官方停產資訊">{{ life.text }}</span>
 {% if rec.source_url and safe_url(rec.source_url) %}・<a href="{{ safe_url(rec.source_url) }}" rel="noopener noreferrer" target="_blank">建立紀錄的文章</a>{% endif %}</p>
 {% if flags %}<div class="notice warn"><b>查核提醒</b><ul>{% for f in flags %}<li>{{ f }}</li>{% endfor %}</ul></div>{% endif %}
 {% if same %}<p class="muted">同機型其他螢幕選配：{% for s in same %}<a href="/model?k={{ s.k|urlencode }}">{{ ((s.sz|num) ~ '"') if s.sz }} {{ s.t }} {{ s.r }}{{ (" " ~ (s.hz|num) ~ "Hz") if s.hz }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</p>{% endif %}
@@ -14,6 +15,9 @@
 {% for p in peers %}<tr><td><a href="/model?k={{ p.k|urlencode }}">{{ p.b }} {{ p.m }}</a></td><td>{{ ((p.sz|num) ~ '"') if p.sz }} {{ p.t }} {{ p.r }}{{ (" " ~ (p.hz|num) ~ "Hz") if p.hz }}{{ (" " ~ (p.sdr|num) ~ " nits") if p.sdr }}</td>
 <td>US${{ "{:,}".format(p.usd) }}</td><td>{{ p.diff }}</td></tr>{% endfor %}</table></div>
 <p class="muted">價格是文章寫的上市起價（換算美元），不是即時售價；不含傳聞（D）。<a href="/compare?k={{ rec.key|urlencode }}{% for p in peers[:3] %}&amp;k={{ p.k|urlencode }}{% endfor %}">和前 3 款並排比較</a></p>{% endif %}
+{% if similar %}<h2 id="similar">相似機型<span class="muted small-note">依尺寸、解析度、刷新率、亮度、色域、是否 OLED 推算</span></h2><ul class="list">
+{% for p in similar %}<li><a href="/model?k={{ p.k|urlencode }}">{{ p.b }} {{ p.m }}</a> <span class="muted">{{ ((p.sz|num) ~ '"') if p.sz }} {{ p.t }} {{ p.r }}{{ (" " ~ (p.hz|num) ~ "Hz") if p.hz }}{{ (" " ~ (p.sdr|num) ~ " nits") if p.sdr }}・{{ p.why }}</span></li>{% endfor %}</ul>
+<p class="muted">不含傳聞（D）和同機型其他選配。<a href="/compare?k={{ rec.key|urlencode }}{% for p in similar[:3] %}&amp;k={{ p.k|urlencode }}{% endfor %}">和前 3 款並排比較</a></p>{% endif %}
 <h2>全部欄位</h2><div class="scroll"><table class="data"><tr><th>欄位</th><th>數值</th><th>出處</th><th>原文依據</th></tr>
 {% for f in fields %}<tr{% if f.manual %} class="manual"{% endif %}><td>{{ f.label }}</td><td>{{ f.v }}</td>
 <td>{% if f.url %}<a href="{{ f.url }}" rel="noopener noreferrer" target="_blank">{{ f.src }}</a>{% else %}{{ f.src }}{% endif %}{% if f.corroborated %}<div class="muted">一致：{{ f.corroborated }}</div>{% endif %}</td>
@@ -23,6 +27,9 @@
 {% for t in timeline %}<tr><td>{{ t.label }}</td><td>{% for p in t.points %}<span class="tlp"><span class="muted">{{ p.at }}</span> {{ p.v }}</span>{% if not loop.last %} → {% endif %}{% endfor %}</td>
 <td>{% if t.spark %}<svg class="spark" width="{{ tw_w }}" height="{{ tw_h }}" viewBox="0 0 {{ tw_w }} {{ tw_h }}" role="img" aria-label="{{ t.label }} 從 {{ t.lo }} 到 {{ t.hi }}"><polyline points="{{ t.spark }}" fill="none" stroke="currentColor" stroke-width="2"/></svg>{% endif %}</td></tr>{% endfor %}</table></div>
 <p class="muted">只列有變過的欄位；「之前」是第一次變更前的值。價格是文章寫的上市起價，不是即時售價。</p>{% endif %}
+{% if terms %}<h2 id="terms">這頁用到的名詞<span class="muted small-note">點一下看解釋</span></h2><div class="terms">
+{% for t, d in terms %}<details class="term"><summary>{{ t }}</summary><p>{{ d }}</p></details>{% endfor %}</div>
+<p class="muted">全部名詞與縮寫見<a href="/howto">怎麼用</a>。</p>{% endif %}
 <h2>歷次變更</h2>{% if events %}<ul class="list">{% for e in events %}<li><span class="tag">{{ e.kind }}</span>{% if e.tag %}<span class="tag">{{ e.tag }}</span>{% endif %}{{ e.at }}
 {% if e.sent %}<span class="muted">（{{ e.sent }} 週報）</span>{% endif %}{% if e.changes %}<div>{{ e.changes }}</div>{% endif %}
 {% if e.url %}<div class="muted"><a href="{{ e.url }}" rel="noopener noreferrer" target="_blank">{{ e.src or "出處" }}</a></div>{% elif e.src %}<div class="muted">{{ e.src }}</div>{% endif %}</li>{% endfor %}</ul>
