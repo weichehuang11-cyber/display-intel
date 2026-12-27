@@ -1,0 +1,36 @@
+{% extends "base.html" %}{% from "_sub_field.html" import field %}
+{% block title %}{{ "修改" if r.record_id else "新增" }}面板填報・顯示器情報{% endblock %}{% block body %}
+<h1>{{ "修改面板填報" if r.record_id else "新增面板填報" }}</h1>
+<p class="muted">只用代稱與公開資訊，不要填公司內部正式代號、客戶名稱或 NDA 資料。不知道就留空，系統不會自己補。送出後一律「待審核」{% if r.record_id %}；改過內容會退回待審核{% endif %}。</p>
+<form id="subform" class="subform" data-id="{{ r.record_id or "" }}" novalidate>
+<ol class="stepper" aria-label="填寫步驟"><li data-go="1" class="on">基本資料</li><li data-go="2">模組</li><li data-go="3">自訂欄位</li><li data-go="4">確認送出</li></ol>
+<section class="step on" data-step="1"><h2>基本資料</h2>
+{% for fd in core %}{% if fd.type == "object" %}<fieldset><legend>{{ fd.label }}</legend>{% for s in fd.fields if s.enabled %}{{ field(s, "core." ~ fd.key ~ "." ~ s.key, ((r.core or {}).get(fd.key) or {}).get(s.key)) }}{% endfor %}</fieldset>
+{% else %}{{ field(fd, "core." ~ fd.key, (r.core or {}).get(fd.key)) }}{% endif %}{% endfor %}
+<p class="stepnav"><button type="button" class="next" data-go="2">下一步：模組</button></p></section>
+<section class="step" data-step="2"><h2>模組</h2>
+{% for mk, m in mods %}<details class="mod" open><summary>{{ m.label }}</summary>
+{% for fd in m.fields if fd.enabled %}{{ field(fd, "modules." ~ mk ~ "." ~ fd.key, ((r.modules or {}).get(mk) or {}).get(fd.key)) }}{% endfor %}</details>
+{% else %}<p class="muted">目前沒有開啟的模組。</p>{% endfor %}
+<p class="stepnav"><button type="button" class="prev" data-go="1">上一步</button><button type="button" class="next" data-go="3">下一步：自訂欄位</button></p></section>
+<section class="step" data-step="3"><h2>自訂欄位（Key-Value）</h2>
+{% if extra_on %}<p class="muted">還沒決定要不要變成正式欄位的資料放這裡。key 只能用英數字、底線、連字號、中文；最多 {{ extra_max }} 組；不知道的值留空。</p>
+<div id="extra" data-max="{{ extra_max }}">{% for k, v in (r.extra_attributes or {}).items() %}<p class="kv"><input class="k" value="{{ k }}" maxlength="64" aria-label="key"><input class="v" value="{{ '' if v is none else v }}" maxlength="1000" aria-label="value"><button type="button" class="small kvdel">刪掉</button></p>{% endfor %}</div>
+<p><button type="button" class="small" id="kvadd">新增一組</button></p>{% else %}<p class="muted">自訂欄位已關閉。</p>{% endif %}
+<p class="stepnav"><button type="button" class="prev" data-go="2">上一步</button><button type="button" class="next" data-go="4">下一步：確認</button></p></section>
+<section class="step" data-step="4"><h2>確認送出</h2>
+<div id="subsum" class="subsum muted">（手機：按「下一步」到這裡會列出填了哪些欄位）</div>
+<p id="suberr" class="warn" role="alert" hidden></p>
+<p class="row"><button type="submit">送出（待審核）</button><a href="/submit">取消</a></p></section>
+</form>
+{% if r.record_id and evm %}{% set ev = (r.modules or {}).get("ground_truth_eval") or {} %}
+<section class="evbox" id="evbox" data-id="{{ r.record_id }}"><h2>{{ evm.label }}<small class="muted">（只有審核者看得到）</small></h2>
+{% if ev.prediction_snapshot_at %}<p>預測快照 {{ ev.prediction_snapshot_at|tw }}：量產 {{ ev.predicted_mp_quarter or "—" }}・{{ ev.predicted_tech_judgment or "—" }}・信心 {{ ev.prediction_confidence or "—" }}{% if ev.prediction_basis %}・依據 {{ ev.prediction_basis }}{% endif %}</p>
+<p class="muted">快照寫下後不能改；要改預測請用下面「新增一筆快照」。{% if r.eval_history %}之前的快照 {{ r.eval_history|length }} 筆。{% endif %}</p>
+<form class="evform" data-mode="actual"><h3>回填實際結果</h3>
+{% for fd in evm.fields if fd.enabled and fd.key in ("actual_mp_quarter","actual_outcome","actual_outcome_note","error_category","verified_at","verified_source_ref","tuning_note") %}{{ field(fd, fd.key, ev.get(fd.key)) }}{% endfor %}
+<p><button>存實際結果</button></p></form>{% endif %}
+<form class="evform" data-mode="snapshot"><h3>{{ "新增一筆快照" if ev.prediction_snapshot_at else "寫下預測快照" }}</h3>
+{% for fd in evm.fields if fd.enabled and fd.key in ("predicted_mp_quarter","predicted_tech_judgment","prediction_basis","prediction_confidence") %}{{ field(fd, fd.key, none) }}{% endfor %}
+<p><button>存快照</button></p></form></section>{% endif %}
+{% endblock %}

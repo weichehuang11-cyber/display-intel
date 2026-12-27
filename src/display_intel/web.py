@@ -38,21 +38,21 @@ from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import analytics, archive, corrections, innovation, report, signals, strategy
+from . import analytics, archive, corrections, innovation, report, signals, strategy, submission
 from .config import ROOT
 from .db import DB
 from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.16.0"
+WEB_VERSION = "1.17.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
             {"href": "/strategy", "label": "策略分析"}, {"href": "/innovation", "label": "發想室"},
             {"href": "/search", "label": "查找"}]
 NAV_MORE = [{"href": "/analysis", "label": "分析"}, {"href": "/unseen", "label": "沒看過的"}, {"href": "/issues", "label": "歷期週報"}, {"href": "/rank", "label": "排行榜"},
-            {"href": "/compare", "label": "並排比較"}, {"href": "/corrections", "label": "更正"},
+            {"href": "/compare", "label": "並排比較"}, {"href": "/corrections", "label": "更正"}, {"href": "/submit", "label": "面板填報"},
             {"href": "/howto", "label": "怎麼用"}, {"href": "/status", "label": "狀態與更新"}]
 NAV_TABS = [{"href": "/", "short": "重點", "icon": "★"}, {"href": "/signals", "short": "訊號", "icon": "◆"},
             {"href": "/search", "short": "查找", "icon": "⌕"}, {"href": "/unseen", "short": "沒看過", "icon": "●"}]
@@ -1706,6 +1706,7 @@ class App:
         self.cfg = cfg
         self.state = State(settings.state_dir)
         self.inno = innovation.Store(settings.state_dir)  # 只在 NAS 的 web-state
+        self.sub = submission.Store(settings.state_dir)  # 面板填報：只在 NAS 的 web-state，不進 git
         self.auth = Auth(settings.password, self.state, settings.cookie_secure)
         self.snap: Snapshot | None = None
         self.build_lock = threading.Lock()
@@ -1715,6 +1716,8 @@ class App:
         self.env.filters["pct"] = lambda v: "" if v is None else f"{v * 100:.0f}%"
         self.env.filters["num"] = _num
         self.env.filters["tw"] = tw
+        self.env.filters["subcell"] = lambda v: "" if v is None else ("、".join(map(str, v)) if isinstance(v, list) else v)
+        self.env.globals["getp"] = submission.get_path
         # 靜態檔換版就換網址，瀏覽器快取 1 小時也不會拿到舊的 app.js
         static_v = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(STATIC.glob("*")) if p.is_file())).hexdigest()[:10]
         self.env.globals.update(version=WEB_VERSION, safe_url=archive.safe_url, static_v=static_v)
@@ -1939,6 +1942,60 @@ def make_handler(app: App):
                                   self.headers.get("Host"), self.headers.get("X-Forwarded-Port"),
                                   os.environ.get("WEB_ALLOWED_ORIGINS", ""))
 
+        # 面板填報（submission.py；全部頁面都要登入，登入者就是審核者）---------
+        def _submit_get(self, path: str, q: dict):
+            sch = app.sub.schema
+            view = q.get("view") if q.get("view") in ("approved", "pending", "rejected", "all") else "approved"
+            recs = app.sub.records()
+            shown = submission.apply_filters(submission.visible(recs, sch, view), sch, q)
+            if path == "/submit":
+                return self._send(200, app.render(
+                    "submit.html", sch=sch, view=view, q=q, recs=shown, cols=submission.columns(sch),
+                    filters=submission.filters(sch), active=any(q.get(k) for k in ["q"] + [f[0] for f in submission.filters(sch)]), queue=submission.visible(recs, sch, "pending"),
+                    counts={s: len(submission.visible(recs, sch, s)) for s in ("approved", "pending", "rejected")},
+                    ev=submission.eval_metrics(recs) if dict(submission.modules(sch)).get(submission.EVAL) else None,
+                    qs="&".join(f"{quote(k)}={quote(v)}" for k, v in q.items() if v)))
+            if path in ("/submit/new", "/submit/edit"):
+                r = app.sub.get(q.get("id", "")) if path == "/submit/edit" else None
+                if path == "/submit/edit" and r is None:
+                    return self._send(404, "<p>找不到這筆資料。</p>".encode("utf-8"))
+                mods = [(k, m) for k, m in submission.modules(sch) if k != submission.EVAL]
+                evm = dict(submission.modules(sch)).get(submission.EVAL)
+                return self._send(200, app.render("submit_edit.html", sch=sch, r=r or {}, core=submission.core_fields(sch, False),
+                                                  mods=mods, evm=evm, extra_on=submission.extra_enabled(sch),
+                                                  extra_max=(sch.get("extra_attributes") or {}).get("max_items", 30)))
+            if path in ("/submit/export.csv", "/submit/export.json"):
+                ext = path.rsplit(".", 1)[1]
+                body = submission.to_csv(shown, sch) if ext == "csv" else submission.to_json(shown, sch)
+                ctype = "text/csv; charset=utf-8" if ext == "csv" else "application/json; charset=utf-8"
+                name = f"panel-submissions-{datetime.now(TZ).strftime('%Y%m%d')}.{ext}"
+                return self._send(200, body.encode("utf-8"), ctype, {"Content-Disposition": f'attachment; filename="{name}"',
+                                                                    "Cache-Control": "no-store"})
+            return self._send(404, "<p>找不到這頁。</p>".encode("utf-8"))
+
+        def _submit_post(self, path: str, data: dict):
+            if path == "/api/submit/save":
+                rec, errors = app.sub.save(data)  # status 一律不看請求：新的、改過的都是 pending
+                return (200, {"ok": True, "id": rec["record_id"], "status": rec["core"]["status"]}) if rec else \
+                    (400, {"ok": False, "error": "；".join(errors[:8]), "errors": errors})
+            if path == "/api/submit/review":
+                try:
+                    r = app.sub.review(str(data.get("id", "")), str(data.get("status", "")), "網頁登入者", str(data.get("note", "")))
+                except ValueError as exc:
+                    return 400, {"ok": False, "error": str(exc)}
+                return 200, {"ok": True, "status": r["core"]["status"]}
+            if path == "/api/submit/eval":
+                r, errors = app.sub.update_eval(str(data.get("id", "")), data.get("data") if isinstance(data.get("data"), dict) else {},
+                                                bool(data.get("new_snapshot")))
+                return (200, {"ok": True}) if r else (400, {"ok": False, "error": "；".join(errors), "errors": errors})
+            if path == "/api/submit/import":
+                try:
+                    r = app.sub.import_records(data.get("records"), dry_run=data.get("dry_run") is not False)
+                except ValueError as exc:
+                    return 400, {"ok": False, "error": str(exc)}
+                return 200, {"ok": True} | r
+            return 404, {"ok": False, "error": "沒有這個功能"}
+
         # GET ---------------------------------------------------------------
         def do_HEAD(self):
             self.do_GET()
@@ -1986,6 +2043,8 @@ def make_handler(app: App):
             if path == "/logout":
                 app.auth.logout(self.headers.get("Cookie"))
                 return self._redirect("/login", {"Set-Cookie": app.auth.cookie("x", 0)})
+            if path == "/submit" or path.startswith("/submit/"):
+                return self._submit_get(path, q)
             snap = app.snap
             if snap is None:
                 return self._send(503, "<p>資料準備中，約 10 秒後重新整理。</p>".encode("utf-8"))
@@ -2169,7 +2228,9 @@ def make_handler(app: App):
                 return self._json(401, {"ok": False, "error": "請重新登入"})
             if self.headers.get("X-DI") != "1":
                 return self._json(403, {"ok": False, "error": "請從網頁操作"})
-            data = json.loads(self._body(2_100_000 if path == "/api/innovation/import" else 65536) or b"{}")
+            data = json.loads(self._body(2_100_000 if path in ("/api/innovation/import", "/api/submit/import") else 65536) or b"{}")
+            if path.startswith("/api/submit/"):
+                return self._json(*self._submit_post(path, data if isinstance(data, dict) else {}))
             if path == "/api/seen":
                 snap = app.snap
                 wacks = {}

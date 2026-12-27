@@ -36,6 +36,7 @@ web.py      NAS 網頁版（`web`、`web-update` 指令，12/20）：只給 Fred
             沒看過的：web-state/seen.json（rec:機型 key、issue:日期、sig:訊號 key＋數值；數值變超過 thr 再出現；第一次開以 7 天前為基準）；機型以「套更正前」的 last_updated 判斷。
             更正：機型頁 → correction_csv（SHEET_COLUMNS 格式、自動帶比對尺寸／解析度，改尺寸或解析度時不帶）→ web-state/corrections；選「送到 GitHub」才用 WEB_GITHUB_TOKEN（只限本 repo 的 fine-grained github_pat_*，Contents 讀寫＋Pull requests 讀寫）從 main 建 corrections/web-* 分支、在分支上建立 corrections/web-*.csv、開 PR 到 main，由 Wei Che 手動合併；不直接寫 main。**公開 repo**：預設只存 NAS，送出前要確認。
             模板 templates/web/、靜態檔 web_static/（CSP script-src 'self'，不用 inline script／style；季度橫條用 SVG rect）；NAS 檔案在 nas/web/（Dockerfile、compose、entry.sh、setup.sh、start.sh、set-token.sh）；安裝 docs/NAS網頁版安裝.md
+submission.py 面板開放填報（web 1.17.0，/submit）：表單、列表、篩選、CSV／JSON 匯出全部由 config/submission_schema.json（schema_config：core＋modules（enabled 開關）＋extra_attributes）產生，enabled=false 四處一起隱藏、既有資料保留；零腦補（缺值 None／""）；新填報、改過內容、匯入一律 pending，status 不看請求，只有 /api/submit/review 能核准；匯入預設 dry-run、重複鍵 panel_maker＋case_alias 跳過、不認得的欄位進 extra_attributes；ground_truth_eval 只給審核者，預測快照不可覆寫（新快照把舊的移到 eval_history）；資料只存 web-state/submissions.json（600，備份 20 份），不進 git／資料庫／雲端；測試只用範例假資料。目前整站要登入，登入者就是審核者（未登入的人能不能送 pending 等 Wei Che 決定）
 __main__.py 總控：collect / report / run / check-sources / test-email / demo / archive / web / web-update
 demo.py     虛構範例資料，不需金鑰即可產生報告
 ```
@@ -247,3 +248,9 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 每期新機數圖（174）：歷期週報頁 `web.chart_issue_counts(snap.issues)`，最近 `ISSUE_CHART_MAX`（26）期的新機款數長條圖，舊到新由左到右，點長條開那一期；只有一期不畫；附「看成表格」（新機、更新款數）
 - 每張圖附一句結論（I40）：`chart_scatter` 的 `note`（`scatter_note`：OLED、LCD 各自 SDR 與 DCI-P3 中位數）、`chart_makers` 的 `note`（最多的面板廠、款數、占比、OLED 比例；滿 3 家再加前 3 家合計）、`chart_issue_counts` 的 `note`（最近一期比平均高於／接近／低於，±20% 內算接近）。全由程式算，不經 AI
 - 圖表可切成表格（I35）：分析頁散佈圖、面板廠占比圖下面各一個 `<details class="charttable">`「看成表格」（`sc.table` 依 SDR 由高到低、`mkc.table`），歷期週報頁也一樣；不用 JS
+
+## 12-28 面板開放填報（display-intel-0043，web 1.17.0）
+
+- 新頁 /submit（更多 → 面板填報）、/submit/new、/submit/edit、/submit/export.csv|json；API /api/submit/save、review、eval、import。
+- 手機：單欄分步（基本資料 → 模組 → 自訂欄位 → 確認送出）、精簡卡片、篩選在底部抽屜；桌機：雙欄表單、可橫捲資料表、審核佇列並排。
+- 規格：Drive SPEC-display-intel-open-submission-schema-2026-12-27。測試 tests/test_submission.py。

@@ -34,7 +34,7 @@ cmpShow();
 
 // ---------- Ctrl+K 指令面板 ----------
 // 任何一頁按 Ctrl+K／⌘K 或右上角「⌕」：打字找頁面、機型（品牌、機型、尺寸、技術）、期數（日期），Enter 打開。
-var PAGES=[['本週重點（首頁）','/'],['市場訊號','/signals'],['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['策略分析','/strategy'],['發想室','/innovation'],['新增點子','/innovation/new'],['趨勢雷達','/strategy#radar'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
+var PAGES=[['本週重點（首頁）','/'],['市場訊號','/signals'],['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['策略分析','/strategy'],['發想室','/innovation'],['新增點子','/innovation/new'],['面板填報','/submit'],['新增面板填報','/submit/new'],['趨勢雷達','/strategy#radar'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
 var pal=null,palData=null,palSel=0,palHits=[];
 function palLoad(){if(palData)return Promise.resolve(palData);
   return fetch('/api/palette',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){palData=j;return j})}
@@ -358,3 +358,70 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
         .catch(function(){window.alert('連不到 NAS，沒有匯入')})})});
 })();
 
+
+// 面板填報：表單依 data-f（存放路徑）／data-t（型別）組成巢狀資料；手機分步；審核；預測快照；JSON 匯入預覽。資料只送到這台 NAS
+// 沒填的：數字、日期、下拉送 null，文字送 ""（零腦補，伺服器也會再檢查）
+(function(){
+  function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify(body||{})})
+    .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
+  function each(root,sel,fn){Array.prototype.forEach.call(root.querySelectorAll(sel),fn)}
+  function setp(o,path,v){var ps=path.split('.'),c=o;for(var i=0;i<ps.length-1;i++){c=c[ps[i]]=c[ps[i]]||{}}c[ps[ps.length-1]]=v}
+  function custom(root,path){var c=root.querySelector('input.custom[data-for="'+path+'"]');return c&&c.value.trim()}
+  function val(root,el){var t=el.getAttribute('data-t'),path=el.getAttribute('data-f');
+    if(t==='multi'){var a=[];each(el,'input[type=checkbox]',function(c){if(c.checked)a.push(c.value)});
+      var cu=custom(root,path);if(cu)cu.split(/[,，、]/).forEach(function(s){s=s.trim();if(s&&a.indexOf(s)<0)a.push(s)});return a.length?a:null}
+    var v=(el.value||'').trim();
+    if(t==='select'){var cs=custom(root,path);return cs||v||null}
+    if(t==='number'){if(v==='')return null;var n=Number(v);return isFinite(n)?n:v}
+    if(t==='date')return v||null;
+    return v}
+  function collect(root){var d={};each(root,'[data-f]',function(el){var lab=el.closest('label.sw');
+    if(lab&&lab.hidden){setp(d,el.getAttribute('data-f'),el.getAttribute('data-t')==='string'?'':null);return}
+    setp(d,el.getAttribute('data-f'),val(root,el))});return d}
+  function msg(t){window.alert(t)}
+  var f=document.getElementById('subform');
+  if(f){
+    var sw=function(){each(f,'label.sw',function(l){var src=f.querySelector('[data-f="'+l.getAttribute('data-sw')+'"]');l.hidden=!src||src.value!==l.getAttribute('data-sweq')})};
+    each(f,'select[data-f]',function(s){s.addEventListener('change',sw)});sw();
+    var go=function(n){each(f,'section.step',function(s){s.classList.toggle('on',s.getAttribute('data-step')===n)});
+      each(f,'.stepper li',function(li){li.classList.toggle('on',li.getAttribute('data-go')===n)});
+      if(n==='4')summary();window.scrollTo(0,0)};
+    each(f,'[data-go]',function(b){b.addEventListener('click',function(){go(b.getAttribute('data-go'))})});
+    var summary=function(){var box=document.getElementById('subsum');box.textContent='';var ul=document.createElement('ul');
+      each(f,'[data-f]',function(el){var lab=el.closest('label');if(lab&&lab.hidden)return;var v=val(f,el);
+        if(v===null||v===''||(v&&v.length===0))return;var li=document.createElement('li');
+        li.textContent=(lab?lab.firstChild.textContent.trim():el.getAttribute('data-f'))+'：'+(Array.isArray(v)?v.join('、'):v);ul.appendChild(li)});
+      each(f,'#extra .kv',function(p){var k=p.querySelector('.k').value.trim();if(!k)return;var li=document.createElement('li');li.textContent='自訂 '+k+'：'+p.querySelector('.v').value;ul.appendChild(li)});
+      box.appendChild(ul.childNodes.length?ul:document.createTextNode('還沒有填任何欄位。'))};
+    var ex=document.getElementById('extra'),add=document.getElementById('kvadd');
+    var bindDel=function(p){p.querySelector('.kvdel').addEventListener('click',function(){p.remove()})};
+    if(ex){each(ex,'.kv',bindDel);add.addEventListener('click',function(){if(ex.children.length>=Number(ex.getAttribute('data-max')||30)){msg('自訂欄位最多 '+ex.getAttribute('data-max')+' 組');return}
+      var p=document.createElement('p');p.className='kv';
+      [['k',64,'key'],['v',1000,'value']].forEach(function(a){var i=document.createElement('input');i.className=a[0];i.maxLength=a[1];i.setAttribute('aria-label',a[2]);p.appendChild(i)});
+      var del=document.createElement('button');del.type='button';del.className='small kvdel';del.textContent='刪掉';p.appendChild(del);ex.appendChild(p);bindDel(p)})}
+    f.addEventListener('submit',function(e){e.preventDefault();var d=collect(f);d.record_id=f.getAttribute('data-id')||'';
+      if(ex){d.extra_attributes={};each(ex,'.kv',function(p){var k=p.querySelector('.k').value.trim(),v=p.querySelector('.v').value.trim();if(k)d.extra_attributes[k]=v===''?null:v})}
+      var er=document.getElementById('suberr');
+      post('/api/submit/save',d).then(function(j){if(j.ok){location.href='/submit?view=pending';return}
+        er.hidden=false;er.textContent=j.error||'沒有存成功';go('4')}).catch(function(){msg('連不到 NAS，沒有存')})})}
+  each(document,'button.subrev',function(b){b.addEventListener('click',function(){
+    post('/api/submit/review',{id:b.getAttribute('data-id'),status:b.getAttribute('data-st')}).then(function(j){if(j.ok)location.reload();else msg(j.error||'沒有成功')}).catch(function(){msg('連不到 NAS，沒有成功')})})});
+  var box=document.getElementById('evbox');
+  if(box)each(box,'form.evform',function(ef){ef.addEventListener('submit',function(e){e.preventDefault();
+    post('/api/submit/eval',{id:box.getAttribute('data-id'),data:collect(ef),new_snapshot:ef.getAttribute('data-mode')==='snapshot'})
+      .then(function(j){if(j.ok)location.reload();else msg(j.error||'沒有存成功')}).catch(function(){msg('連不到 NAS，沒有存')})})});
+  var imp=document.getElementById('subimport'),prev=document.getElementById('subprev');
+  if(imp)imp.addEventListener('change',function(){var file=imp.files&&imp.files[0];if(!file)return;
+    if(file.size>2e6){msg('檔案太大（上限 2 MB）');return}
+    file.text().then(function(t){var j;try{j=JSON.parse(t)}catch(e){msg('不是 JSON 檔');return}
+      post('/api/submit/import',{records:j,dry_run:true}).then(function(r){if(!r.ok){msg(r.error||'看不懂這個檔');return}
+        prev.hidden=false;prev.textContent='';var line=function(s){var p=document.createElement('p');p.textContent=s;prev.appendChild(p)};
+        line('預覽（還沒寫入）：新增 '+r.added+' 筆、跳過 '+r.skipped.length+' 筆、錯誤 '+r.errors.length+' 筆');
+        r.skipped.forEach(function(s){line('跳過 '+s.label+'：'+s.reason)});
+        r.errors.forEach(function(s){line('錯誤 '+s.label+'：'+s.errors.join('；'))});
+        if(r.moved_to_extra.length)line('放進自訂欄位：'+r.moved_to_extra.join('、'));
+        if(r.added){var b=document.createElement('button');b.type='button';b.textContent='確認寫入 '+r.added+' 筆（待審核）';prev.appendChild(b);
+          b.addEventListener('click',function(){post('/api/submit/import',{records:j,dry_run:false}).then(function(w){
+            if(w.ok){msg('已寫入 '+w.added+' 筆，都在待審核');location.href='/submit?view=pending'}else msg(w.error||'匯入失敗')}).catch(function(){msg('連不到 NAS，沒有匯入')})})}})
+        .catch(function(){msg('連不到 NAS')})})});
+})();

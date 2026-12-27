@@ -1,0 +1,21 @@
+{# 面板填報：依 schema 欄位設定產生一個輸入框（submit_edit.html 用）。data-f＝存放路徑，data-t＝型別 #}
+{% macro field(fd, path, val) -%}
+{%- set t = fd.type -%}
+<label class="sf{% if fd.show_when %} sw{% endif %}"{% if fd.show_when %} data-sw="core.{{ fd.show_when.field }}" data-sweq="{{ fd.show_when.equals }}"{% endif %}>{{ fd.label }}{% if fd.required %}（必填）{% endif %}
+{%- if t == "select" %}
+<select data-f="{{ path }}" data-t="select"><option value="">（沒填）</option>{% for o in fd.options %}<option{% if val == o %} selected{% endif %}>{{ o }}</option>{% endfor %}{% if fd.allow_custom and val and val not in fd.options %}<option selected>{{ val }}</option>{% endif %}</select>
+{%- if fd.allow_custom %}<input class="custom" data-for="{{ path }}" placeholder="或自己填" maxlength="80">{% endif %}
+{%- elif t == "multi_select" %}
+<span class="checks" data-f="{{ path }}" data-t="multi">{% for o in fd.options %}<label class="ck"><input type="checkbox" value="{{ o }}"{% if val and o in val %} checked{% endif %}> {{ o }}</label>{% endfor %}{% for o in (val or []) if o not in fd.options %}<label class="ck"><input type="checkbox" value="{{ o }}" checked> {{ o }}</label>{% endfor %}</span>
+{%- if fd.allow_custom %}<input class="custom" data-for="{{ path }}" placeholder="其他（用逗號分開）" maxlength="200">{% endif %}
+{%- elif t == "number" %}
+<input type="number" step="any"{% if fd.min is defined %} min="{{ fd.min }}"{% endif %} data-f="{{ path }}" data-t="number" value="{{ '' if val is none else val }}">
+{%- elif t == "date" %}
+<input type="date" data-f="{{ path }}" data-t="date" value="{{ val or '' }}">
+{%- elif t == "url" %}
+<input type="url" data-f="{{ path }}" data-t="url" value="{{ val or '' }}" placeholder="https://">
+{%- else %}
+<input data-f="{{ path }}" data-t="string" value="{{ val or '' }}" maxlength="1000"{% if fd.placeholder_hint %} placeholder="{{ fd.placeholder_hint }}"{% endif %}{% if fd.required %} required{% endif %}>
+{%- endif %}
+{% if fd.note %}<small class="muted">{{ fd.note }}</small>{% endif %}</label>
+{%- endmacro %}
