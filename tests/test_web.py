@@ -989,3 +989,104 @@ console.log(JSON.stringify({
         assert r["tsv"] == "品牌\t機型\r\n'=1+1\ta b c\r\nx\t\r\n'-5\t'@x"
         assert r["ui"] == [[], ["fs-s", "dense"], ["fs-l"]]
         assert r["n"] == 30 and r["has0"] is False and r["has34"] == 134 and r["gone"] is False
+
+
+# ---------------------------------------------------------------- 1.15.0（清單 I32、172、147、I62、32）
+
+def test_res_aliases_make_search_text():
+    """I32：WQXGA、2.8K、4K、2560x1600 都寫進查找全文；只有型號推算的解析度也算；不認得的解析度只放 x 與 * 寫法。"""
+    assert web.res_aliases(2560, 1600) == ["2560x1600", "2560*1600", "WQXGA", "QHD+", "2.5K"]
+    assert "4K" in web.res_aliases(3840, 2160) and "WUXGA" in web.res_aliases(1920, 1200)
+    assert web.res_aliases(1234, 567) == ["1234x567", "1234*567"]
+    assert web.res_aliases(None, 1600) == [] and web.res_aliases("x", 1) == [] and web.res_aliases(0, 0) == []
+    r = _rec("a", "Acme", "Foo")
+    r.spec.res_w, r.spec.res_h = 2880, 1800
+    x = web.model_row(r)["x"].lower()
+    assert "2.8k" in x and "2880x1800" in x
+    r2 = _rec("b", "Acme", "Bar")
+    r2.res_inferred = "1920×1200"
+    assert "wuxga" in web.model_row(r2)["x"].lower()
+    assert "1920x1200" in web.model_row(r2)["x"]
+    r3 = _rec("c", "Acme", "Baz")
+    assert web.model_row(r3)["x"].endswith("OLED")  # 沒解析度就不多加東西
+
+
+def _sim(key, brand, model, size, rw=None, hz=None, sdr=None, tech="OLED", conf="C"):
+    r = _rec(key, brand, model, conf=conf, size=size, tech=tech)
+    if rw:
+        r.spec.res_w, r.spec.res_h = rw, rw * 10 // 16
+    r.spec.refresh_hz, r.spec.sdr_nits = hz, sdr
+    return r
+
+
+def test_similar_models_by_spec_distance():
+    """172：依規格距離排；不含 D／E、同品牌同機型；同機型只列最像的；太不像的不列；這款沒尺寸就不推薦。"""
+    recs = [_sim("me", "Acme", "Foo", 14, 2880, 120, 400), _sim("me2", "Acme", "Foo", 16, 2880, 120, 400),
+            _sim("near", "Bolt", "Bar", 14, 2880, 120, 400), _sim("near16", "Bolt", "Bar", 16, 2880, 120, 400),
+            _sim("mid", "Cee", "Cat", 14.5, 2560, 90, 500), _sim("lcd", "Dee", "Dog", 14, 2880, 120, 400, tech="IPS"),
+            _sim("far", "Eee", "Eel", 17.3, 1920, 60, 300, tech="IPS"), _sim("rum", "Fee", "Fox", 14, 2880, 120, 400, conf="D"),
+            _sim("e", "Gee", "Gnu", 14, 2880, 120, 400, conf="E"), _sim("nosize", "Hee", "Hen", None)]
+    s = _snap(recs)
+    got = web.similar_models(s, "me")
+    assert [r["k"] for r in got] == ["near", "lcd", "mid"]  # lcd 只差技術 1.5 級；mid 四項各差半級＝2 級
+    assert got[0]["dist"] == 0 and got[0]["why"].startswith("相近：") and "OLED" in got[0]["why"]
+    assert got[0]["dist"] <= got[1]["dist"] <= got[2]["dist"] <= web.SIMILAR_MAX_DIST
+    assert web.similar_models(s, "nosize") == [] and web.similar_models(s, "missing") == []
+    assert len(web.similar_models(s, "me", limit=1)) == 1
+
+
+def test_lifecycle_stages():
+    """147：傳聞階段、新上市、追蹤中、可能已停更；時間沒有時區也能算。"""
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    r = _rec("a", "Acme", "Foo")
+    r.first_seen, r.last_updated = now - timedelta(days=10), now
+    l = web.lifecycle(r, now)
+    assert l["stage"] == "新上市" and l["text"] == "新上市・已追蹤 10 天・今天有更新"
+    r.first_seen, r.last_updated = now - timedelta(days=200), now - timedelta(days=30)
+    assert web.lifecycle(r, now)["stage"] == "追蹤中" and "30 天沒有新消息" in web.lifecycle(r, now)["text"]
+    r.last_updated = (now - timedelta(days=181)).replace(tzinfo=None)
+    assert web.lifecycle(r, now)["stage"] == "可能已停更" and web.lifecycle(r, now)["quiet"] == 181
+    d = _rec("d", "Acme", "Rumor", conf="D")
+    d.first_seen = d.last_updated = now - timedelta(days=400)
+    assert web.lifecycle(d, now)["stage"] == "傳聞階段"
+
+
+def test_model_terms_only_what_page_shows():
+    """I62：只列這款看得到的名詞；chips 不會算成 IPS；AMOLED 算 OLED；可信度一定有。"""
+    r = _rec("a", "Acme", "Foo", tech="AMOLED")
+    r.spec.refresh_hz, r.spec.cpu_platform = 120, "Apple M4 chips"
+    names = [t for t, _ in web.model_terms(r)]
+    assert names == ["OLED", "刷新率（Hz）", "可信度 A～E"]
+    r2 = _rec("b", "Bolt", "Bar", tech="IPS")
+    r2.spec.pwm_hz, r2.spec.dci_p3_pct, r2.spec.panel_model = 2400, 100, "NE140QDM-NX1"
+    names2 = [t for t, _ in web.model_terms(r2)]
+    assert "LCD 與 IPS" in names2 and "PWM 調光" in names2 and "色域（sRGB、DCI-P3、Adobe RGB）" in names2 and "面板料號" in names2
+    assert "OLED" not in names2
+    defs = dict(web.GLOSSARY)
+    assert all(d == defs[t] for t, d in web.model_terms(r2))
+
+
+def test_v115_model_page_and_print(site):
+    """172、147、I62 在機型頁；32 列印按鈕在每頁、列印樣式藏掉導覽與按鈕；不用 inline style。"""
+    app, base, _ = site
+    c = login(base, "correct%20horse")
+    keys = list(app.snap.records)
+    for k in keys:
+        app.snap.records[k].spec.size_inch = 14
+    code, _, page = req(base + "/model?k=" + urllib.request.quote(keys[0], safe=""), headers={"Cookie": c})
+    assert code == 200 and 'id="life"' in page and "已追蹤" in page
+    assert 'id="terms"' in page and '<details class="term">' in page and "可信度 A～E" in page
+    if len(keys) > 1:
+        assert 'id="similar"' in page and ("相近" in page or "整體最接近" in page)
+    assert "style=" not in page.split("<main")[-1]
+    _, _, home = req(base + "/", headers={"Cookie": c})
+    assert 'class="small printbtn"' in home.split("<footer")[1]
+    _, _, css = req(base + "/static/app.css")
+    pr = css.split("@media print{")[1]
+    assert "header.top" in pr and "nav.tabbar" in pr and "button" in pr and ".scroll{overflow:visible" in pr
+    _, _, js = req(base + "/static/app.js")
+    blk = js.split("// ---------- 列印／存成 PDF")[1].split("// 市場訊號")[0]
+    assert "window.print()" in blk and "beforeprint" in blk and "post(" not in blk and "fetch(" not in blk
+    node = __import__("shutil").which("node")
+    if node:
+        assert subprocess.run([node, "--check", str(web.STATIC / "app.js")], capture_output=True, timeout=30).returncode == 0

@@ -59,10 +59,10 @@ ol.top3{padding-left:1.4em}ol.top3 li{margin:6px 0}.small-note{font-size:.8rem;f
 .pal{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.45);display:flex;justify-content:center;align-items:flex-start;padding-top:10vh}
 .pal[hidden]{display:none}
 .pal .box{background:var(--card);border-radius:12px;width:min(640px,calc(100vw - 20px));max-height:75vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.35)}
-.pal input{background:transparent;color:var(--fg);border:0;border-bottom:1px solid var(--line,#ccc);border-radius:0;font-size:1.05rem;padding:12px 14px;min-height:48px;width:100%;box-sizing:border-box}
+.pal input{background:transparent;color:var(--fg);border:0;border-bottom:1px solid var(--line);border-radius:0;font-size:1.05rem;padding:12px 14px;min-height:48px;width:100%;box-sizing:border-box}
 .pal ul{list-style:none;margin:0;padding:4px 0;overflow-y:auto}.pal li{padding:9px 14px;cursor:pointer;min-height:28px}
 .pal li[aria-selected=true]{background:var(--accent);color:#fff}.pal li[aria-selected=true] .muted{color:#eee}
-.pal li .muted{margin-left:8px;font-size:.85rem}.pal .foot{font-size:.8rem;padding:6px 14px;border-top:1px solid var(--line,#ccc)}
+.pal li .muted{margin-left:8px;font-size:.85rem}.pal .foot{font-size:.8rem;padding:6px 14px;border-top:1px solid var(--line)}
 @media (max-width:640px){.pal{padding-top:4vh}.pal .box{max-height:88vh}.kbd-hint{display:none}}
 
 /* 並排比較、排行榜 */
@@ -155,3 +155,21 @@ html.dense h2{margin:1.1em 0 .35em}html.dense .cards4{gap:6px;margin:8px 0}
 .uiopt button.small{min-height:30px;padding:1px 8px;margin-left:2px}.uiopt button[aria-pressed=true]{background:var(--accent);color:#fff}
 .tcopy{text-align:right;margin:4px 0 2px}.tcopy button.small{margin-left:0}
 .offscreen{position:fixed;left:-9999px;top:0;opacity:0}
+/* 1.15.0 名詞點一下看解釋（I62） */
+.terms{display:flex;flex-wrap:wrap;gap:.4rem}
+details.term{border:1px solid var(--line);border-radius:6px;padding:.2rem .6rem;background:var(--card)}
+details.term summary{cursor:pointer}
+details.term[open]{flex-basis:100%}
+details.term p{margin:.3rem 0}
+/* 1.15.0 列印／存成 PDF（32）：只留內容，表格不捲動、整張印出來 */
+@media print{
+  header.top,nav.tabbar,footer,.cmpbar,.toast,.pal,.uiopt,.tcopy,button,form.fix,form.filters,#colpick,#saved,#recent{display:none!important}
+  body{background:#fff;color:#000;padding:0}
+  main{max-width:none;margin:0;padding:0}
+  .scroll{overflow:visible!important}
+  table.data th,table.data td{position:static!important;background:#fff!important}
+  a{color:#000;text-decoration:underline}
+  h2{break-after:avoid}
+  tr,li,details{break-inside:avoid}
+  details.term > p{display:block}
+}

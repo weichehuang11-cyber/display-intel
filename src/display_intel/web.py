@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.14.0"
+WEB_VERSION = "1.15.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -455,6 +455,36 @@ def _cpu_vendor(rec: PanelRecord) -> str:
         return ""
 
 
+# I32：解析度的常見叫法，查找頁打「WQXGA」「2.8K」「4K」也找得到。只放筆電常見、各家說法一致的；
+# 同一個解析度有多種叫法時全部列（例如 2560×1600 有人叫 WQXGA、有人叫 QHD+ 或 2.5K）
+RES_ALIASES = {
+    (1366, 768): ["HD", "WXGA"], (1920, 1080): ["FHD", "Full HD", "1080p"], (1920, 1200): ["WUXGA", "FHD+"],
+    (2160, 1440): ["2K"], (2256, 1504): ["2.2K"], (2240, 1400): ["2.2K"], (2560, 1440): ["QHD", "WQHD", "1440p", "2K"],
+    (2560, 1600): ["WQXGA", "QHD+", "2.5K"], (2880, 1800): ["2.8K", "3K"], (2880, 1920): ["2.8K", "3K"],
+    (3000, 2000): ["3K"], (3072, 1920): ["3K"], (3200, 2000): ["3.2K"], (3456, 2234): ["3.5K"],
+    (3840, 2160): ["UHD", "4K", "2160p"], (3840, 2400): ["WQUXGA", "UHD+", "4K"],
+}
+
+
+def res_aliases(w, h) -> list[str]:
+    """I32：解析度 → 常見叫法；也放「2560x1600」（x）與「2560*1600」，打哪種都找得到。"""
+    try:
+        w, h = int(w), int(h)
+    except (TypeError, ValueError):
+        return []
+    if w <= 0 or h <= 0:
+        return []
+    return [f"{w}x{h}", f"{w}*{h}"] + RES_ALIASES.get((w, h), [])
+
+
+def _res_of(rec: PanelRecord):
+    s = rec.spec
+    if s.res_w and s.res_h:
+        return s.res_w, s.res_h
+    m = re.match(r"\s*(\d{3,4})\D+(\d{3,4})", rec.res_inferred or "")
+    return (int(m.group(1)), int(m.group(2))) if m else (None, None)
+
+
 def model_row(rec: PanelRecord) -> dict:
     s = rec.spec
     size = s.size_inch or rec.size_inferred
@@ -472,7 +502,8 @@ def model_row(rec: PanelRecord) -> dict:
         "x": " ".join(str(x) for x in [s.brand, s.model, s.panel_tech, s.panel_maker, rec.maker, s.panel_model,
                                        s.display_marketing_name, s.cpu_platform, s.gpu, s.surface, s.backplane,
                                        " ".join(s.certifications or []), " ".join(s.vrr_tech or []),
-                                       " ".join(s.low_power_tech or []), " ".join(s.display_power_tech or [])] if x),
+                                       " ".join(s.low_power_tech or []), " ".join(s.display_power_tech or []),
+                                       " ".join(res_aliases(*_res_of(rec)))] if x),
     }
 
 
@@ -1294,6 +1325,136 @@ def price_peers(snap: "Snapshot", key: str, pct: int = PEER_PCT, limit: int = PE
     return out
 
 
+# 172：相似機型。每項差多少算「差一級」：尺寸 1 吋、水平解析度 640、刷新率 60Hz、SDR 200 nits、DCI-P3 15%
+SIMILAR_SCALE = {"sz": 1.0, "rw": 640, "hz": 60, "sdr": 200, "p3": 15}
+SIMILAR_MISSING = 0.6   # 一邊沒有這項資料：算差 0.6 級（不知道不等於一樣）
+SIMILAR_TECH = 1.5      # OLED 與非 OLED 不同：算差 1.5 級
+SIMILAR_MAX_DIST = 3.0  # 總差超過 3 級就不算相似
+SIMILAR_MAX = 6
+
+
+def similar_models(snap: "Snapshot", key: str, limit: int = SIMILAR_MAX) -> list[dict]:
+    """172：依規格距離找相似機型（尺寸、解析度、刷新率、SDR 亮度、DCI-P3、是否 OLED）。不含 D／E、不含同品牌同機型；
+    同一個品牌＋機型只列最像的那筆；這款連尺寸都不知道就不推薦。每筆附「為什麼像」（差距最小的兩三項）。"""
+    rec = snap.records.get(key)
+    if not rec:
+        return []
+    me = model_row(rec)
+    if not me["sz"]:
+        return []
+    mine = ((rec.spec.brand or "").lower(), (rec.spec.model or "").lower())
+    my_oled = _is_oled(me["t"])
+    best: dict[tuple, tuple] = {}
+    rows = getattr(snap, "rows", None)  # 快照已經算好的每款一列（不含 E），不用每次重算
+    if rows is None:
+        rows = [model_row(r) for r in snap.records.values()]
+    for o in rows:
+        if o["k"] == key or o["c"] in ("D", "E") or not o["sz"]:
+            continue
+        bm = (o["b"].lower(), o["m"].lower())
+        if bm == mine:
+            continue
+        dist, close = 0.0, []
+        for f, scale in SIMILAR_SCALE.items():
+            a, b = me.get(f) or None, o.get(f) or None
+            if a is None or b is None:
+                dist += SIMILAR_MISSING if (a is not None or b is not None) else 0
+                continue
+            d = abs(a - b) / scale
+            dist += d
+            if d < 0.35:
+                close.append((d, f))
+        if me["t"] and o["t"]:
+            if _is_oled(o["t"]) != my_oled:
+                dist += SIMILAR_TECH
+            else:
+                close.append((0.0, "t"))
+        elif me["t"] or o["t"]:
+            dist += SIMILAR_MISSING
+        if dist > SIMILAR_MAX_DIST:
+            continue
+        score = (round(dist, 4), o["k"])
+        if bm not in best or score < best[bm][0]:
+            best[bm] = (score, o, close)
+    label = {"sz": "尺寸", "rw": "解析度", "hz": "刷新率", "sdr": "亮度", "p3": "色域", "t": "OLED" if my_oled else "非 OLED"}
+    out = []
+    for score, o, close in sorted(best.values(), key=lambda x: x[0])[:limit]:
+        o = dict(o)  # 快照的列是共用的，不要改到它
+        order = ["sz", "t", "rw", "hz", "sdr", "p3"]  # 一樣近時，先講尺寸、技術
+        why = [label[f] for _, f in sorted(close, key=lambda x: (x[0], order.index(x[1])))[:3]]
+        o["why"] = ("相近：" + "、".join(why)) if why else "整體最接近"
+        o["dist"] = score[0]
+        out.append(o)
+    return out
+
+
+# 147：機型生命週期（只用第一次看到與最後更新推算，不是官方停產資訊）
+LIFE_NEW_DAYS, LIFE_STALE_DAYS = 90, 180
+
+
+def lifecycle(rec: PanelRecord, now: datetime | None = None) -> dict:
+    """147：傳聞（D）→ 新上市（第一次看到 ≤ 90 天）→ 追蹤中 → 可能已停更（最後更新超過 180 天）。"""
+    now = now or now_utc()
+
+    def days(dt):
+        if not dt:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(0, (now - dt).days)
+
+    tracked, quiet = days(rec.first_seen), days(rec.last_updated)
+    if rec.confidence == Confidence.D:
+        stage = "傳聞階段"
+    elif quiet is not None and quiet > LIFE_STALE_DAYS:
+        stage = "可能已停更"
+    elif tracked is not None and tracked <= LIFE_NEW_DAYS:
+        stage = "新上市"
+    else:
+        stage = "追蹤中"
+    parts = [stage]
+    if tracked is not None:
+        parts.append(f"已追蹤 {tracked} 天")
+    if quiet is not None:
+        parts.append("今天有更新" if quiet == 0 else f"{quiet} 天沒有新消息")
+    return {"stage": stage, "tracked": tracked, "quiet": quiet, "text": "・".join(parts)}
+
+
+# I62：機型頁「這頁用到的名詞」，點一下看解釋。名稱對 GLOSSARY 的第一欄；條件是這款規格文字裡出現的字，
+# 或這款有該欄位的值（欄位名稱開頭加 @）
+TERM_HINTS = [
+    ("OLED", ["oled"]), ("Tandem OLED（雙層 OLED）", ["tandem", "雙層"]), ("Mini LED", ["mini led", "mini-led", "miniled"]),
+    ("LCD 與 IPS", ["ips", "lcd"]), ("LTPO", ["ltpo"]), ("IGZO（氧化物背板）", ["igzo", "oxide", "氧化物"]),
+    ("刷新率（Hz）", ["@refresh_hz"]), ("VRR（可變刷新率）", ["@vrr_tech", "@vrr_range", "vrr", "g-sync", "freesync"]),
+    ("亮度（nits）", ["@sdr_nits", "@hdr_peak_nits"]), ("色域（sRGB、DCI-P3、Adobe RGB）", ["@srgb_pct", "@dci_p3_pct", "@adobe_rgb_pct"]),
+    ("色準 ΔE", ["@delta_e"]), ("對比", ["@contrast"]), ("PWM 調光", ["@pwm_hz", "pwm"]), ("PPI（像素密度）", ["@ppi"]),
+    ("面板料號", ["@panel_model"]), ("可信度 A～E", ["@always"]),
+]
+
+
+def _has_word(text: str, h: str) -> bool:
+    """短的英文縮寫（ips、lcd、pwm、vrr）要整個字，不然 chips 會算成 IPS；oled 照樣比對（AMOLED 也是 OLED）。"""
+    if len(h) <= 4 and h != "oled" and h.isascii():
+        return re.search(r"(?<![a-z])" + re.escape(h) + r"(?![a-z])", text) is not None
+    return h in text
+
+
+def model_terms(rec: PanelRecord) -> list[tuple[str, str]]:
+    """I62：只列這款機型頁真的會看到的名詞（依 TERM_HINTS），順序照怎麼用頁。"""
+    s = rec.spec.model_dump()
+    text = " ".join(str(x) for k, v in s.items() if k != "evidence" and v not in (None, "", [])
+                    for x in (v if isinstance(v, list) else [v])).lower()
+    have = {k for k, v in s.items() if v not in (None, "", [])} | {"always"}
+    if rec.ppi:
+        have.add("ppi")
+    defs = dict(GLOSSARY)
+    out = []
+    for term, hints in TERM_HINTS:
+        if term in defs and any((h[1:] in have) if h.startswith("@") else _has_word(text, h) for h in hints):
+            out.append((term, defs[term]))
+    return out
+
+
 def palette_items(snap: "Snapshot") -> dict:
     """Ctrl+K 指令面板的清單：機型（key、名稱、短規格）與歷期週報日期。頁面清單寫在 app.js。"""
     models = []
@@ -1854,7 +2015,9 @@ def make_handler(app: App):
                                                   can_push=bool(app.settings.github_token) and not self._external(),
                                                   today=datetime.now(TZ).strftime("%Y-%m-%d"),
                                                   card=report.panel_card(rec), watching=watching,
-                                                  peers=price_peers(snap, rec.key), peer_pct=PEER_PCT))
+                                                  peers=price_peers(snap, rec.key), peer_pct=PEER_PCT,
+                                                  similar=similar_models(snap, rec.key), life=lifecycle(rec),
+                                                  terms=model_terms(rec)))
             if path == "/issues":
                 return self._send(200, app.render("issues.html", issues=snap.issues, q=q.get("q", ""),
                                                   seen=app.state.seen()["items"], data=_json_script(snap.issue_search)))

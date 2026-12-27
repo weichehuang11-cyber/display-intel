@@ -233,3 +233,11 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 表格複製成 Excel 格式（I70）：每張 `main table.data`（兩列以上）上面「複製表格」，複製成 Tab 分隔文字（`tableRows`＋`tsvJoin`），貼到 Excel／Google 試算表就是一格一格；欄位自選藏起來的欄（colhide）、看不到的列不複製，按鈕文字不算；= + - @ 開頭前面加 '；沒有 navigator.clipboard 時用隱藏 textarea＋execCommand('copy')
 - 回上一頁保留捲動位置（I83）：pagehide 時把 scrollY 記在 sessionStorage di-scroll（路徑＋查詢字串為 key，最多 SCROLL_MAX=30 頁，`scrollPut` 留最新的）；只有「上一頁／下一頁」回來（navigation type back_forward）、網址沒有 # 時才捲回去，瀏覽器自己已經捲了就不動
 - 三項都只在瀏覽器，不打 NAS API、不碰登入
+
+## 12-27 同義字、相似機型、生命週期、名詞解釋、列印（display-intel-0042，web 1.15.0）
+
+- 解析度同義字（I32）：`web.RES_ALIASES`／`res_aliases(w, h)` 把 FHD、WUXGA、QHD、WQXGA、QHD+、2.5K、2.8K、3K、4K、UHD 等叫法，以及「2560x1600」「2560*1600」寫進 `model_row` 的查找全文 x；只有型號推算的解析度（res_inferred）也算。查找頁打 WQXGA 就找得到 2560×1600
+- 相似機型（172）：機型頁 `web.similar_models`：尺寸（1 吋）、水平解析度（640）、刷新率（60Hz）、SDR（200 nits）、DCI-P3（15%）各差一個刻度算 1 級，OLED／非 OLED 不同 +1.5 級，一邊缺資料 +0.6 級；總差 > 3 級不列、最多 6 款、不含 D／E 與同機型其他選配、同機型只列最像的；附「相近：尺寸、OLED、解析度」。用快照的 rows，不重算
+- 機型生命週期（147）：`web.lifecycle`：傳聞階段（D）、新上市（第一次看到 ≤ 90 天）、追蹤中、可能已停更（最後更新 > 180 天），附已追蹤幾天、幾天沒有新消息。只是推算，不是官方停產資訊
+- 名詞點一下看解釋（I62）：機型頁「這頁用到的名詞」，`web.model_terms` 依 `TERM_HINTS`（規格文字或有該欄位）從怎麼用頁的 `GLOSSARY` 挑；ips、lcd、pwm、vrr 要整個字（chips 不算 IPS），AMOLED 算 OLED；用 <details>，不用 JS
+- 列印／存成 PDF（32）：每頁底部「列印／存成 PDF」（app.js 呼叫 window.print()，列印前展開名詞解釋）；app.css `@media print` 藏掉導覽、手機分頁、按鈕、表單，表格不捲動整張印出來。存 PDF 用瀏覽器列印的「另存為 PDF」，伺服器不產生檔案
