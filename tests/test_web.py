@@ -1093,7 +1093,7 @@ def test_v115_model_page_and_print(site):
 
 
 def test_chart_notes_and_tables():
-    """I40 每張圖附一句結論、I35 圖表可切成表格（1.15.0 第二批）。"""
+    """I40 每張圖附一句結論、I35 圖表可切成表格（1.16.0）。"""
     rows = [{"k": f"k{i}", "b": "B", "m": f"M{i}", "t": "OLED" if i % 2 else "IPS LCD", "sdr": 300 + i * 50, "p3": 60 + i * 4,
              "mk": "Samsung Display" if i < 5 else "BOE"} for i in range(8)]
     sc = web.chart_scatter(rows)

@@ -241,6 +241,9 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 機型生命週期（147）：`web.lifecycle`：傳聞階段（D）、新上市（第一次看到 ≤ 90 天）、追蹤中、可能已停更（最後更新 > 180 天），附已追蹤幾天、幾天沒有新消息。只是推算，不是官方停產資訊
 - 名詞點一下看解釋（I62）：機型頁「這頁用到的名詞」，`web.model_terms` 依 `TERM_HINTS`（規格文字或有該欄位）從怎麼用頁的 `GLOSSARY` 挑；ips、lcd、pwm、vrr 要整個字（chips 不算 IPS），AMOLED 算 OLED；用 <details>，不用 JS
 - 列印／存成 PDF（32）：每頁底部「列印／存成 PDF」（app.js 呼叫 window.print()，列印前展開名詞解釋）；app.css `@media print` 藏掉導覽、手機分頁、按鈕、表單，表格不捲動整張印出來。存 PDF 用瀏覽器列印的「另存為 PDF」，伺服器不產生檔案
-- 第二批・每期新機數圖（174）：歷期週報頁 `web.chart_issue_counts(snap.issues)`，最近 `ISSUE_CHART_MAX`（26）期的新機款數長條圖，舊到新由左到右，點長條開那一期；只有一期不畫；附「看成表格」（新機、更新款數）
-- 第二批・每張圖附一句結論（I40）：`chart_scatter` 的 `note`（`scatter_note`：OLED、LCD 各自 SDR 與 DCI-P3 中位數）、`chart_makers` 的 `note`（最多的面板廠、款數、占比、OLED 比例；滿 3 家再加前 3 家合計）、`chart_issue_counts` 的 `note`（最近一期比平均高於／接近／低於，±20% 內算接近）。全由程式算，不經 AI
-- 第二批・圖表可切成表格（I35）：分析頁散佈圖、面板廠占比圖下面各一個 `<details class="charttable">`「看成表格」（`sc.table` 依 SDR 由高到低、`mkc.table`），歷期週報頁也一樣；不用 JS
+
+## 12-27 每期新機數圖、每張圖一句結論、圖表看成表格（display-intel-0042 第二批，web 1.16.0）
+
+- 每期新機數圖（174）：歷期週報頁 `web.chart_issue_counts(snap.issues)`，最近 `ISSUE_CHART_MAX`（26）期的新機款數長條圖，舊到新由左到右，點長條開那一期；只有一期不畫；附「看成表格」（新機、更新款數）
+- 每張圖附一句結論（I40）：`chart_scatter` 的 `note`（`scatter_note`：OLED、LCD 各自 SDR 與 DCI-P3 中位數）、`chart_makers` 的 `note`（最多的面板廠、款數、占比、OLED 比例；滿 3 家再加前 3 家合計）、`chart_issue_counts` 的 `note`（最近一期比平均高於／接近／低於，±20% 內算接近）。全由程式算，不經 AI
+- 圖表可切成表格（I35）：分析頁散佈圖、面板廠占比圖下面各一個 `<details class="charttable">`「看成表格」（`sc.table` 依 SDR 由高到低、`mkc.table`），歷期週報頁也一樣；不用 JS
