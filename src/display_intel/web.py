@@ -45,7 +45,7 @@ from .schema import Confidence, PanelRecord
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.15.0"
+WEB_VERSION = "1.16.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -1042,7 +1042,9 @@ def chart_scatter(rows: list[dict]) -> dict:
     xt = [{"v": v, "x": f"{sx(v):.1f}"} for v in range(x0, int(x1) + 1, 200 if x1 <= 1200 else 400)]
     yt = [{"v": v, "y": f"{sy(v):.1f}"} for v in range(int(y0 // 10 * 10 + 10), 101, 10)]
     return {"n": len(pts), "pts": out, "xt": xt, "yt": yt, "oled": sum(p["c"] == "oled" for p in out),
-            "lcd": sum(p["c"] == "lcd" for p in out)}
+            "lcd": sum(p["c"] == "lcd" for p in out), "note": scatter_note(pts),
+            "table": [{"k": r["k"], "name": f"{r['b']} {r['m']}".strip(), "tech": "OLED" if _is_oled(r["t"]) else "LCD",
+                       "sdr": r["sdr"], "p3": r["p3"]} for r in sorted(pts, key=lambda r: (-r["sdr"], -r["p3"]))]}
 
 
 def chart_makers(rows: list[dict], top: int = 10) -> dict:
@@ -1063,7 +1065,66 @@ def chart_makers(rows: list[dict], top: int = 10) -> dict:
         wo, wl = o / mx * width, l / mx * width
         bars.append({"mk": mk, "y": 8 + i * 26, "wo": f"{wo:.1f}", "wl": f"{wl:.1f}", "xl": f"{130 + wo:.1f}",
                      "xt": f"{136 + wo + wl:.1f}", "n": o + l, "o": o, "l": l, "pct": f"{(o + l) / total:.0%}"})
-    return {"bars": bars, "total": total, "h": 16 + len(bars) * 26}
+    top3 = sum(b["n"] for b in bars[:3])
+    lead = bars[0]
+    oled_share = f"{lead['o'] / lead['n']:.0%}" if lead["n"] else "0%"
+    note = (f"{lead['mk']} 最多（{lead['n']} 款，占 {lead['pct']}，其中 OLED {oled_share}）"
+            + (f"；前 3 家合計占 {top3 / total:.0%}" if len(bars) >= 3 else "") + "。")
+    rows_t = [{"mk": b["mk"], "n": b["n"], "o": b["o"], "l": b["l"], "pct": b["pct"]} for b in bars]
+    return {"bars": bars, "total": total, "h": 16 + len(bars) * 26, "note": note, "table": rows_t}
+
+
+def _median(vals: list[float]):
+    v = sorted(vals)
+    if not v:
+        return None
+    m = len(v) // 2
+    return v[m] if len(v) % 2 else (v[m - 1] + v[m]) / 2
+
+
+def scatter_note(pts_rows: list[dict]) -> str:
+    """散佈圖的一句結論（I40）：OLED、LCD 各自的 SDR 亮度與 DCI-P3 中位數。"""
+    parts = []
+    for name, rs in (("OLED", [r for r in pts_rows if _is_oled(r["t"])]), ("LCD", [r for r in pts_rows if not _is_oled(r["t"])])):
+        if rs:
+            parts.append(f"{name} {len(rs)} 款：SDR 中位數 {_median([r['sdr'] for r in rs]):g} nits、"
+                         f"DCI-P3 中位數 {_median([r['p3'] for r in rs]):g}%")
+    return "；".join(parts) + "。" if parts else ""
+
+
+ISSUE_CHART_MAX = 26  # 每期新機數圖最多畫最近 26 期（半年）
+
+
+def chart_issue_counts(issues: list[dict], limit: int = ISSUE_CHART_MAX) -> dict:
+    """每期新機數圖（174）：最近 limit 期的新機款數，舊到新由左到右；附一句結論（I40）與表格（I35）。"""
+    rows = [{"date": i["date"], "n": int((i.get("counts") or {}).get("new", 0) or 0),
+             "u": int((i.get("counts") or {}).get("updated", 0) or 0)} for i in issues[:limit]][::-1]
+    if len(rows) < 2:
+        return {"bars": [], "rows": rows, "note": ""}
+    mx = max(max(r["n"] for r in rows), 1)
+    plot_h = CH_H - CH_PAD * 1.5
+    step = (CH_W - CH_PAD * 1.5) / len(rows)
+    bw = max(step * 0.7, 2)
+    bars = []
+    for i, r in enumerate(rows):
+        h = r["n"] / mx * plot_h
+        bars.append({"date": r["date"], "n": r["n"], "x": f"{CH_PAD + i * step + (step - bw) / 2:.1f}",
+                     "y": f"{CH_H - CH_PAD - h:.1f}", "w": f"{bw:.1f}", "h": f"{h:.1f}",
+                     "label": i == 0 or i == len(rows) - 1 or i % max(len(rows) // 4, 1) == 0,
+                     "lx": f"{CH_PAD + i * step + step / 2:.1f}"})
+    avg = sum(r["n"] for r in rows) / len(rows)
+    last = rows[-1]
+    best = max(rows, key=lambda r: r["n"])
+    if last["n"] > avg * 1.2:
+        cmp = "高於"
+    elif last["n"] < avg * 0.8:
+        cmp = "低於"
+    else:
+        cmp = "接近"
+    note = (f"最近一期（{last['date']}）新機 {last['n']} 款，{cmp}這 {len(rows)} 期平均 {avg:.1f} 款；"
+            f"最多的是 {best['date']}（{best['n']} 款）。")
+    return {"bars": bars, "rows": rows[::-1], "note": note, "max": mx, "base_y": CH_H - CH_PAD,
+            "yt": [{"v": v, "y": f"{CH_H - CH_PAD - v / mx * plot_h:.1f}"} for v in sorted({0, mx // 2, mx})]}
 
 
 # ---------------------------------------------------------------- 本期 3 個重點
@@ -2020,6 +2081,7 @@ def make_handler(app: App):
                                                   terms=model_terms(rec)))
             if path == "/issues":
                 return self._send(200, app.render("issues.html", issues=snap.issues, q=q.get("q", ""),
+                                                  ic=chart_issue_counts(snap.issues), ch_w=CH_W, ch_h=CH_H, ch_pad=CH_PAD,
                                                   seen=app.state.seen()["items"], data=_json_script(snap.issue_search)))
             m = re.fullmatch(r"/issue/(\d{4}-\d{2}-\d{2})", path)
             if m:
