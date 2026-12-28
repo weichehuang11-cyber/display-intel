@@ -6,7 +6,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 diweb && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /tmp diweb
 ENV PYTHONUNBUFFERED=1 TZ=Asia/Taipei DI_REPO_DIR=/repo DI_STATE_DIR=/state HOME=/tmp \
-    WEB_HOST=0.0.0.0 WEB_PORT=8792 WEB_GIT_SYNC=1
+    WEB_HOST=0.0.0.0 WEB_PORT=8792 WEB_GIT_SYNC=1 DI_BUILD_DIR=/opt/di-build
+# DI-069：記下這個映像是用哪一版 Dockerfile／compose 建的；repo 裡的改了，狀態頁會提醒要重 build
+COPY Dockerfile docker-compose.yml /opt/di-build/
 EXPOSE 8792
 HEALTHCHECK --interval=60s --timeout=5s --start-period=180s CMD curl -fsS http://127.0.0.1:8792/healthz || exit 1
 USER 10001:10001
