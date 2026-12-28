@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block title %}面板料號 {{ pu.q }}・顯示器情報{% endblock %}{% block body %}
+<h1>面板料號{% if pu.q %} {{ pu.q }}{% endif %}</h1>
+<form class="row" method="get" action="/panel"><label>面板料號 <input name="p" value="{{ pu.q }}" maxlength="80" placeholder="例如 ATNA60DL01-0"></label><button type="submit">查</button></form>
+<p class="muted">比對時不分大小寫，也忽略空白和連字號（ATNA60DL01-0 與 atna60dl01 0 算同一顆）。</p>
+{% if pu.q %}{% if pu.kind.note %}<p class="notice">{{ pu.kind.note }}</p>{% endif %}
+{% if not pu.rows %}<p id="panel-none">查無使用這個料號的機型：目前資料裡沒有任何機型寫這個面板料號。</p>
+{% else %}<p>用在 {{ pu.models }} 個機型（{{ pu.rows|length }} 筆螢幕選配）{% if pu.spellings|length > 1 %}<span class="muted">・資料裡的寫法：{{ pu.spellings|join("、") }}</span>{% endif %}</p>
+<h2>使用的機型與時間線<span class="muted small-note">依日期由早到晚，沒有日期的排最後</span></h2>
+<div class="scroll"><table class="data ptl"><thead><tr><th>日期</th><th>機型</th><th>螢幕</th><th>可信度</th><th>最後更新</th></tr></thead><tbody>
+{% for r in pu.rows %}<tr><td>{% if r.date %}{{ r.date }}<div class="muted">{{ "料號寫入" if r.since else "第一次看到" }}</div>{% else %}<span class="tag">日期待補</span>{% endif %}</td>
+<td><a href="/model?k={{ r.k|urlencode }}">{{ r.b }} {{ r.m }}</a></td><td>{{ ((r.sz|num) ~ '"') if r.sz }} {{ r.t }} {{ r.r }}{{ (" " ~ (r.hz|num) ~ "Hz") if r.hz }}</td>
+<td>{{ r.conf }}</td><td>{{ r.lu or "日期待補" }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">日期是資料裡記錄的時間：有「面板料號改成這顆」的變更紀錄就用那一天，否則用這筆紀錄第一次看到的日期；不是官方上市日。</p>{% endif %}{% endif %}
+{% endblock %}

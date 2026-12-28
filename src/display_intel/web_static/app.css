@@ -246,3 +246,6 @@ svg.chart.mchart{display:none}svg.chart.mchart .ax{font-size:14px}
  .mcmp.onlydiff .mrow.same{display:none}
  #cmpclear{min-height:44px}
 }
+/* Wave 2A（124／152／I58／158／159）：螢幕選配對照、料號頁、同系列升級幅度 */
+table.popts tr.diff td{background:rgba(180,83,9,.06)}table.gdelta td.gd-up{color:var(--ok,#15803d);font-weight:600}
+table.gdelta td.gd-down{color:var(--warn,#b45309);font-weight:600}table.gdelta td.gd-na{color:var(--muted)}
