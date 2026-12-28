@@ -64,6 +64,7 @@ HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
 SESSION_DAYS = 30
 LOCK_FAILS, LOCK_MINUTES = 5, 10
+DEVICE_DAYS = 365  # DI-063：登入成功過的瀏覽器記號（di_d），外網全體暫停時這台還能登入
 EXT_MIN_PW, EXT_SESSION_DAYS, EXT_LOCK_FAILS = 16, 7, 30  # 外網（Tailscale Funnel）：密碼至少 16 字、登入 7 天、全外網 10 分鐘連錯 30 次暫停
 CODE_PATHS = ("src/", "requirements.txt", "nas/web/")
 EDIT_FIELDS = [(h, f) for h, f in corrections.SHEET_COLUMNS
@@ -440,24 +441,52 @@ class Auth:
     def path(self) -> Path:
         return self.state.root / "sessions.json"
 
+    @property
+    def pw_ver(self) -> str:
+        """密碼版本（DI-064）：密碼改了，舊的登入一律失效。只存雜湊的雜湊前 16 碼，推不回密碼。"""
+        return hashlib.sha256(b"di-session|" + self._pw).hexdigest()[:16]
+
     def _sessions(self) -> dict:
+        """有效的登入：{token 雜湊: {"exp", "at", "ext", "pv"}}。舊格式（只有到期時間、不知道是哪個密碼登入的）視為失效。"""
         data = _read_json(self.path, {})
         now = now_utc().isoformat()
-        return {k: v for k, v in data.items() if v > now}
+        pv = self.pw_ver
+        return {k: v for k, v in (data.items() if isinstance(data, dict) else [])
+                if isinstance(v, dict) and str(v.get("exp", "")) > now and v.get("pv") == pv}
+
+    def device_token(self) -> str:
+        """這台瀏覽器的記號：隨機 id＋用密碼雜湊簽的 HMAC。改密碼後自動失效，不用存檔。"""
+        did = secrets.token_urlsafe(12)
+        return did + "." + hmac.new(self._pw, b"di-device|" + did.encode(), hashlib.sha256).hexdigest()[:32]
+
+    def device_ok(self, cookie_header: str | None) -> bool:
+        tok = _cookie(cookie_header, "di_d") or ""
+        did, _, sig = tok.partition(".")
+        if not did or not sig:
+            return False
+        want = hmac.new(self._pw, b"di-device|" + did.encode(), hashlib.sha256).hexdigest()[:32]
+        return hmac.compare_digest(sig, want)
+
+    def logout_all(self):
+        """DI-064：全部登出（懷疑密碼外流時用）。"""
+        with self.lock:
+            _write_json(self.path, {})
 
     def unlock_all(self):
         with self.lock:
             self.fails.clear(); self.locked.clear(); self.ext_fails = []; self.ext_locked_until = 0.0
 
-    def login(self, password: str, client: str = "", external: bool = False) -> tuple[str | None, str]:
-        """client：來源 IP（代理轉來的最後一個 X-Forwarded-For）；external：從 Tailscale Funnel（外網）進來。"""
+    def login(self, password: str, client: str = "", external: bool = False,
+              known_device: bool = False) -> tuple[str | None, str]:
+        """client：來源 IP（代理轉來的最後一個 X-Forwarded-For）；external：從 Tailscale Funnel（外網）進來；
+        known_device：瀏覽器帶著之前登入成功留下的 di_d 記號（DI-063：外網全體暫停時不擋這台，單一來源的連錯鎖定照舊）。"""
         with self.lock:
             t = time.time()
             until = self.locked.get(client, 0.0)
             if t < until:
                 return None, f"連錯太多次，請 {int((until - t) // 60) + 1} 分鐘後再試"
             if external:
-                if t < self.ext_locked_until:
+                if t < self.ext_locked_until and not known_device:
                     return None, f"外網登入暫停中（有人一直試密碼），請 {int((self.ext_locked_until - t) // 60) + 1} 分鐘後再試，或改用 Tailscale"
                 if self.pw_len < EXT_MIN_PW:
                     return None, f"外網登入要 {EXT_MIN_PW} 字以上的密碼：請在 NAS 的 web-secrets/.env 改 WEB_PASSWORD，或改用 Tailscale"
@@ -482,15 +511,24 @@ class Auth:
             token = secrets.token_urlsafe(32)
             s = self._sessions()
             days = EXT_SESSION_DAYS if external else SESSION_DAYS
-            s[hashlib.sha256(token.encode()).hexdigest()] = (now_utc() + timedelta(days=days)).isoformat()
+            now = now_utc()
+            s[hashlib.sha256(token.encode()).hexdigest()] = {"exp": (now + timedelta(days=days)).isoformat(),
+                                                             "at": now.isoformat(), "ext": bool(external), "pv": self.pw_ver}
             _write_json(self.path, s)
             return token, ""
 
-    def check(self, cookie_header: str | None) -> bool:
+    def check(self, cookie_header: str | None, external: bool = False) -> bool:
+        """external：這個請求從外網（Funnel）來。家裡登入的 30 天 cookie 同一個主機名稱外網也送得到（cookie 不分埠），
+        所以外網只接受外網登入的，或登入不到 7 天的（DI-064）。"""
         tok = _cookie(cookie_header, "di_s")
         if not tok:
             return False
-        return hashlib.sha256(tok.encode()).hexdigest() in self._sessions()
+        e = self._sessions().get(hashlib.sha256(tok.encode()).hexdigest())
+        if not e:
+            return False
+        if external and not e.get("ext"):
+            return str(e.get("at", "")) > (now_utc() - timedelta(days=EXT_SESSION_DAYS)).isoformat()
+        return True
 
     def logout(self, cookie_header: str | None):
         tok = _cookie(cookie_header, "di_s")
@@ -501,8 +539,8 @@ class Auth:
             s.pop(hashlib.sha256(tok.encode()).hexdigest(), None)
             _write_json(self.path, s)
 
-    def cookie(self, token: str, max_age: int = SESSION_DAYS * 86400) -> str:
-        return (f"di_s={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict"
+    def cookie(self, token: str, max_age: int = SESSION_DAYS * 86400, name: str = "di_s") -> str:
+        return (f"{name}={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict"
                 + ("; Secure" if self.secure else ""))
 
 
@@ -3312,7 +3350,8 @@ def make_handler(app: App):
                 self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             for k, v in (extra or {}).items():
-                self.send_header(k, v)
+                for one in (v if isinstance(v, list) else [v]):  # 兩個 Set-Cookie 要分開送
+                    self.send_header(k, one)
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -3324,13 +3363,18 @@ def make_handler(app: App):
             self._send(303, b"", extra={"Location": to} | (extra or {}))
 
         def _body(self, limit: int = 65536) -> bytes:
-            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise ValueError("Content-Length 不對") from None
+            if n < 0:  # DI-074：負數會讓 rfile.read(-1) 一直讀到連線關掉
+                raise ValueError("Content-Length 不對")
             if n > limit:
                 raise ValueError("太大")
             return self.rfile.read(n) if n else b""
 
         def _authed(self) -> bool:
-            return app.auth.check(self.headers.get("Cookie"))
+            return app.auth.check(self.headers.get("Cookie"), self._external())
 
         def _client(self) -> str:
             # 服務只聽 127.0.0.1（docker 只對本機開埠），進來的都經過 Tailscale；它把真正的來源加在 X-Forwarded-For 最後面
@@ -3345,8 +3389,11 @@ def make_handler(app: App):
             # 瀏覽器自己加的 Sec-Fetch-Site（網頁的程式改不了，代理也不會動）：same-origin 就是同一個網站送的。
             # Tailscale Serve 等代理把 Host 改成 127.0.0.1、或 Chrome 送 Origin: null 時，靠這個也能判斷；
             # 其他值（cross-site、same-site、none）或沒有這個標頭，照原本的 Origin 與 Host 比對。
-            if (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "same-origin":
+            sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sfs == "same-origin":
                 return True
+            if not self.headers.get("Origin") and sfs in ("cross-site", "same-site"):
+                return False  # DI-073：沒有 Origin 但瀏覽器說是別的網站送的 → 擋（以前沒有 Origin 一律放行）
             return same_origin_ok(self.headers.get("Origin"), self.headers.get("X-Forwarded-Host"),
                                   self.headers.get("Host"), self.headers.get("X-Forwarded-Port"),
                                   os.environ.get("WEB_ALLOWED_ORIGINS", ""))
@@ -3423,10 +3470,11 @@ def make_handler(app: App):
                 return self._json(200, {"ok": app.snap is not None})
             if path == "/version.json":
                 s = app.snap
-                sync = app.state.sync_info()
-                return self._json(200, {"version": WEB_VERSION, "commit": s.commit if s else git_head(app.settings.repo_dir),
-                                        "data_at": s.data_at if s else "", "synced_at": tw(sync.get("at")),
-                                        "sync_error": bool(sync.get("error"))})
+                out = {"version": WEB_VERSION, "commit": s.commit if s else git_head(app.settings.repo_dir)}
+                if self._authed():  # DI-072：資料時間、同步有沒有出錯只給登入的人看（版本和 commit 本來就公開在 repo）
+                    sync = app.state.sync_info()
+                    out |= {"data_at": s.data_at if s else "", "synced_at": tw(sync.get("at")), "sync_error": bool(sync.get("error"))}
+                return self._json(200, out)
             if path.startswith("/static/"):
                 name = path[len("/static/"):]
                 p = (STATIC / name).resolve()
@@ -3710,12 +3758,21 @@ def make_handler(app: App):
             if path == "/login":
                 form = {k: v[0] for k, v in parse_qs(self._body(4096).decode("utf-8", "replace")).items()}
                 ext = self._external()
-                token, err = app.auth.login(form.get("password", ""), self._client(), ext)
+                cookie = self.headers.get("Cookie")
+                token, err = app.auth.login(form.get("password", ""), self._client(), ext, app.auth.device_ok(cookie))
                 if not token:
                     return self._redirect("/login?e=" + quote(err))
-                return self._redirect("/", {"Set-Cookie": app.auth.cookie(token, (EXT_SESSION_DAYS if ext else SESSION_DAYS) * 86400)})
+                cookies = [app.auth.cookie(token, (EXT_SESSION_DAYS if ext else SESSION_DAYS) * 86400)]
+                if not app.auth.device_ok(cookie):
+                    cookies.append(app.auth.cookie(app.auth.device_token(), DEVICE_DAYS * 86400, name="di_d"))
+                return self._redirect("/", {"Set-Cookie": cookies})
             if not self._authed():
                 return self._json(401, {"ok": False, "error": "請重新登入"})
+            if path == "/logout-all":  # DI-064：懷疑密碼外流時，讓所有裝置（含這台）都要重新登入
+                self._body(1024)
+                app.auth.logout_all()
+                return self._redirect("/login?e=" + quote("已全部登出，所有裝置都要重新登入"),
+                                      {"Set-Cookie": app.auth.cookie("x", 0)})
             if path == "/signals/review":
                 # I55：/signals 上的「已證實／已推翻」按鈕（一般表單，不靠 app.js）。來源檢查、登入照其他動作。
                 form = {k: v[0] for k, v in parse_qs(self._body(4096).decode("utf-8", "replace")).items()}
