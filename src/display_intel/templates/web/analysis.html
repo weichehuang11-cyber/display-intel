@@ -52,7 +52,7 @@
 <details class="charttable"><summary>看成表格</summary><table class="data"><tr><th>面板廠</th><th>款數</th><th>占比</th><th>OLED</th><th>LCD</th></tr>{% for r in mkc.table %}<tr><td>{{ r.mk }}</td><td>{{ r.n }}</td><td>{{ r.pct }}</td><td>{{ r.o }}</td><td>{{ r.l }}</td></tr>{% endfor %}</table></details>{% endif %}
 {{ dashbtn("makers") }}</figure>
 
-{% set cc = w7.cie %}<figure class="dashable" data-dash="cie" data-dash-name="CIE 色域圖">
+{# w7 沒傳（舊測試直接套版）時略過 Wave 7B 的圖 #}{% if w7 %}{% set cc = w7.cie %}<figure class="dashable" data-dash="cie" data-dash-name="CIE 色域圖">
 <h2 id="cie">CIE 色域圖（{{ cc.n }} 款有 DCI-P3）</h2>
 <div class="ciewrap"><div class="scroll">{{ cie(cc, "ch-cie", "dchart") }}{{ cie(w7.ciem, "ch-cie-m", "mchart") }}</div>
 <ul class="ciegroups">{% for g in cc.groups %}<li><a href="#drill-cie-{{ g.id }}" class="drillink" data-drill="drill-cie-{{ g.id }}">{{ g.label }}</a> <b>{{ g.n }}</b> 款（{{ g.pct }}）</li>{% endfor %}</ul></div>
@@ -70,7 +70,7 @@
 <p class="chartdl"><button type="button" class="small svgdl" data-for="ch-{{ key }}" data-name="dist-{{ key }}">下載 SVG</button></p>
 {% if key == "refresh" %}{% for b in c.bars %}{{ drill("drill-" ~ b.did, b.label, b.drill) }}{% endfor %}{% endif %}
 {% else %}<p class="nodata">還沒有資料。</p>{% endif %}
-{{ dashbtn(key) }}</figure>{% endfor %}
+{{ dashbtn(key) }}</figure>{% endfor %}{% endif %}
 
 {# Wave 3B（I36／I37／157）：自訂期間、自選兩個分類、品牌各系列——依網址參數即時計算，三者共用同一個期間 #}
 {% set per = cu.per %}{% set st = cu.stats %}
