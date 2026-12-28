@@ -948,6 +948,85 @@ def compare_table(snap: "Snapshot", keys: list[str]) -> dict:
     return {"recs": recs, "rows": rows, "missing": missing, "sel": [r.key for r in recs], "series": compare_series(recs)}
 
 
+# ---------------------------------------------------------------- I22／I44 兩期週報比較
+
+ISSUE_CARD_FIELDS = ("screen", "bright", "gamut", "panel", "touch", "price", "derived", "changes", "confidence")
+
+
+def _cur_key(snap: "Snapshot", k: str) -> str:
+    """週報卡片的 key 後來被合併或更正：同品牌同機型只剩一款就換成目前的 key，否則照舊。"""
+    if not k or k in snap.records:
+        return k
+    alt = resolve_key(snap, k)
+    return alt[0] if len(alt) == 1 else k
+
+
+def issue_keys(snap: "Snapshot", d: str) -> list[str]:
+    """某一期四個機型段落裡的機型 key（去重、照期內順序；換成目前資料的 key）。"""
+    iss = snap.issue_by_date.get(d) or {}
+    out: list[str] = []
+    for sec, _ in archive.SECTIONS:
+        for c in (iss.get("sections") or {}).get(sec) or []:
+            k = _cur_key(snap, c.get("key") or "")
+            if k and k not in out:
+                out.append(k)
+    return out
+
+
+def issue_models(snap: "Snapshot") -> dict:
+    """I22：最近兩期（新到舊）的機型 key，給查找頁「比兩期」用；只有一期或沒有期數時 dates 少於 2。"""
+    dates = [i["date"] for i in snap.issues[:2]]
+    return {"dates": dates, "keys": {d: issue_keys(snap, d) for d in dates}}
+
+
+def issue_pair(snap: "Snapshot", a: str, b: str) -> dict | None:
+    """I44：兩期週報並排。a、b 不是既有期數回 None；選同一期回 same=True（不算差異）。
+    每個段落各列兩期的卡片，標出「只在這一期」（另一期任何段落都沒有這款）與「內容不同」（兩期都有、卡片內容或段落不一樣）。"""
+    if a not in snap.issue_by_date or b not in snap.issue_by_date:
+        return None
+    if a == b:
+        return {"a": a, "b": b, "same": True, "sections": [], "only_a": 0, "only_b": 0, "changed": 0}
+    if a < b:  # 左邊放較新的一期
+        a, b = b, a
+
+    def index(d):
+        out = {}
+        for sec, _ in archive.SECTIONS:
+            for c in (snap.issue_by_date[d].get("sections") or {}).get(sec) or []:
+                k = _cur_key(snap, c.get("key") or "") or (c.get("brand", "") + "|" + c.get("model", ""))
+                out.setdefault(k, (sec, c))
+        return out
+
+    ia, ib = index(a), index(b)
+
+    def sig(sec, c):
+        return (sec,) + tuple(str(c.get(f) or "") for f in ISSUE_CARD_FIELDS)
+
+    def mark(k, sec, c, other):
+        if k not in other:
+            st = "only"
+        elif sig(sec, c) != sig(*other[k]):
+            st = "changed"
+        else:
+            st = "same"
+        return {"key": c.get("key") or "", "name": " ".join(x for x in [c.get("brand"), c.get("model")] if x),
+                "st": st, "confidence": c.get("confidence") or "", "source_name": c.get("source_name") or ""}
+
+    sections = []
+    for sec, label in archive.SECTIONS:
+        la = [mark(k, s, c, ib) for k, (s, c) in ia.items() if s == sec]
+        lb = [mark(k, s, c, ia) for k, (s, c) in ib.items() if s == sec]
+        if la or lb:
+            sections.append({"key": sec, "label": label, "a": la, "b": lb})
+    changed = sum(1 for k in ia if k in ib and sig(*ia[k]) != sig(*ib[k]))
+    counts = []
+    for f, label in (("platform", "平台技術"), ("fab", "面板廠與世代線"), ("industry", "產業動態")):
+        na, nb = len(snap.issue_by_date[a].get(f) or []), len(snap.issue_by_date[b].get(f) or [])
+        counts.append({"label": label, "a": na, "b": nb})
+    return {"a": a, "b": b, "same": False, "sections": sections, "counts": counts,
+            "only_a": sum(1 for k in ia if k not in ib), "only_b": sum(1 for k in ib if k not in ia), "changed": changed}
+
+
 # ---------------------------------------------------------------- Wave 2A：面板料號對照、料號反查、同系列前後代
 # 124 同機型不同面板料號對照、152／I58 料號頁（用在哪些機型＋時間線）、159 規格升級幅度、158 今年與去年同系列
 
@@ -3044,7 +3123,9 @@ def make_handler(app: App):
                                                   terms=model_terms(rec), opts=panel_options(snap, rec),
                                                   series=series_compare(snap, rec)))
             if path == "/issues":
-                return self._send(200, app.render("issues.html", issues=snap.issues, q=q.get("q", ""),
+                pa, pb = q.get("a", ""), q.get("b", "")
+                pair = issue_pair(snap, pa, pb) if pa and pb else None
+                return self._send(200, app.render("issues.html", issues=snap.issues, q=q.get("q", ""), pair=pair, pa=pa, pb=pb,
                                                   ic=chart_issue_counts(snap.issues), ch_w=CH_W, ch_h=CH_H, ch_pad=CH_PAD,
                                                   icm=chart_issue_counts(snap.issues, w=CHM_W, h=CHM_H, pad=CHM_PAD, labels=2),
                                                   chm_w=CHM_W, chm_h=CHM_H, chm_pad=CHM_PAD,
@@ -3104,6 +3185,18 @@ def make_handler(app: App):
                 # 152／I58：面板料號頁（用在哪些機型、依時間排）；沒帶料號就只顯示查詢框
                 pq = (q.get("p", "") or "").strip()[:80]
                 return self._send(200, app.render("panel.html", pu=panel_usage(snap, pq)))
+            if path == "/compare.xlsx":
+                # I29：目前比較的機型匯出 Excel（保留最好數值綠底、不同列標示）；少於 2 款不產生檔案
+                keys = [k for k in parse_qs(urlsplit(self.path).query).get("k", []) if k][:COMPARE_MAX]
+                cmp = compare_table(snap, keys)
+                if len(cmp["recs"]) < 2:
+                    return self._send(400, app.render("msg.html", title="無法匯出",
+                                                      msg="選的機型少於 2 款，沒有可以對照的內容；請先在比較頁選 2～4 款再匯出 Excel。"))
+                from . import xlsx_views
+                name = f"compare-{datetime.now(TZ).strftime('%Y%m%d')}.xlsx"
+                return self._send(200, xlsx_views.compare_workbook(cmp),
+                                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                  {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
             if path == "/compare":
                 keys = [k for k in parse_qs(urlsplit(self.path).query).get("k", []) if k][:COMPARE_MAX]
                 return self._send(200, app.render("compare.html", cmp=compare_table(snap, keys), limit=COMPARE_MAX))
@@ -3121,6 +3214,8 @@ def make_handler(app: App):
                                                   sizes=RANK_SIZES, f=metric, sz=size, t=tech, d=rumor, top=RANK_TOP,
                                                   sr=size_res_table(snap, cs, cr, rumor), sro=size_res_options(snap, rumor),
                                                   cs=cs, cr=cr))
+            if path == "/api/issue-models":
+                return self._json(200, issue_models(snap))
             if path == "/api/palette":
                 return self._json(200, palette_items(snap))
             if path == "/status":

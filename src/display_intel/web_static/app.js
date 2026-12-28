@@ -67,6 +67,26 @@ function sugList(rows){var seen={},out=[];(rows||[]).forEach(function(r){
 function sugHits(list,q,lim){q=pmCompact(q);if(!q)return [];var a=[],b=[];
   (list||[]).forEach(function(x){var v=pmCompact(x.v),i=v.indexOf(q);if(i===0)a.push(x);else if(i>0)b.push(x)});
   return a.concat(b).slice(0,lim||8)}
+// I28 比較表自己的備註（localStorage 'di-cmp-notes'，{機型 key: 文字}）：空白就刪掉那一款；notesAny 看這幾款有沒有任何備註
+function noteSet(o,k,v){var n={};for(var x in (o||{}))if(Object.prototype.hasOwnProperty.call(o,x)&&typeof o[x]==='string'&&o[x].trim())n[x]=o[x];
+  v=String(v==null?'':v).slice(0,200);if(v.trim())n[k]=v;else delete n[k];return n}
+function notesAny(o,keys){o=o||{};return (keys||[]).some(function(k){return typeof o[k]==='string'&&o[k].trim()!==''})}
+// I22 我的查詢比兩期：rows＝目前查找列（model_row），im＝/api/issue-models（dates 新到舊、keys{日期:[key]}）；
+// 兩期各自符合條件的機型：只在較新一期＝新增、只在較舊一期＝消失、兩期都有＝不變。少於兩期回 ok:false。
+function issueCmp(rows,im,qs,RM){var dates=(im&&im.dates)||[];
+  if(dates.length<2)return {ok:false,msg:'只有一期，無法比較',add:[],gone:[],same:[]};
+  var by={};(rows||[]).forEach(function(r){by[r.k]=r});
+  function hit(d){var o={};((im.keys||{})[d]||[]).forEach(function(k){var r=by[k];if(r&&savedMatch(r,qs,RM))o[k]=r});return o}
+  var a=hit(dates[0]),b=hit(dates[1]),add=[],gone=[],same=[];
+  Object.keys(a).forEach(function(k){(b[k]?same:add).push(a[k])});Object.keys(b).forEach(function(k){if(!a[k])gone.push(b[k])});
+  return {ok:true,newer:dates[0],older:dates[1],add:add,gone:gone,same:same}}
+// 193 來源權重（localStorage 'di-src-weights'，{來源名稱: 數字}）：只是這台裝置的建議排序，不改可信度與正式規則。
+// srcOrder(items,w)：items＝[{s:來源,i:原順序}]，依權重大到小、同分照原順序；沒設任何權重就原樣回傳（順序不變）。
+function srcClean(w){var o={};for(var k in (w||{})){var v=parseFloat(w[k]);if(k&&isFinite(v))o[k]=v}return o}
+function srcOrder(items,w){w=srcClean(w);if(!Object.keys(w).length)return (items||[]).slice();
+  function g(x){return Object.prototype.hasOwnProperty.call(w,x.s)?w[x.s]:0}
+  return (items||[]).slice().sort(function(a,b){return g(b)-g(a)||a.i-b.i})}
+function srcTop(w){w=srcClean(w);var m=null;for(var k in w)if(w[k]>0&&(m===null||w[k]>m))m=w[k];return m}
 function el(tag,text,attrs){var e=document.createElement(tag);if(text!=null)e.textContent=text;for(var k in (attrs||{}))e.setAttribute(k,attrs[k]);return e}
 // 目前這頁的選單項目標出來
 $$('.top nav a,.tabbar a').forEach(function(a){var p=a.getAttribute('href');if(p==='/'?location.pathname==='/':location.pathname.indexOf(p)===0)a.setAttribute('aria-current','page')});
@@ -91,7 +111,18 @@ var ck=$('#cmpkeys');
 if(ck){var keys=JSON.parse(ck.textContent);if(keys.length)cmpSet(keys);
   var cd=$('#cmpdiff');if(cd)cd.addEventListener('change',function(){$('#cmptable').classList.toggle('onlydiff',cd.checked);var mc=$('#mcmp');if(mc)mc.classList.toggle('onlydiff',cd.checked)});
   $$('button.cmpdel').forEach(function(b){b.addEventListener('click',function(){var v=cmpGet().filter(function(k){return k!==b.getAttribute('data-k')});cmpSet(v);location.href=cmpUrl(v)})});
-  var cc=$('#cmpclear');if(cc)cc.addEventListener('click',function(){cmpSet([]);location.href='/compare'})}
+  var cc=$('#cmpclear');if(cc)cc.addEventListener('click',function(){cmpSet([]);location.href='/compare'})
+  // I28 自己的備註：重新整理仍在；這幾款全部空白時備註列隱藏（按「加備註」才出現，清空離開輸入框後再隱藏）
+  var nt=$('#cmpnotes'),NK='di-cmp-notes';
+  function notesGet(){try{var v=JSON.parse(localStorage.getItem(NK)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch(e){return {}}}
+  function notesPut(o){try{if(Object.keys(o).length)localStorage.setItem(NK,JSON.stringify(o));else localStorage.removeItem(NK)}catch(e){}}
+  if(nt){var nin=$$('input.cmpnote',nt),nks=nin.map(function(x){return x.getAttribute('data-k')}),nv=notesGet();
+    nin.forEach(function(x){x.value=nv[x.getAttribute('data-k')]||'';
+      x.addEventListener('input',function(){notesPut(noteSet(notesGet(),x.getAttribute('data-k'),x.value))});
+      x.addEventListener('change',function(){if(!notesAny(notesGet(),nks))nt.hidden=true})});
+    nt.hidden=!notesAny(nv,nks);
+    var na=$('#cmpnoteadd');if(na)na.addEventListener('click',function(){nt.hidden=false;if(nin[0])nin[0].focus()})}
+}
 cmpShow();
 
 // ---------- Ctrl+K 指令面板 ----------
@@ -244,7 +275,22 @@ if(table&&DATA){
     box.appendChild(el('span','存下的條件：',{'class':'muted'}));
     v.forEach(function(s,i){box.appendChild(el('a',s.n,{href:'/search'+s.q}));
       var x=el('button','×',{type:'button','class':'small','aria-label':'刪除 '+s.n});
-      x.addEventListener('click',function(){var w=savedGet();var gone=w.splice(i,1)[0];savedSet(w);toast('已刪除「'+gone.n+'」')});box.appendChild(x)})}
+      x.addEventListener('click',function(){var w=savedGet();var gone=w.splice(i,1)[0];savedSet(w);toast('已刪除「'+gone.n+'」')});box.appendChild(x);
+      var c2=el('button','比兩期',{type:'button','class':'small','aria-label':'用「'+s.n+'」比最近兩期週報'});c2.addEventListener('click',function(){savedCmp(s)});box.appendChild(c2)})}
+  // I22 一鍵比最近兩期週報：符合條件的機型分「新增／消失／不變」，結果放在存下的條件下面（只在這台裝置算）
+  var imData=null;
+  function savedCmp(s){var out=$('#savedcmp');if(!out){out=el('div',null,{id:'savedcmp','class':'card','aria-live':'polite'});var sb=$('#saved');sb.parentNode.insertBefore(out,sb.nextSibling)}
+    out.textContent='比對中…';
+    (imData?Promise.resolve(imData):fetch('/api/issue-models',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){imData=j;return j}))
+      .then(function(im){var R=issueCmp(DATA,im,s.q,RM);out.textContent='';out.appendChild(el('b','「'+s.n+'」比兩期'));
+        if(!R.ok){out.appendChild(el('p',R.msg,{'class':'muted'}));return}
+        out.appendChild(el('p',R.newer+'（較新）對 '+R.older+'（較舊）週報裡符合這組條件的機型',{'class':'muted'}));
+        [['新增','只在 '+R.newer,R.add],['消失','只在 '+R.older,R.gone],['不變','兩期都有',R.same]].forEach(function(g){
+          var p=el('div');p.appendChild(el('span',g[0]+' '+g[2].length,{'class':'tag'+(g[0]==='新增'?' new':g[0]==='不變'?' ok':'')}));
+          p.appendChild(el('span',g[1]+'：',{'class':'muted'}));
+          if(!g[2].length)p.appendChild(el('span','沒有',{'class':'muted'}));
+          g[2].forEach(function(r,j){if(j)p.appendChild(document.createTextNode('、'));p.appendChild(el('a',(r.b?r.b+' ':'')+(r.m||''),{href:'/model?k='+encodeURIComponent(r.k)}))});out.appendChild(p)})})
+      .catch(function(){out.textContent='連不到 NAS，沒有比對'})}
   $('#fsave').addEventListener('click',function(){var q=location.search;if(!q){toast('還沒有設條件');return}
     var n=window.prompt('這組條件叫什麼？',($('#fq').value||'我的條件').slice(0,30));if(!n)return;n=n.trim().slice(0,30);if(!n)return;
     var v=savedGet().filter(function(s){return s.n!==n});v.unshift({n:n,q:q});savedSet(v);toast('已存「'+n+'」')});
@@ -321,6 +367,35 @@ if(iq&&DATA){
       if(r.s)li.appendChild(markWords(el('div',null,{'class':'muted'}),r.s,w));out.appendChild(li)})}
   iq.addEventListener('input',irun);irun();
 }
+
+// ---------- 193 單期週報：來源權重排序（只存這台裝置） ----------
+(function(){var box=$('#srcw');if(!box)return;var WK='di-src-weights';
+  function wGet(){try{var v=JSON.parse(localStorage.getItem(WK)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?srcClean(v):{}}catch(e){return {}}}
+  var nodes=$$('[data-sec][data-srcw]'),groups={},order=[];
+  nodes.forEach(function(n){var g=n.getAttribute('data-sec');if(!groups[g]){groups[g]=[];order.push(g)}groups[g].push(n)});
+  function apply(){var w=wGet(),top=srcTop(w),on=Object.keys(w).length>0;
+    order.forEach(function(g){var list=groups[g],par=list[0].parentNode,anchor=list[0].previousSibling;
+      // 先照原順序（data-i）排回去，再依權重排：清除權重時就回到原本順序
+      var items=list.map(function(n){return {s:n.getAttribute('data-srcw'),i:+n.getAttribute('data-i'),n:n}}).sort(function(a,b){return a.i-b.i});
+      var sorted=srcOrder(items,w),cur=anchor;
+      sorted.forEach(function(x){par.insertBefore(x.n,cur?cur.nextSibling:par.firstChild);cur=x.n});
+      groups[g]=sorted.map(function(x){return x.n})});
+    $$('.srcwtag').forEach(function(t){t.remove()});
+    if(!on)return;
+    nodes.forEach(function(n){var s=n.getAttribute('data-srcw');if(!Object.prototype.hasOwnProperty.call(w,s))return;
+      var t=el('span','來源權重 '+w[s]+(top!==null&&w[s]===top?'・建議優先看':''),{'class':'tag srcwtag'});
+      var at=n.tagName==='TR'?n.lastElementChild:n.querySelector('b');if(at)at.appendChild(t)})}
+  var srcs=[];nodes.forEach(function(n){var s=n.getAttribute('data-srcw');if(s&&srcs.indexOf(s)<0)srcs.push(s)});
+  var list=$('#srcwlist'),w0=wGet();
+  if(!srcs.length)list.appendChild(el('p','這一期沒有標出處名稱的項目。',{'class':'muted'}));
+  srcs.forEach(function(s){var lb=el('label');lb.appendChild(document.createTextNode(s+' '));
+    var inp=el('input',null,{type:'number',step:'1','class':'srcwin','data-s':s,'aria-label':s+' 的權重',style:'width:5em'});
+    if(Object.prototype.hasOwnProperty.call(w0,s))inp.value=w0[s];lb.appendChild(inp);list.appendChild(lb);list.appendChild(document.createTextNode(' '))});
+  $('#srcwsave').addEventListener('click',function(){var w=wGet();$$('input.srcwin',list).forEach(function(i){var s=i.getAttribute('data-s'),v=parseFloat(i.value);
+      if(i.value.trim()===''||!isFinite(v))delete w[s];else w[s]=v});
+    try{if(Object.keys(w).length)localStorage.setItem(WK,JSON.stringify(w));else localStorage.removeItem(WK)}catch(e){}apply();toast('已套用來源權重（只在這台裝置）')});
+  $('#srcwclear').addEventListener('click',function(){try{localStorage.removeItem(WK)}catch(e){}$$('input.srcwin',list).forEach(function(i){i.value=''});apply();toast('已清除來源權重，回到原本順序')});
+  if(Object.keys(w0).length)apply()})();
 
 // ---------- 復原提示 ----------
 // 動作做完，下面出現「已…　復原」；30 分鐘內、網站沒重開都可以復原。要重新整理的動作，提示跨頁留著。

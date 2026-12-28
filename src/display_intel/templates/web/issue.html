@@ -3,14 +3,17 @@
 <h1>{{ d }} 週報</h1><p class="muted"><a href="/innovation/new?from={{ ("/issue/" ~ d)|urlencode }}&amp;t={{ (d ~ " 週報")|urlencode }}">記到發想室</a></p><p class="muted">規格以目前資料庫最新、已合併與人工更正後為準；之後的合併與更正會讓筆數和當時寄出的信略有不同。</p>
 {% macro src(r) %}{% if r.source_url %}<a href="{{ r.source_url }}" rel="noopener noreferrer" target="_blank">{{ r.source_name or "原文" }}</a>{% else %}{{ r.source_name }}{% endif %}{% endmacro %}
 {% for key, label in sections %}{% set cards = issue.sections[key] %}{% if cards %}<h2 id="{{ key }}">{{ label }}（{{ cards|length }}）</h2>
-{% for c in cards %}<div class="card"><b><a href="/model?k={{ c.key|urlencode }}">{{ c.brand }} {{ c.model }}</a></b><span class="tag">{{ c.confidence }}</span>
+{% for c in cards %}<div class="card" data-srcw="{{ c.source_name or "" }}" data-sec="{{ key }}" data-i="{{ loop.index0 }}"><b><a href="/model?k={{ c.key|urlencode }}">{{ c.brand }} {{ c.model }}</a></b><span class="tag">{{ c.confidence }}</span>
 {% for v in [c.screen, c.bright, c.gamut, c.panel, c.touch, c.price, c.derived] %}{% if v %}<div>{{ v }}</div>{% endif %}{% endfor %}
 {% if c.changes %}<div>本期變更：{{ c.changes }}</div>{% endif %}<div class="muted">出處：{{ src(c) }}</div></div>{% endfor %}{% endif %}{% endfor %}
 {% if issue.platform %}<h2 id="platform">平台技術（{{ issue.platform|length }}）</h2><div class="scroll"><table class="data"><tr><th>廠商</th><th>技術</th><th>摘要</th><th>可信度</th><th>出處</th></tr>
-{% for r in issue.platform %}<tr><td>{{ r.vendor }}</td><td>{{ r.tech }}</td><td>{{ r.summary }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% for r in issue.platform %}<tr data-srcw="{{ r.source_name or "" }}" data-sec="platform" data-i="{{ loop.index0 }}"><td>{{ r.vendor }}</td><td>{{ r.tech }}</td><td>{{ r.summary }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% if issue.fab %}<h2 id="fab">面板廠與世代線（{{ issue.fab|length }}）</h2><div class="scroll"><table class="data"><tr><th>面板廠</th><th>廠區</th><th>狀態</th><th>摘要</th><th>可信度</th><th>出處</th></tr>
-{% for r in issue.fab %}<tr><td>{{ r.maker }}</td><td>{{ r.site }}</td><td>{{ r.status }}</td><td>{{ r.summary }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% for r in issue.fab %}<tr data-srcw="{{ r.source_name or "" }}" data-sec="fab" data-i="{{ loop.index0 }}"><td>{{ r.maker }}</td><td>{{ r.site }}</td><td>{{ r.status }}</td><td>{{ r.summary }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% if issue.industry %}<h2 id="industry">產業動態（{{ issue.industry|length }}）</h2><div class="scroll"><table class="data"><tr><th>標題</th><th>重點</th><th>可信度</th><th>出處</th></tr>
-{% for r in issue.industry %}<tr><td>{{ r.title }}</td><td>{{ r.note }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% for r in issue.industry %}<tr data-srcw="{{ r.source_name or "" }}" data-sec="industry" data-i="{{ loop.index0 }}"><td>{{ r.title }}</td><td>{{ r.note }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% if not issue.counts.values()|sum %}<p>這一期沒有可以列出的內容。</p>{% endif %}
+<details id="srcw"><summary>來源權重（自訂排序，只存這台裝置）</summary>{# 193：只是建議排序，不改可信度等級、不改正式規則、不寫伺服器 #}
+<p class="muted">替來源打分數（數字越大越優先），這一頁的卡片和表格會依權重排前面，最高分的標「建議優先看」。只影響這台裝置的週報頁排序；可信度等級 A～E 與正式規則都不變。沒設定時照原本順序。</p>
+<div id="srcwlist"></div><p><button type="button" class="small" id="srcwsave">套用權重</button> <button type="button" class="small" id="srcwclear">清除權重</button></p></details>
 <p class="muted">面板廠產線、平台、產業動態寫錯時，人工更正表改不到，要改程式或資料庫（待修清單 DI-022）。</p>{% endblock %}
