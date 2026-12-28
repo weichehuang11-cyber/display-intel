@@ -558,6 +558,78 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
     var v=get().filter(function(s){return s.n!==n});v.unshift({n:n,q:q});set(v)});
   show()})();
 
+// Wave 7A：筆記、收藏與報告狀態（36 機型筆記與標籤、I63 料號／技術筆記、37 文章與訊號收藏、I66 已寫進報告、142 只給自己的備註）。
+// 全部只存 NAS 的 notes.json，只給自己看。手機：右下「筆記」打開下方抽屜；桌機：右側面板。畫面一律用 DOM 組，不用 HTML 字串。
+(function(){
+  function $(s,r){return (r||document).querySelector(s)}
+  function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
+  function h(tag,attrs,kids){var e=document.createElement(tag);Object.keys(attrs||{}).forEach(function(k){var v=attrs[k];if(v==null||v===false)return;
+      if(k==='text')e.textContent=v;else if(k==='cls')e.className=v;else e.setAttribute(k,v===true?'':v)});
+    (kids||[]).forEach(function(c){if(c!=null)e.appendChild(typeof c==='string'?document.createTextNode(c):c)});return e}
+  function empty(el){while(el.firstChild)el.removeChild(el.firstChild)}
+  function asJson(r){var p=r.json();return p}
+  function post(body){return fetch('/api/notes',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify(body||{})})
+    .then(asJson).catch(function(){return {ok:false,error:'連不到網站，沒存成功'}})}
+  function fmt(iso){var d=new Date(iso);if(isNaN(d))return '';try{return d.toLocaleString('sv-SE',{timeZone:'Asia/Taipei',hour12:false}).slice(0,16)}catch(e){return String(iso).slice(0,16).replace('T',' ')}}
+  function okLink(u){return /^(https?:\/\/|\/(?!\/))/i.test(String(u||''))}
+  // 機型頁的筆記格（機型、料號、技術各一格）
+  $$('.note-box').forEach(function(b){
+    var t={type:b.dataset.type,val:b.dataset.val,label:b.dataset.label},msg=$('.note-msg',b);
+    function send(op,extra){return post(Object.assign({},t,{op:op},extra||{})).then(function(j){msg.textContent=j.ok?'已存（只在 NAS）':(j.error||'沒存成功');return j})}
+    function cmts(e){var ul=$('.note-cl',b);empty(ul);((e&&e.cmts)||[]).forEach(function(c,i){
+      ul.appendChild(h('li',{},[h('span',{cls:'muted',text:fmt(c.at)}),' '+c.text+' ',h('button',{type:'button',cls:'small note-cdel','data-i':String(i),'aria-label':'刪除這則備註',text:'刪除'})]))})}
+    var f=$('.note-form',b);f.addEventListener('submit',function(ev){ev.preventDefault();send('save',{note:f.note.value,tags:f.tags.value}).then(function(j){if(j.ok&&j.entry)f.tags.value=(j.entry.tags||[]).join(', ')})});
+    var bm=$('.note-flag[data-flag="bm"]',b);bm.addEventListener('click',function(){var on=bm.getAttribute('aria-pressed')!=='true';
+      send('flag',{flag:'bm',on:on}).then(function(j){if(j.ok){bm.setAttribute('aria-pressed',on?'true':'false');bm.textContent=on?'★ 已收藏':'☆ 收藏'}})});
+    var ck=$('.note-flag-ck',b);ck.addEventListener('change',function(){send('flag',{flag:'report',on:ck.checked}).then(function(j){if(!j.ok)ck.checked=!ck.checked})});
+    var cf=$('.note-cmt',b);cf.addEventListener('submit',function(ev){ev.preventDefault();var v=cf.text.value.trim();if(!v)return;send('comment',{text:v}).then(function(j){if(j.ok){cf.text.value='';cmts(j.entry)}})});
+    $('.note-cl',b).addEventListener('click',function(ev){var x=ev.target.closest('.note-cdel');if(!x)return;send('cdel',{i:+x.dataset.i}).then(function(j){if(j.ok)cmts(j.entry)})});
+  });
+  // 機型頁「歷次變更」與建立紀錄的文章：收藏文章
+  $$('button.bm-art').forEach(function(bt){bt.addEventListener('click',function(){var on=bt.getAttribute('aria-pressed')!=='true';
+    post({type:'art',val:bt.dataset.val,label:bt.dataset.label,op:'flag',flag:'bm',on:on}).then(function(j){if(j.ok){bt.setAttribute('aria-pressed',on?'true':'false');bt.textContent=on?'★ 已收藏文章':'☆ 收藏文章'}})})});
+  // 全站「筆記」抽屜：清單、篩選、收藏這一頁
+  if(!document.body||$('input[type=password]')||!$('main'))return;
+  var fab=h('button',{type:'button',cls:'notes-fab','aria-expanded':'false','aria-controls':'notes-drawer',text:'筆記'});
+  var sType=h('select',{cls:'nd-type','aria-label':'類型'}),sTag=h('select',{cls:'nd-tag','aria-label':'標籤'}),sFlag=h('select',{cls:'nd-flag','aria-label':'狀態'},
+    [['','全部'],['bm','只看收藏'],['todo','收藏但還沒寫進報告'],['report','已寫進報告']].map(function(o){return h('option',{value:o[0],text:o[1]})}));
+  var xBtn=h('button',{type:'button',cls:'small nd-x',text:'關閉'}),pBtn=h('button',{type:'button',cls:'small nd-bmpage',text:'☆ 收藏這一頁'}),pMsg=h('span',{cls:'muted small nd-pmsg',role:'status'});
+  var stats=h('p',{cls:'muted nd-stats',role:'status'}),list=h('ul',{cls:'list nd-list'});
+  var dr=h('aside',{id:'notes-drawer',cls:'notes-drawer','aria-label':'我的筆記與收藏'},[h('div',{cls:'nd-h'},[h('b',{text:'我的筆記與收藏'}),xBtn]),
+    h('div',{cls:'row'},[pBtn,pMsg]),h('div',{cls:'row nd-f'},[sType,sTag,sFlag]),stats,list,
+    h('p',{cls:'muted small',text:'只存在 NAS、只有你看得到。「收藏後寫進報告」是對答案：收藏的東西後來真的用到的比例。'})]);
+  dr.hidden=true;document.body.appendChild(fab);document.body.appendChild(dr);
+  var cur=[],sel={type:'',tag:'',flag:''};
+  function opts(el,items,v,all){empty(el);el.appendChild(h('option',{value:'',text:all}));items.forEach(function(o){el.appendChild(h('option',{value:o[0],text:o[1],selected:o[0]===v}))})}
+  function load(){fetch('/api/notes?type='+encodeURIComponent(sel.type)+'&tag='+encodeURIComponent(sel.tag)+'&flag='+encodeURIComponent(sel.flag),{credentials:'same-origin'})
+    .then(asJson).then(render).catch(function(){stats.textContent='讀不到筆記'})}
+  function item(e,i){var lk=okLink(e.link)?h('a',/^https?:/i.test(e.link)?{href:e.link,rel:'noopener noreferrer',target:'_blank',text:e.label}:{href:e.link,text:e.label}):document.createTextNode(e.label);
+    var last=(e.cmts||[]).slice(-1)[0],kids=[h('span',{cls:'tag',text:e.type_label}),lk];
+    (e.tags||[]).forEach(function(g){kids.push(' ',h('span',{cls:'tag',text:'#'+g}))});
+    if(e.note)kids.push(h('div',{cls:'small',text:e.note.slice(0,160)}));
+    if(last)kids.push(h('div',{cls:'muted small',text:'備註 '+fmt(last.at)+'：'+String(last.text).slice(0,120)}));
+    kids.push(h('div',{cls:'row'},[h('button',{type:'button',cls:'small nd-bm','data-i':String(i),'aria-pressed':e.bm?'true':'false',text:e.bm?'★ 已收藏':'☆ 收藏'}),
+      h('label',{cls:'note-rep'},[h('input',{type:'checkbox',cls:'nd-rep','data-i':String(i),checked:!!e.report}),' 已寫進報告']),h('span',{cls:'muted small',text:e.at_tw||''})]));
+    return h('li',{cls:'nd-it'},kids)}
+  function render(j){if(!j||!j.ok)return;cur=j.items||[];var s=j.stats||{};
+    opts(sType,Object.keys(j.types||{}).map(function(k){return [k,j.types[k]]}),sel.type,'全部類型');
+    opts(sTag,(j.tags||[]).map(function(t){return [t[0],'#'+t[0]+'（'+t[1]+'）']}),sel.tag,'全部標籤');
+    stats.textContent='共 '+(s.n||0)+' 筆・收藏 '+(s.bm||0)+'・已寫進報告 '+(s.report||0)+(s.rate!=null?'・收藏後寫進報告 '+s.rate+'%':'');
+    empty(list);if(!cur.length){list.appendChild(h('li',{cls:'muted',text:'還沒有符合的筆記或收藏'}));return}
+    cur.forEach(function(e,i){list.appendChild(item(e,i))})}
+  function setOpen(on){dr.hidden=!on;fab.setAttribute('aria-expanded',on?'true':'false');if(on){load();xBtn.focus()}else fab.focus()}
+  fab.addEventListener('click',function(){setOpen(dr.hidden)});
+  xBtn.addEventListener('click',function(){setOpen(false)});
+  document.addEventListener('keydown',function(ev){if(ev.key==='Escape'&&!dr.hidden)setOpen(false)});
+  [[sType,'type'],[sTag,'tag'],[sFlag,'flag']].forEach(function(p){p[0].addEventListener('change',function(){sel[p[1]]=p[0].value;load()})});
+  pBtn.addEventListener('click',function(){var p=location.pathname+location.search;
+    post({type:p.indexOf('/signals')===0?'sig':'page',val:p,label:(document.title||p).slice(0,150),op:'flag',flag:'bm',on:true}).then(function(j){pMsg.textContent=j.ok?'已收藏這一頁':(j.error||'沒收藏成功');if(j.ok)load()})});
+  list.addEventListener('click',function(ev){var b=ev.target.closest('.nd-bm');if(!b)return;var e=cur[+b.dataset.i];if(!e)return;
+    post({type:e.type,val:e.val,label:e.label,op:'flag',flag:'bm',on:!e.bm}).then(function(j){if(j.ok)load()})});
+  list.addEventListener('change',function(ev){var c=ev.target.closest('.nd-rep');if(!c)return;var e=cur[+c.dataset.i];if(!e)return;
+    post({type:e.type,val:e.val,label:e.label,op:'flag',flag:'report',on:c.checked}).then(function(j){if(!j.ok)c.checked=!c.checked;else load()})});
+})();
+
 // 發想室：存卡片、封存／還原、匯入（資料只送到這台 NAS）
 // 這個區塊在上面那個大區塊外面，看不到那裡的 post，所以自己定義一個；回來的已經是 JSON，不要再 .json()
 (function(){var f=document.getElementById('innoform');
@@ -662,3 +734,4 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
     a.addEventListener('click',function(){openId(a.getAttribute('href').slice(1))})});
   window.addEventListener('beforeprint',function(){each(function(d){d.open=true})});
 })();
+
