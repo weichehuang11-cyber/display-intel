@@ -35,7 +35,7 @@
 {% for p in peers %}<tr><td><a href="/model?k={{ p.k|urlencode }}">{{ p.b }} {{ p.m }}</a></td><td>{{ ((p.sz|num) ~ '"') if p.sz }} {{ p.t }} {{ p.r }}{{ (" " ~ (p.hz|num) ~ "Hz") if p.hz }}{{ (" " ~ (p.sdr|num) ~ " nits") if p.sdr }}</td>
 <td>US${{ "{:,}".format(p.usd) }}</td><td>{{ p.diff }}</td></tr>{% endfor %}</table></div>
 <p class="muted">價格是文章寫的上市起價（換算美元），不是即時售價；不含傳聞（D）。<a href="/compare?k={{ rec.key|urlencode }}{% for p in peers[:3] %}&amp;k={{ p.k|urlencode }}{% endfor %}">和前 3 款並排比較</a></p>{% endif %}
-{% if similar %}<h2 id="similar">相似機型<span class="muted small-note">依尺寸、解析度、刷新率、亮度、色域、是否 OLED 推算</span></h2><ul class="list">
+{% if similar %}<h2 id="similar">相似機型<span class="muted small-note">依尺寸、解析度、長寬比、刷新率、亮度、色域、是否 OLED 推算；長寬比只用寫明的解析度，缺了不估算</span></h2><ul class="list">
 {% for p in similar %}<li><a href="/model?k={{ p.k|urlencode }}">{{ p.b }} {{ p.m }}</a> <span class="muted">{{ ((p.sz|num) ~ '"') if p.sz }} {{ p.t }} {{ p.r }}{{ (" " ~ (p.hz|num) ~ "Hz") if p.hz }}{{ (" " ~ (p.sdr|num) ~ " nits") if p.sdr }}・{{ p.why }}</span></li>{% endfor %}</ul>
 <p class="muted">不含傳聞（D）和同機型其他選配。<a href="/compare?k={{ rec.key|urlencode }}{% for p in similar[:3] %}&amp;k={{ p.k|urlencode }}{% endfor %}">和前 3 款並排比較</a></p>{% endif %}
 <h2>全部欄位</h2><div class="scroll"><table class="data"><tr><th>欄位</th><th>數值</th><th>出處</th><th>原文依據</th></tr>

@@ -484,11 +484,15 @@ def _cpu_vendor(rec: PanelRecord) -> str:
 # 同一個解析度有多種叫法時全部列（例如 2560×1600 有人叫 WQXGA、有人叫 QHD+ 或 2.5K）
 RES_ALIASES = {
     (1366, 768): ["HD", "WXGA"], (1920, 1080): ["FHD", "Full HD", "1080p"], (1920, 1200): ["WUXGA", "FHD+"],
-    (2160, 1440): ["2K"], (2256, 1504): ["2.2K"], (2240, 1400): ["2.2K"], (2560, 1440): ["QHD", "WQHD", "1440p", "2K"],
+    (2256, 1504): ["2.2K"], (2240, 1400): ["2.2K"], (2560, 1440): ["QHD", "WQHD", "1440p", "2K"],
     (2560, 1600): ["WQXGA", "QHD+", "2.5K"], (2880, 1800): ["2.8K", "3K"], (2880, 1920): ["2.8K", "3K"],
     (3000, 2000): ["3K"], (3072, 1920): ["3K"], (3200, 2000): ["3.2K"], (3456, 2234): ["3.5K"],
     (3840, 2160): ["UHD", "4K", "2160p"], (3840, 2400): ["WQUXGA", "UHD+", "4K"],
 }
+
+
+# DI-UI-05：「2K」全站只有一種口徑＝2560×1440（和 QHD 同一個）；2160×1440 不叫 2K。怎麼用頁（howto.html #res2k）照這個寫。
+RES_2K = (2560, 1440)
 
 
 # DI-UI-03/04：這些叫法在查找頁與 Ctrl+K 要「整個詞」才算中（HD 不中 FHD／QHD、2K 不中 2.2K）；
@@ -522,7 +526,7 @@ def model_row(rec: PanelRecord) -> dict:
     return {
         "k": rec.key, "b": s.brand or "", "m": s.model or "", "sz": size or None,
         "t": s.panel_tech or "", "r": f"{s.res_w}×{s.res_h}" if s.res_w and s.res_h else (rec.res_inferred or ""),
-        "rw": s.res_w or 0, "hz": s.refresh_hz or None, "sdr": s.sdr_nits or None, "p3": s.dci_p3_pct or None,
+        "rw": s.res_w or 0, "rh": s.res_h or 0, "hz": s.refresh_hz or None, "sdr": s.sdr_nits or None, "p3": s.dci_p3_pct or None,
         "mk": rec.maker or "", "pm": s.panel_model or "", "tc": "是" if s.touch is True else ("否" if s.touch is False else ""),
         "usd": _price_usd(rec), "c": rec.confidence.value, "cpu": s.cpu_platform or "", "gpu": s.gpu or "",
         "cv": _cpu_vendor(rec),
@@ -1671,10 +1675,19 @@ SIMILAR_MISSING = 0.6   # 一邊沒有這項資料：算差 0.6 級（不知道�
 SIMILAR_TECH = 1.5      # OLED 與非 OLED 不同：算差 1.5 級
 SIMILAR_MAX_DIST = 3.0  # 總差超過 3 級就不算相似
 SIMILAR_MAX = 6
+# DI-UI-06：長寬比（寬÷高）差超過 0.06 算不同（16:10＝1.6、16:9≈1.78、3:2＝1.5 彼此都不同），算差 1.5 級。
+# 只用文章寫明的解析度寬高；任一邊缺寬或高就不比長寬比（不從尺寸或推算解析度估算，也不另外扣分）。
+SIMILAR_ASPECT = 1.5
+SIMILAR_ASPECT_TOL = 0.06
+
+
+def _aspect(row: dict) -> float | None:
+    w, h = row.get("rw") or 0, row.get("rh") or 0
+    return w / h if w > 0 and h > 0 else None
 
 
 def similar_models(snap: "Snapshot", key: str, limit: int = SIMILAR_MAX) -> list[dict]:
-    """172：依規格距離找相似機型（尺寸、解析度、刷新率、SDR 亮度、DCI-P3、是否 OLED）。不含 D／E、不含同品牌同機型；
+    """172：依規格距離找相似機型（尺寸、解析度、長寬比、刷新率、SDR 亮度、DCI-P3、是否 OLED）。不含 D／E、不含同品牌同機型；
     同一個品牌＋機型只列最像的那筆；這款連尺寸都不知道就不推薦。每筆附「為什麼像」（差距最小的兩三項）。"""
     rec = snap.records.get(key)
     if not rec:
@@ -1684,6 +1697,7 @@ def similar_models(snap: "Snapshot", key: str, limit: int = SIMILAR_MAX) -> list
         return []
     mine = ((rec.spec.brand or "").lower(), (rec.spec.model or "").lower())
     my_oled = _is_oled(me["t"])
+    my_ar = _aspect(me)
     best: dict[tuple, tuple] = {}
     rows = getattr(snap, "rows", None)  # 快照已經算好的每款一列（不含 E），不用每次重算
     if rows is None:
@@ -1711,16 +1725,22 @@ def similar_models(snap: "Snapshot", key: str, limit: int = SIMILAR_MAX) -> list
                 close.append((0.0, "t"))
         elif me["t"] or o["t"]:
             dist += SIMILAR_MISSING
+        o_ar = _aspect(o)
+        if my_ar is not None and o_ar is not None:
+            if abs(my_ar - o_ar) > SIMILAR_ASPECT_TOL:
+                dist += SIMILAR_ASPECT
+            else:
+                close.append((0.0, "ar"))
         if dist > SIMILAR_MAX_DIST:
             continue
         score = (round(dist, 4), o["k"])
         if bm not in best or score < best[bm][0]:
             best[bm] = (score, o, close)
-    label = {"sz": "尺寸", "rw": "解析度", "hz": "刷新率", "sdr": "亮度", "p3": "色域", "t": "OLED" if my_oled else "非 OLED"}
+    label = {"sz": "尺寸", "rw": "解析度", "ar": "長寬比", "hz": "刷新率", "sdr": "亮度", "p3": "色域", "t": "OLED" if my_oled else "非 OLED"}
     out = []
     for score, o, close in sorted(best.values(), key=lambda x: x[0])[:limit]:
         o = dict(o)  # 快照的列是共用的，不要改到它
-        order = ["sz", "t", "rw", "hz", "sdr", "p3"]  # 一樣近時，先講尺寸、技術
+        order = ["sz", "t", "rw", "ar", "hz", "sdr", "p3"]  # 一樣近時，先講尺寸、技術
         why = [label[f] for _, f in sorted(close, key=lambda x: (x[0], order.index(x[1])))[:3]]
         o["why"] = ("相近：" + "、".join(why)) if why else "整體最接近"
         o["dist"] = score[0]
@@ -1929,7 +1949,7 @@ def _rank_value(rec: PanelRecord, metric: str):
 
 ROW_STAT = {"sz": "尺寸", "t": "面板技術", "r": "解析度", "hz": "刷新率", "sdr": "SDR 亮度", "p3": "DCI-P3", "mk": "面板廠",
             "pm": "面板型號", "tc": "觸控", "usd": "美元價格", "done": "資料完整度"}
-SIMILAR_INPUTS = {"sz", "t", "rw", "hz", "sdr", "p3"}
+SIMILAR_INPUTS = {"sz", "t", "rw", "rh", "hz", "sdr", "p3"}
 
 
 def correction_impact(snap: "Snapshot", rec: PanelRecord, text: str) -> dict:
