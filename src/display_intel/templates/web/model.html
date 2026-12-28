@@ -5,6 +5,8 @@
 <p><button type="button" class="small cmpadd" data-k="{{ rec.key }}">加入比較</button>
 <button type="button" class="small watch" data-k="{{ rec.key }}" aria-pressed="{{ 'true' if watching else 'false' }}">{{ "取消關注" if watching else "關注" }}</button>
 <span class="muted">關注後，這款的規格或可信度有變就會出現在首頁和「沒看過的」。</span></p>
+{% if watch_targets %}<div class="row watch-targets">{% for t in watch_targets %}<form method="post" action="/watch/target" class="row"><input type="hidden" name="type" value="{{ t.type }}"><input type="hidden" name="val" value="{{ t.val }}"><input type="hidden" name="on" value="{{ '0' if t.on else '1' }}"><input type="hidden" name="back" value="/model?k={{ rec.key|urlencode }}"><button class="small">{{ "取消關注" if t.on else "關注" }}{{ t.label }} {{ t.val }}</button></form>{% endfor %}
+<span class="muted">關注料號、品牌或技術：底下有新機型或規格變動就會出現在首頁。</span></div>{% endif %}
 <p>{{ card.screen }}{% if card.bright %}<br>{{ card.bright }}{% endif %}{% if card.gamut %}<br>{{ card.gamut }}{% endif %}<br>{{ card.panel }}{% if card.price %}・{{ card.price }}{% endif %}</p>
 <p class="muted">第一次看到 {{ row.fs }}・最後更新 {{ row.lu }}・規格完整度 {{ row.done }}%{% if row.q %}・{{ row.q }}{% endif %}
 ・<span class="tag" id="life" title="依第一次看到與最後更新推算，不是官方停產資訊">{{ life.text }}</span>

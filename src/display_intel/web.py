@@ -281,6 +281,49 @@ class State:
                     w[k] = old
             _write_json(self.watch_path, w)
 
+    # Wave 5A：關注的分組、類型、門檻（側檔，不動 watch.json 的格式）與靜音品牌 ---------
+    @property
+    def watch_prefs_path(self) -> Path:
+        return self.root / "watch_prefs.json"
+
+    def watch_prefs(self) -> dict:
+        """{"types": {key: pm|brand|tech}, "groups": {key: 分組名}, "thr": {key: {"sdr": 50, …}}}。
+        watch.json 裡沒有出現在 types 的紀錄＝機型（舊紀錄不受影響）。"""
+        with self.lock:
+            p = _read_json(self.watch_prefs_path, {})
+        p = p if isinstance(p, dict) else {}
+        return {k: dict(p[k]) if isinstance(p.get(k), dict) else {} for k in ("types", "groups", "thr")}
+
+    def set_watch_pref(self, kind: str, key: str, value) -> None:
+        """kind：types／groups／thr；value 是空的就刪掉這一項。"""
+        if kind not in ("types", "groups", "thr"):
+            raise ValueError("不認得的設定")
+        with self.lock:
+            p = self.watch_prefs()
+            if value in (None, "", {}):
+                p[kind].pop(key, None)
+            else:
+                p[kind][key] = value
+            _write_json(self.watch_prefs_path, p)
+
+    @property
+    def muted_path(self) -> Path:
+        return self.root / "muted_brands.json"
+
+    def muted_brands(self) -> list[str]:
+        with self.lock:
+            v = _read_json(self.muted_path, [])
+        return [str(b) for b in v if isinstance(b, str) and b.strip()][:200] if isinstance(v, list) else []
+
+    def set_muted(self, brand: str, on: bool) -> list[str]:
+        brand = (brand or "").strip()[:60]
+        with self.lock:
+            cur = [b for b in self.muted_brands() if b.casefold() != brand.casefold()]
+            if on and brand:
+                cur.append(brand)
+            _write_json(self.muted_path, sorted(cur, key=str.casefold))
+            return cur
+
     # 更正 -------------------------------------------------------------
     @property
     def pending_path(self) -> Path:
@@ -2097,27 +2140,188 @@ def watch_snapshot(rec: PanelRecord) -> dict:
     return out
 
 
-def watch_items(snap: "Snapshot", watches: dict) -> list[dict]:
-    """關注的機型與從上次看過以來的變動。紀錄被合併或改名時用 resolve_key 找現在那一筆。"""
+WATCH_GROUPS = ["客戶專案", "競品", "新技術"]  # I16 預設分組；也可以自己取名
+WATCH_GROUP_NONE = "_none"
+WATCH_TYPES = {"model": "機型", "pm": "料號", "brand": "品牌", "tech": "技術"}  # I17
+TARGET_FIELD = {"pm": "pm", "brand": "b", "tech": "t"}  # 類型 → model_row 欄位
+THR_FIELDS = {"sdr": "sdr_nits", "hz": "refresh_hz", "p3": "dci_p3_pct"}  # I19 可設門檻的數值欄位
+
+
+def _fold(v) -> str:
+    return str(v or "").strip().casefold()
+
+
+def target_key(typ: str, val: str) -> str:
+    return f"{typ}:{(val or '').strip()}"
+
+
+def target_rows(snap: "Snapshot", typ: str, val: str) -> list[dict]:
+    """料號／品牌／技術底下現在的機型（不含 E）。比對不分大小寫。"""
+    f, want = TARGET_FIELD.get(typ), _fold(val)
+    return [r for r in snap.rows if f and want and _fold(r.get(f)) == want] if f else []
+
+
+def target_snapshot(snap: "Snapshot", typ: str, val: str) -> dict:
+    """非機型關注的快照：{機型 key: 那款機型 watch_snapshot 的 JSON}。格式仍是 {名稱: 字串}，可直接放進 watch.json。"""
+    return {r["k"]: json.dumps(watch_snapshot(snap.records[r["k"]]), ensure_ascii=False, sort_keys=True)
+            for r in target_rows(snap, typ, val) if r["k"] in snap.records}
+
+
+def _first_num(v):
+    m = re.search(r"-?\d+(?:\.\d+)?", str(v or "").replace(",", ""))
+    return float(m.group()) if m else None
+
+
+def thr_labels(thr) -> dict:
+    """{"sdr": 50} → {"SDR 亮度": 50.0}（watch_snapshot 用的是欄位中文名）。"""
+    out = {}
+    for f, v in (thr or {}).items():
+        if f in THR_FIELDS:
+            try:
+                out[report.FIELD_LABELS.get(THR_FIELDS[f], THR_FIELDS[f])] = float(v)
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def over_thr(label: str, old, new, thr: dict) -> bool:
+    """I19：設了門檻的欄位，兩邊都有數字且差距沒超過門檻 → 不算變動。沒設門檻＝任何不同都算。"""
+    if label not in thr:
+        return True
+    a, b = _first_num(old), _first_num(new)
+    if a is None or b is None:
+        return True
+    return abs(b - a) > thr[label]
+
+
+def _diff(old: dict, new: dict, thr: dict, prefix: str = "") -> list[dict]:
+    return [{"label": prefix + f, "old": old.get(f, ""), "new": new.get(f, "")}
+            for f in list(new) + [f for f in old if f not in new]
+            if old.get(f, "") != new.get(f, "") and over_thr(f, old.get(f, ""), new.get(f, ""), thr)]
+
+
+def _target_changes(snap: "Snapshot", old: dict, new: dict, thr: dict) -> list[dict]:
+    """非機型關注的變動＝底下機型的新增、離開或規格變動。"""
+    out = []
+    for mk in list(new) + [m for m in old if m not in new]:
+        o, n = old.get(mk), new.get(mk)
+        if o == n:
+            continue
+        rec = snap.records.get(mk)
+        name = f"{rec.spec.brand or ''} {rec.spec.model or ''}".strip() if rec else (mk.split("|")[1] if "|" in mk else mk)
+        if o is None:
+            out.append({"label": "新增機型", "old": "", "new": name})
+        elif n is None:
+            out.append({"label": "不再列入", "old": name, "new": ""})
+        else:
+            try:
+                od, nd = json.loads(o), json.loads(n)
+            except (TypeError, ValueError):
+                od, nd = {}, {}
+            out += _diff(od if isinstance(od, dict) else {}, nd if isinstance(nd, dict) else {}, thr, name + " ")
+    return out
+
+
+def _target_link(typ: str, val: str) -> str:
+    if typ == "pm":
+        return "/panel?p=" + quote(val, safe="")
+    return "/search?" + ("fb=" if typ == "brand" else "ft=") + quote(val, safe="")
+
+
+def watch_items(snap: "Snapshot", watches: dict, prefs: dict | None = None) -> list[dict]:
+    """關注清單與從上次看過以來的變動。紀錄被合併或改名時用 resolve_key 找現在那一筆。
+    prefs（State.watch_prefs）：types 決定類型（沒寫＝機型）、groups 分組、thr 各自的門檻。"""
+    prefs = prefs or {}
+    types, groups, thrs = prefs.get("types") or {}, prefs.get("groups") or {}, prefs.get("thr") or {}
     out = []
     for k, w in watches.items():
+        typ = types.get(k) if types.get(k) in TARGET_FIELD else "model"
+        thr = thr_labels(thrs.get(k))
+        base = {"k": k, "type": typ, "type_label": WATCH_TYPES[typ], "group": str(groups.get(k) or ""),
+                "thr": dict(thrs.get(k) or {})}
+        if typ != "model":
+            val = k.split(":", 1)[1] if ":" in k else k
+            old, new = w.get("snap") or {}, target_snapshot(snap, typ, val)
+            out.append(base | {"cur": "", "val": val, "name": f"{WATCH_TYPES[typ]} {val}", "link": _target_link(typ, val),
+                               "changes": _target_changes(snap, old, new, thr), "missing": False, "row": None,
+                               "snap": new, "n": len(new)})
+            continue
         rec = snap.records.get(k)
         if not rec:
             alt = resolve_key(snap, k)
             rec = snap.records.get(alt[0]) if len(alt) == 1 else None
         if not rec:
-            out.append({"k": k, "name": k.split("|")[1] if "|" in k else k, "changes": [], "missing": True, "row": None})
+            out.append(base | {"name": k.split("|")[1] if "|" in k else k, "changes": [], "missing": True, "row": None})
             continue
         old, new = w.get("snap") or {}, watch_snapshot(rec)
-        changes = [{"label": f, "old": old.get(f, ""), "new": new.get(f, "")}
-                   for f in list(new) + [f for f in old if f not in new] if old.get(f, "") != new.get(f, "")]
-        out.append({"k": k, "cur": rec.key, "name": f"{rec.spec.brand or ''} {rec.spec.model or ''}".strip(),
-                    "changes": changes, "missing": False, "row": model_row(rec), "snap": new})
+        out.append(base | {"cur": rec.key, "name": f"{rec.spec.brand or ''} {rec.spec.model or ''}".strip(),
+                           "link": "/model?k=" + quote(rec.key, safe=""),
+                           "changes": _diff(old, new, thr), "missing": False, "row": model_row(rec), "snap": new})
     out.sort(key=lambda x: (not x["changes"], x["name"].lower()))
     return out
 
 
-def unseen(snap: Snapshot, seen: dict, watches: dict | None = None) -> dict:
+def watch_groups(items: list[dict], prefs: dict | None = None) -> list[dict]:
+    """首頁的分組篩選：預設三組＋自己取名的＋未分組，附款數。"""
+    used = [g for g in dict.fromkeys(str(v) for v in ((prefs or {}).get("groups") or {}).values()) if g and g not in WATCH_GROUPS]
+    names = WATCH_GROUPS + sorted(used)
+    out = [{"name": g, "label": g, "n": sum(1 for w in items if w["group"] == g)} for g in names]
+    out.append({"name": WATCH_GROUP_NONE, "label": "未分組", "n": sum(1 for w in items if not w["group"])})
+    return out
+
+
+def filter_watch_group(items: list[dict], wg: str) -> list[dict]:
+    if not wg:
+        return items
+    if wg == WATCH_GROUP_NONE:
+        return [w for w in items if not w["group"]]
+    return [w for w in items if w["group"] == wg]
+
+
+def _muted_set(muted) -> set[str]:
+    return {_fold(b) for b in (muted or []) if _fold(b)}
+
+
+def signal_brand(g: dict) -> str:
+    """訊號屬於哪個品牌：市場訊號有 brand 欄；趨勢訊號看 key（bm:品牌:面板廠、qt:品牌:值:季）。"""
+    if g.get("brand"):
+        return str(g["brand"])
+    key = str(g.get("key") or "")
+    if key.startswith("bm:"):
+        return key.split(":")[1] if key.count(":") >= 2 else ""
+    if key.startswith("qt:品牌:"):
+        return key.split(":")[2] if key.count(":") >= 3 else ""
+    return ""
+
+
+def signal_muted(g: dict, ms: set[str]) -> bool:
+    """I20：品牌欄相同，或標題裡整個詞出現靜音的品牌名。"""
+    if not ms:
+        return False
+    if _fold(signal_brand(g)) in ms:
+        return True
+    title = str(g.get("title") or "")
+    return any(re.search(r"(?<![0-9A-Za-z])" + re.escape(b) + r"(?![0-9A-Za-z])", title, re.I) for b in ms)
+
+
+def mute_signals(items: list[dict], muted) -> list[dict]:
+    """只過濾要顯示的清單（回傳新 list），原始資料不動。"""
+    ms = _muted_set(muted)
+    return [g for g in items if not signal_muted(g, ms)] if ms else list(items)
+
+
+def new_model_rows(snap: "Snapshot", days: int = 7) -> list[dict]:
+    """I18：近 days 天第一次看到的新機（給 app.js 和存下的條件比對）。"""
+    since = (datetime.now(TZ) - timedelta(days=days)).strftime("%Y-%m-%d")
+    return [r for r in snap.rows if (r.get("fs") or "") >= since]
+
+
+def unseen_for(state: "State", snap: "Snapshot") -> dict:
+    """unseen() 帶上分組／類型／門檻與靜音品牌。"""
+    return unseen(snap, state.seen(), state.watches(), state.watch_prefs(), state.muted_brands())
+
+
+def unseen(snap: Snapshot, seen: dict, watches: dict | None = None, prefs: dict | None = None, muted=None) -> dict:
     items = seen.get("items", {})
     baseline = seen.get("baseline", "")
     recs_new, recs_upd = [], []
@@ -2131,7 +2335,7 @@ def unseen(snap: Snapshot, seen: dict, watches: dict | None = None) -> dict:
         rec = snap.records[row["k"]]
         (recs_new if rec.first_seen.isoformat() > (s or {}).get("at", baseline) else recs_upd).append(row)
     sigs = []
-    for g in snap.signals:
+    for g in mute_signals(snap.signals, muted):
         s = items.get("sig:" + g["key"])
         if s is None:
             sigs.append(g)
@@ -2140,7 +2344,7 @@ def unseen(snap: Snapshot, seen: dict, watches: dict | None = None) -> dict:
             sigs.append(g | {"again": True})
     issues = [i for i in snap.issues if ("issue:" + i["date"]) not in items and i["date"] >= baseline[:10]]
     key = lambda r: (r["lu"], r["b"].lower(), r["m"].lower())
-    watched = [w for w in watch_items(snap, watches or {}) if w["changes"]]
+    watched = [w for w in watch_items(snap, watches or {}, prefs) if w["changes"]]
     return {"new": sorted(recs_new, key=key, reverse=True), "updated": sorted(recs_upd, key=key, reverse=True),
             "signals": sigs, "issues": issues, "watch": watched,
             "count": len(recs_new) + len(recs_upd) + len(sigs) + len(issues) + len(watched)}
@@ -2445,7 +2649,7 @@ class App:
     # 頁面 ---------------------------------------------------------------
     def render(self, name: str, **ctx) -> bytes:
         snap = self.snap
-        un = unseen(snap, self.state.seen(), self.state.watches()) if snap else {"count": 0}
+        un = unseen_for(self.state, snap) if snap else {"count": 0}
         sync = self.state.sync_info()
         html = self.env.get_template(name).render(snap=snap, unseen_count=un["count"], sync=sync, settings=self.settings,
                                                   sync_at=tw(sync.get("at")), nav_main=NAV_MAIN, nav_more=NAV_MORE,
@@ -2721,18 +2925,26 @@ def make_handler(app: App):
             if snap is None:
                 return self._send(503, "<p>資料準備中，約 10 秒後重新整理。</p>".encode("utf-8"))
             if path == "/":
-                un = unseen(snap, app.state.seen(), app.state.watches())
+                un = unseen_for(app.state, snap)
                 latest = snap.issues[0] if snap.issues else None
+                prefs, muted = app.state.watch_prefs(), app.state.muted_brands()
+                wall = watch_items(snap, app.state.watches(), prefs)
+                wg = q.get("wg", "")[:40]
+                market = mute_signals(snap.market, muted)
                 return self._send(200, app.render("home.html", un=un, latest=latest,
-                                                  watched=watch_items(snap, app.state.watches()),
+                                                  watched=filter_watch_group(wall, wg), wg=wg,
+                                                  wgroups=watch_groups(wall, prefs) if wall else [],
+                                                  group_names=WATCH_GROUPS + sorted({w["group"] for w in wall if w["group"]} - set(WATCH_GROUPS)),
+                                                  muted=muted, mute_brands=sorted({r["b"] for r in snap.rows if r["b"]}, key=str.casefold),
+                                                  newmodels=_json_script(new_model_rows(snap)), reswords=_json_script(RES_WORDS),
                                                   health=health_line(snap.last_run, app.state.sync_info()),
                                                   top3=issue_top3(snap, latest["date"], app.state.watches()) if latest else [],
                                                   latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"],
-                                                  new_signals=signals.recent_count(snap.market, 7),
-                                                  market_top=sorted([s for s in snap.market if s["age"] <= 7 and s["cat"] != "panel"],
+                                                  new_signals=signals.recent_count(market, 7),
+                                                  market_top=sorted([s for s in market if s["age"] <= 7 and s["cat"] != "panel"],
                                                                     key=lambda s: (s["conf"] > "B", -s["id"]))[:5]))
             if path == "/signals":
-                r = signals.query(snap.market, q)
+                r = signals.query(mute_signals(snap.market, app.state.muted_brands()), q)
                 back = "/signals" + (("?" + urlsplit(self.path).query) if urlsplit(self.path).query else "")
                 return self._send(200, app.render("signals.html", r=r, shown=r["items"][:300], cats=signals.CATS,
                                                   tags=signals.TAGS, tag_label=signals.TAG_LABEL,
@@ -2805,13 +3017,16 @@ def make_handler(app: App):
                         and (r.spec.brand or "").lower() == (rec.spec.brand or "").lower()
                         and (r.spec.model or "").lower() == (rec.spec.model or "").lower()]
                 pend = [p for p in app.state.pending() if p.get("key") == rec.key]
+                mrow, wnow = model_row(rec), app.state.watches()
+                watch_targets = [{"type": t, "label": WATCH_TYPES[t], "val": mrow[f], "on": target_key(t, mrow[f]) in wnow}
+                                 for t, f in TARGET_FIELD.items() if mrow.get(f)]
                 return self._send(200, app.render("model.html", rec=rec, row=model_row(rec), fields=field_rows(rec), flags=visible_flags(rec),
                                                   timeline=field_timeline(snap.events.get(rec.key, [])), tw_w=TIMELINE_W, tw_h=TIMELINE_H,
                                                   events=list(reversed(snap.events.get(rec.key, []))), same=same,
                                                   edit=edit_values(rec), edit_fields=EDIT_FIELDS, pending=pend,
                                                   can_push=bool(app.settings.github_token) and not self._external(),
                                                   today=datetime.now(TZ).strftime("%Y-%m-%d"),
-                                                  card=report.panel_card(rec), watching=watching,
+                                                  card=report.panel_card(rec), watching=watching, watch_targets=watch_targets,
                                                   peers=price_peers(snap, rec.key), peer_pct=PEER_PCT,
                                                   similar=similar_models(snap, rec.key), life=lifecycle(rec),
                                                   terms=model_terms(rec), opts=panel_options(snap, rec),
@@ -2850,7 +3065,7 @@ def make_handler(app: App):
                     return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一組交叉分析。"))
                 return self._send(200, app.render("cross.html", t=t))
             if path == "/unseen":
-                return self._send(200, app.render("unseen.html", un=unseen(snap, app.state.seen(), app.state.watches()),
+                return self._send(200, app.render("unseen.html", un=unseen_for(app.state, snap), muted=app.state.muted_brands(),
                                                   baseline=tw(app.state.seen().get("baseline"), "%Y-%m-%d")))
             if path == "/corrections":
                 pv = None
@@ -2942,6 +3157,8 @@ def make_handler(app: App):
                 mark = form.get("mark", "")
                 app.state.set_rumor_review(s["id"], mark, {"title": s["title"], "src": signals.source_of(s)})
                 return self._redirect(back + ("&" if "?" in back else "?") + ("rv=ok" if mark in signals.REVIEW_LABEL else "rv=clear"))
+            if path in ("/watch/target", "/watch/prefs", "/watch/mute"):
+                return self._watch_form(path)
             if self.headers.get("X-DI") != "1":
                 return self._json(403, {"ok": False, "error": "請從網頁操作"})
             data = json.loads(self._body(2_100_000 if path in ("/api/innovation/import", "/api/submit/import") else 65536) or b"{}")
@@ -2951,7 +3168,7 @@ def make_handler(app: App):
                 snap = app.snap
                 wacks = {}
                 if data.get("all") and snap:
-                    un = unseen(snap, app.state.seen(), app.state.watches())
+                    un = unseen_for(app.state, snap)
                     items = {"rec:" + r["k"]: None for r in un["new"] + un["updated"]}
                     items.update({"sig:" + g["key"]: g.get("v") for g in un["signals"]})
                     items.update({"issue:" + i["date"]: None for i in un["issues"]})
@@ -2966,7 +3183,7 @@ def make_handler(app: App):
                         elif k.startswith(("rec:", "issue:")):
                             items[k] = None
                         elif k.startswith("watch:") and snap:
-                            w = next((w for w in watch_items(snap, app.state.watches()) if w["k"] == k[6:] and not w["missing"]), None)
+                            w = next((w for w in watch_items(snap, app.state.watches(), app.state.watch_prefs()) if w["k"] == k[6:] and not w["missing"]), None)
                             if w:
                                 wacks[w["k"]] = w["snap"]
                 prev = app.state.mark_seen(items)
@@ -3031,6 +3248,58 @@ def make_handler(app: App):
                                   {"ok": not res.get("error"), "message": res.get("error") or msg, "commit": res.get("commit")})
             return self._json(404, {"ok": False, "error": "沒有這個動作"})
 
+        def _watch_form(self, path: str):
+            """Wave 5A 的一般表單（不靠 app.js）：來源檢查、登入照其他動作；做完導回 back。"""
+            form = {k: v[0] for k, v in parse_qs(self._body(8192).decode("utf-8", "replace"), keep_blank_values=True).items()}
+            back, _, frag = _safe_back(form.get("back", "/")).partition("#")
+            sep = "&" if "?" in back else "?"
+            snap = app.snap
+
+            def go(res: str):  # 結果參數放在 # 前面
+                return self._redirect(back + sep + res + ("#" + frag if frag else ""))
+
+            if path == "/watch/mute":
+                brand = form.get("brand", "").strip()[:60]
+                if not brand or any(c in brand for c in "\r\n"):
+                    return go("wm=bad")
+                app.state.set_muted(brand, form.get("on", "1") == "1")
+                return go(("wm=on" if form.get("on", "1") == "1" else "wm=off"))
+            if path == "/watch/target":
+                typ, val = form.get("type", ""), form.get("val", "").strip()[:120]
+                if typ not in TARGET_FIELD or not val or not snap:
+                    return go("wt=bad")
+                key, on = target_key(typ, val), form.get("on", "1") == "1"
+                if on:
+                    snp = target_snapshot(snap, typ, val)
+                    if not snp:
+                        return go("wt=bad")
+                    app.state.set_watch(key, snp)
+                    app.state.set_watch_pref("types", key, typ)
+                else:
+                    app.state.set_watch(key, None)
+                    for kind in ("types", "groups", "thr"):
+                        app.state.set_watch_pref(kind, key, None)
+                return go(("wt=on" if on else "wt=off"))
+            # /watch/prefs：分組與門檻
+            key = form.get("key", "")
+            if key not in app.state.watches():
+                return go("wp=bad")
+            group = (form.get("group_new", "").strip() or form.get("group", "").strip())[:20]
+            if group == WATCH_GROUP_NONE or any(c in group for c in "\r\n<>"):
+                group = ""
+            thr = {}
+            for f in THR_FIELDS:
+                v = form.get("thr_" + f, "").strip()
+                try:
+                    if v and float(v) >= 0 and float(v) == float(v) and float(v) < 1e7:
+                        thr[f] = float(v)
+                except ValueError:
+                    pass
+            app.state.set_watch_pref("groups", key, group)
+            if any(("thr_" + f) in form for f in THR_FIELDS):
+                app.state.set_watch_pref("thr", key, thr)
+            return go("wp=ok")
+
         def _correct(self, data: dict) -> tuple[int, dict]:
             snap = app.snap
             rec = snap.records.get(str(data.get("key", ""))) if snap else None
@@ -3088,6 +3357,14 @@ def make_handler(app: App):
             return 502, {"ok": False, "error": res["error"]}
 
     return Handler
+
+
+def _safe_back(v: str, default: str = "/") -> str:
+    """表單導回的網址只收站內路徑。"""
+    v = str(v or "")
+    if not v.startswith("/") or v.startswith("//") or "\\" in v or "\r" in v or "\n" in v or len(v) > 600:
+        return default
+    return v
 
 
 def _json_script(obj) -> str:
