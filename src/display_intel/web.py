@@ -229,7 +229,7 @@ class State:
                 rows = self.pending()
                 for p in rows:
                     old = u["data"].get(p.get("csv"))
-                    if old and p.get("status") != "pushed":
+                    if old and p.get("status") not in ("pushed", "restored"):  # I49：已還原的保留「已還原」
                         p["status"] = old
                 self.save_pending(rows)
             return True, "已復原：" + u["label"]
@@ -293,6 +293,22 @@ class State:
     def save_pending(self, rows: list[dict]):
         with self.lock:
             _write_json(self.pending_path, rows)
+
+    # I47：更正附的來源網址存側檔（以 csv 檔名為鍵），不改更正 CSV 的格式
+    @property
+    def correction_meta_path(self) -> Path:
+        return self.root / "correction_meta.json"
+
+    def correction_meta(self) -> dict:
+        with self.lock:
+            m = _read_json(self.correction_meta_path, {})
+            return m if isinstance(m, dict) else {}
+
+    def set_correction_meta(self, name: str, meta: dict):
+        with self.lock:
+            m = self.correction_meta()
+            m[name] = meta
+            _write_json(self.correction_meta_path, m)
 
     # 傳聞對答案（Batch 2B I55）---------------------------------------
     # 以訊號 id（events.id）為鍵：{"mark": confirmed|refuted, "at": 標記時間, "title": 當時標題, "src": 當時來源}。
@@ -722,7 +738,7 @@ def pending_items(state: State, repo_corrections: Path) -> tuple[list[dict], set
     in_repo = {p.name for p in repo_corrections.glob("*.csv")} if repo_corrections.is_dir() else set()
     out = []
     for p in state.pending():
-        if p.get("status") == "withdrawn" or p.get("csv") in in_repo:
+        if p.get("status") in ("withdrawn", "restored") or p.get("csv") in in_repo:  # I49：已還原＝不再套用
             continue
         rows = list(csv.reader(io.StringIO(p.get("csv_text", ""))))
         items, _ = corrections.parse_rows(rows, f"網頁更正 {p.get('csv')}")
@@ -2263,6 +2279,136 @@ def preview_csv(rec: PanelRecord, field_: str, value: str) -> tuple[str, list[st
     return correction_csv(rec, {field_: value}, False, "預覽（未送出）")
 
 
+# ---------------------------------------------------------------- Wave 5B：更正來源（I47）、批次（I48）、還原（I49）、可信度原因（I52）、這筆抓錯（I96）
+
+SOURCE_URL_MAX = 500
+BATCH_MAX = 100          # 一次批次更正最多幾台
+BATCH_CANDIDATES = 200   # 候選清單最多列幾台
+EDIT_LABEL = {f: h for h, f in EDIT_FIELDS}
+CONF_MEANING = {"A": "官方（品牌官網、新聞稿、規格表）", "B": "實測（評測、拆機）", "C": "媒體報導",
+                "D": "傳聞（未證實）", "E": "待確認（不列進週報）"}
+FIX_ALIAS = {"res_w": "res", "res_h": "res"}
+
+
+def correction_source_url(v) -> str:
+    """I47：更正附的來源網址。只有 http:// 或 https:// 開頭（且一行、不含空白與引號）才存成連結；其他回空字串。"""
+    v = str(v or "").strip()
+    if not v or len(v) > SOURCE_URL_MAX or any(c in v for c in " \t\r\n\"'<>\\"):
+        return ""
+    return archive.safe_url(v)
+
+
+def _rec_label(rec: PanelRecord) -> str:
+    return f"{rec.spec.brand or ''} {rec.spec.model or ''}".strip()
+
+
+def store_correction(state: State, rec: PanelRecord, text: str, note: str, source_url: str = "") -> str:
+    """把一筆已驗證的更正 CSV 存成 NAS 網頁更正（pending.json＋corrections/<name>.csv；和機型頁送出的存法相同）。回傳 csv 檔名。"""
+    stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
+    with state.lock:
+        rows = state.pending()
+        used = {p.get("csv") for p in rows}
+        name = f"web-{stamp}-{secrets.token_hex(2)}.csv"
+        while name in used or (state.root / "corrections" / name).exists():  # 批次同一秒存多筆：檔名不可重複
+            name = f"web-{stamp}-{secrets.token_hex(2)}.csv"
+        rows.append({"csv": name, "key": rec.key, "label": _rec_label(rec), "created": now_utc().isoformat(),
+                     "csv_text": text, "status": "nas", "note": str(note or "")[:200]})
+        state.save_pending(rows)
+        (state.root / "corrections" / name).write_text("﻿" + text, encoding="utf-8")
+        url = correction_source_url(source_url)
+        if url:
+            state.set_correction_meta(name, {"source_url": url})
+    return name
+
+
+def batch_brands(snap: "Snapshot") -> list[str]:
+    return sorted({r.spec.brand for r in snap.records.values() if r.spec.brand and r.confidence != Confidence.E}, key=str.lower)
+
+
+def batch_candidates(snap: "Snapshot", brand: str, kw: str, f: str, limit: int = BATCH_CANDIDATES) -> list[dict]:
+    """I48：批次更正的候選清單（品牌＋關鍵字篩選；關鍵字每個詞都要出現在品牌、機型或 key 裡）。沒給條件就不列。"""
+    brand, toks = (brand or "").strip().lower(), (kw or "").lower().split()
+    if not brand and not toks:
+        return []
+    out = []
+    for r in sorted(snap.records.values(), key=lambda r: ((r.spec.brand or "").lower(), (r.spec.model or "").lower(), r.key)):
+        if r.confidence == Confidence.E or (brand and (r.spec.brand or "").lower() != brand):
+            continue
+        hay = f"{r.spec.brand or ''} {r.spec.model or ''} {r.key}".lower()
+        if any(t not in hay for t in toks):
+            continue
+        out.append({"key": r.key, "label": _rec_label(r), "cur": edit_values(r).get(f, "") if f in EDIT_LABEL else ""})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def batch_preview(snap: "Snapshot", keys: list[str], f: str, v: str, note: str) -> dict:
+    """I48：批次更正預覽（不寫入）。每台：舊值 → 新值，並用和機型頁同一套 correction_csv 驗證。ok＝全部可套用。"""
+    errors = []
+    v, note = str(v or "").strip(), str(note or "").strip()
+    keys = list(dict.fromkeys(str(k) for k in keys if k))
+    if f not in EDIT_LABEL:
+        errors.append("請選要改的欄位")
+    if not v:
+        errors.append("請填新值（填「清空」＝確認原本的數值錯了、保持空白）")
+    if not keys:
+        errors.append("請至少勾選一台機型")
+    if len(keys) > BATCH_MAX:
+        errors.append(f"一次最多 {BATCH_MAX} 台")
+    rows = []
+    if not errors:
+        for k in keys:
+            rec = snap.records.get(k)
+            if not rec:
+                rows.append({"key": k, "label": k, "old": "", "new": v, "error": "找不到這個機型", "text": ""})
+                continue
+            text, errs = correction_csv(rec, {f: v}, False, note)
+            rows.append({"key": k, "label": _rec_label(rec), "old": edit_values(rec).get(f, "") or "（空白）", "new": v,
+                         "error": "；".join(errs), "text": text})
+    return {"f": f, "flabel": EDIT_LABEL.get(f, f), "v": v, "note": note, "rows": rows, "errors": errors,
+            "ok": bool(rows) and not errors and all(not r["error"] for r in rows)}
+
+
+def confidence_reasons(rec: PanelRecord, flags: list | None = None) -> dict:
+    """I52：機型頁可信度標籤點開後的依據（只整理既有資料：出處網域／來源數、佐證、人工更正、查核提醒）。"""
+    lv = getattr(rec.confidence, "value", "") or ""
+    fs = getattr(rec, "field_sources", None) or {}
+    auto = [s for s in fs.values() if getattr(s, "kind", "") != "manual"]
+    urls = [archive.safe_url(getattr(s, "url", "")) for s in auto] + [archive.safe_url(getattr(rec, "source_url", ""))]
+    hosts = sorted({(urlsplit(u).hostname or "").lower() for u in urls if u} - {""})
+    labels = sorted({str(getattr(s, "label", "") or "") for s in auto} - {""})
+    reasons = []
+    if hosts:
+        reasons.append(f"不同出處網域 {len(hosts)} 個：" + "、".join(hosts[:6]) + ("…" if len(hosts) > 6 else ""))
+    if labels:
+        reasons.append(f"欄位出處 {len(labels)} 個：" + "、".join(labels[:6]) + ("…" if len(labels) > 6 else ""))
+    corr = [f for f, v in (getattr(rec, "corroborated", None) or {}).items() if v]
+    if corr:
+        reasons.append(f"{len(corr)} 個欄位有其他來源數值一致：" + "、".join(report.FIELD_LABELS.get(f, f) for f in corr[:6]))
+    manual = [f for f, s in fs.items() if getattr(s, "kind", "") == "manual"]
+    if manual:
+        reasons.append(f"有人工更正 {len(manual)} 個欄位：" + "、".join(report.FIELD_LABELS.get(f, f) for f in manual[:6]))
+    if flags:
+        reasons.append(f"查核提醒 {len(flags)} 則（見下方「查核提醒」）")
+    return {"level": lv, "label": getattr(rec.confidence, "label", lv), "meaning": CONF_MEANING.get(lv, ""), "reasons": reasons}
+
+
+def fix_target(raw) -> dict | None:
+    """I96：/model?fix=<欄位> → 更正表單要標示的欄位。_all＝整筆；不是可更正欄位的只顯示說明。只讀，不寫任何資料。"""
+    raw = str(raw or "").strip()[:40]
+    if not raw or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", raw):
+        return None
+    if raw == "_all":
+        return {"f": "", "label": "整筆資料", "editable": False, "all": True}
+    f = FIX_ALIAS.get(raw, raw)
+    if f in EDIT_LABEL:
+        return {"f": f, "label": EDIT_LABEL[f], "editable": True, "all": False}
+    if raw in report.FIELD_LABELS:
+        return {"f": "", "label": report.FIELD_LABELS[raw], "editable": False, "all": False}
+    return None
+
+
 def manual_rules(snap: "Snapshot") -> list[dict]:
     """I97：既有更正（repo 更正檔與 NAS 網頁更正，都已在快照套用）→ 規則「某機型某欄位 原值 → 新值」。
     原值取自規格時間軸的人工更正事件；沒有事件（例如早就套用過）時原值不明。"""
@@ -2805,7 +2951,9 @@ def make_handler(app: App):
                         and (r.spec.brand or "").lower() == (rec.spec.brand or "").lower()
                         and (r.spec.model or "").lower() == (rec.spec.model or "").lower()]
                 pend = [p for p in app.state.pending() if p.get("key") == rec.key]
-                return self._send(200, app.render("model.html", rec=rec, row=model_row(rec), fields=field_rows(rec), flags=visible_flags(rec),
+                vflags = visible_flags(rec)
+                return self._send(200, app.render("model.html", rec=rec, row=model_row(rec), fields=field_rows(rec), flags=vflags,
+                                                  conf=confidence_reasons(rec, vflags), fix=fix_target(q.get("fix")),
                                                   timeline=field_timeline(snap.events.get(rec.key, [])), tw_w=TIMELINE_W, tw_h=TIMELINE_H,
                                                   events=list(reversed(snap.events.get(rec.key, []))), same=same,
                                                   edit=edit_values(rec), edit_fields=EDIT_FIELDS, pending=pend,
@@ -2863,9 +3011,21 @@ def make_handler(app: App):
                         text, errs = preview_csv(rec, pf, pval)
                         pv = ({"error": "；".join(errs), "key": pk} if errs else correction_impact(snap, rec, text))
                         pv.update(key=pk, label=f"{rec.spec.brand} {rec.spec.model}", f=pf, v=pval)
+                # I48：批次更正（GET 只篩候選、產生預覽，不寫入；確認要 POST /corrections/batch）
+                bf = q.get("bf", "") if q.get("bf", "") in EDIT_LABEL else ""
+                bq_brand, bq_kw = q.get("bb", "")[:80], q.get("bq", "")[:80]
+                bsel = [k for k in parse_qs(u.query).get("bk", [])][:BATCH_MAX + 1]
+                batch = {"f": bf, "brand": bq_brand, "kw": bq_kw, "v": q.get("bv", "")[:200], "sel": set(bsel),
+                         "note": q.get("bn", "") or f"批次網頁更正 {datetime.now(TZ).strftime('%Y-%m-%d')}",
+                         "url": q.get("bu", "")[:SOURCE_URL_MAX], "brands": batch_brands(snap),
+                         "cands": batch_candidates(snap, bq_brand, bq_kw, bf), "pv": None}
+                if q.get("bstep") == "preview":
+                    batch["pv"] = batch_preview(snap, bsel, bf, batch["v"], batch["note"])
                 return self._send(200, app.render("corrections.html", pending=list(reversed(app.state.pending())),
                                                   overlay=snap.overlay, can_push=bool(app.settings.github_token) and not self._external(),
-                                                  hints=correction_hints(snap), pv=pv, edit_fields=EDIT_FIELDS))
+                                                  hints=correction_hints(snap), pv=pv, edit_fields=EDIT_FIELDS,
+                                                  cmeta=app.state.correction_meta(), batch=batch,
+                                                  rs=q.get("rs", ""), bt=q.get("bt", ""), bcount=q.get("bc", "")))
             m = re.fullmatch(r"/corrections/([\w.-]+\.csv)", path)
             if m:
                 p = next((p for p in app.state.pending() if p.get("csv") == m.group(1)), None)
@@ -2942,6 +3102,43 @@ def make_handler(app: App):
                 mark = form.get("mark", "")
                 app.state.set_rumor_review(s["id"], mark, {"title": s["title"], "src": signals.source_of(s)})
                 return self._redirect(back + ("&" if "?" in back else "?") + ("rv=ok" if mark in signals.REVIEW_LABEL else "rv=clear"))
+            if path == "/corrections/batch":
+                # I48：批次更正「確認套用」（一般表單）。重新驗證全部；有任何一台不行就整批不寫。只存 NAS，不送 GitHub。
+                form = parse_qs(self._body(65536).decode("utf-8", "replace"))
+                one = lambda k: (form.get(k) or [""])[0]
+                snap = app.snap
+                if one("act") != "confirm" or not snap:
+                    return self._redirect("/corrections?bt=cancel#batch")
+                bp = batch_preview(snap, form.get("bk", []), one("bf"), one("bv"), one("bn"))
+                if not bp["ok"]:
+                    errs = bp["errors"] + [f"{r['label']}：{r['error']}" for r in bp["rows"] if r["error"]]
+                    return self._send(400, app.render("msg.html", title="批次更正沒有存",
+                                                      msg="沒有寫入任何更正：" + "；".join(errs[:8])))
+                names = [store_correction(app.state, snap.records[r["key"]], r["text"], bp["note"], one("bu"))
+                         for r in bp["rows"]]
+                app.rebuild()
+                app.state.push_undo("pending_new", {n: "withdrawn" for n in names}, f"批次更正 {len(names)} 台")
+                return self._redirect(f"/corrections?bt=ok&bc={len(names)}#batch")
+            if path == "/corrections/restore":
+                # I49：更正紀錄「還原」：只在 NAS 的更正改成 restored（紀錄保留），欄位回到更正前的值。已送 GitHub 的不在這裡還原。
+                form = {k: v[0] for k, v in parse_qs(self._body(4096).decode("utf-8", "replace")).items()}
+                res = "none"
+                with app.state.lock:
+                    rows = app.state.pending()
+                    p = next((p for p in rows if p.get("csv") == form.get("csv", "")), None)
+                    if p is not None:
+                        st = p.get("status") or "nas"
+                        if st == "pushed":
+                            res = "pushed"
+                        elif st == "nas":
+                            p.update(status="restored", restored=now_utc().isoformat())
+                            app.state.save_pending(rows)
+                            res = "ok"
+                        else:
+                            res = "done"
+                if res == "ok":
+                    app.rebuild()
+                return self._redirect(f"/corrections?rs={res}#log")
             if self.headers.get("X-DI") != "1":
                 return self._json(403, {"ok": False, "error": "請從網頁操作"})
             data = json.loads(self._body(2_100_000 if path in ("/api/innovation/import", "/api/submit/import") else 65536) or b"{}")
@@ -3016,7 +3213,7 @@ def make_handler(app: App):
                     rows = app.state.pending()
                     prev = {}
                     for p in rows:
-                        if p.get("csv") == data.get("csv") and p.get("status") not in ("pushed", "withdrawn"):
+                        if p.get("csv") == data.get("csv") and p.get("status") not in ("pushed", "withdrawn", "restored"):
                             prev[p["csv"]] = p.get("status") or "nas"
                             p["status"] = "withdrawn"
                     app.state.save_pending(rows)
@@ -3044,17 +3241,12 @@ def make_handler(app: App):
                 imp = correction_impact(snap, rec, text)
                 return 200, {"ok": True, "preview": True, "stats": imp["stats"], "changes": imp["changes"],
                              "exclude": imp["exclude"], "message": "這只是預覽，還沒有送出；不送出就什麼都不會改"}
-            stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
-            name = f"web-{stamp}-{secrets.token_hex(2)}.csv"
-            label = f"{rec.spec.brand} {rec.spec.model}"
-            entry = {"csv": name, "key": rec.key, "label": label, "created": now_utc().isoformat(), "csv_text": text,
-                     "status": "nas", "note": str(data.get("note", ""))[:200]}
-            with app.state.lock:
-                rows = app.state.pending()
-                rows.append(entry)
-                app.state.save_pending(rows)
-                (app.state.root / "corrections" / name).write_text("\ufeff" + text, encoding="utf-8")
+            vals = data.get("values") if isinstance(data.get("values"), dict) else {}
+            raw_url = str(vals.get("source_url", "") or "").strip()
+            name = store_correction(app.state, rec, text, str(data.get("note", "")), raw_url)  # I47：網址存側檔
             msg = "已存在 NAS，這個網站馬上套用"
+            if raw_url and not correction_source_url(raw_url):
+                msg += "；來源網址不是 http:// 或 https:// 開頭，沒有存成連結"
             if data.get("push"):
                 code, res = self._push(name)
                 msg += "；" + (res.get("message") or res.get("error", ""))
