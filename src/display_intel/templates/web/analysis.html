@@ -6,26 +6,71 @@
 {% for p in sc.pts %}<a href="/model?k={{ p.k|urlencode }}"><circle class="pt {{ p.c }}" cx="{{ p.x }}" cy="{{ p.y }}" r="4"><title>{{ p.title }}</title></circle></a>{% endfor %}
 </svg>{% endmacro %}
 {% macro makers(mkc, id, cls) %}<svg class="chart{% if cls %} {{ cls }}{% endif %}" id="{{ id }}" width="{{ mkc.w }}" height="{{ mkc.h }}" viewBox="0 0 {{ mkc.w }} {{ mkc.h }}" role="img" aria-label="面板廠機型數，前 {{ mkc.bars|length }} 家">
-{% for b in mkc.bars %}<text class="ax" x="124" y="{{ b.ty1 }}" text-anchor="end">{{ b.ml }}<title>{{ b.mk }}</title></text>
+{% for b in mkc.bars %}{% if b.href %}<a href="{{ b.href }}">{% endif %}<text class="ax" x="124" y="{{ b.ty1 }}" text-anchor="end">{{ b.ml }}<title>{{ b.mk }}</title></text>
 <rect class="oled" x="130" y="{{ b.y }}" width="{{ b.wo }}" height="{{ mkc.bh }}"><title>{{ b.mk }} OLED {{ b.o }} 款</title></rect>
 <rect class="lcd" x="{{ b.xl }}" y="{{ b.y }}" width="{{ b.wl }}" height="{{ mkc.bh }}"><title>{{ b.mk }} LCD {{ b.l }} 款</title></rect>
-<text class="ax" x="{{ b.xt }}" y="{{ b.ty2 }}">{{ b.n }}（{{ b.pct }}）</text>{% endfor %}</svg>{% endmacro %}
+<text class="ax" x="{{ b.xt }}" y="{{ b.ty2 }}">{{ b.n }}（{{ b.pct }}）</text>{% if b.href %}</a>{% endif %}{% endfor %}</svg>{% endmacro %}
+{# Wave 7B（12／33／I41）：CIE 色域圖、通用橫條圖、點圖後的機型清單 #}
+{% macro bars(c, id, cls, label) %}<svg class="chart{% if cls %} {{ cls }}{% endif %}" id="{{ id }}" width="{{ c.w }}" height="{{ c.h }}" viewBox="0 0 {{ c.w }} {{ c.h }}" role="img" aria-label="{{ label }}，共 {{ c.total }} 款">
+{% for b in c.bars %}{% if b.href %}<a href="{{ b.href }}">{% elif b.did %}<a href="#drill-{{ b.did }}" class="drillink" data-drill="drill-{{ b.did }}">{% endif %}<text class="ax" x="{{ b.lx }}" y="{{ b.ty }}" text-anchor="end">{{ b.ml }}<title>{{ b.label }}</title></text>
+<rect class="bar7" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ c.bh }}"><title>{{ b.label }} {{ b.n }} 款（{{ b.pct }}），點一下看機型</title></rect>
+<text class="ax" x="{{ b.xt }}" y="{{ b.ty }}">{{ b.n }}（{{ b.pct }}）</text>{% if b.href or b.did %}</a>{% endif %}{% endfor %}</svg>{% endmacro %}
+{% macro drill(id, title, d) %}<details class="drill" id="{{ id }}"><summary>{{ title }}：{{ d.n }} 款</summary><ul class="drilllist">{% for e in d.list %}<li><a href="/model?k={{ e.k|urlencode }}">{{ e.name }}</a> <span class="muted">{{ e.t }}{% if e.sz %}・{{ "%g"|format(e.sz) }}"{% endif %}{% if e.p3 %}・DCI-P3 {{ "%g"|format(e.p3) }}%{% endif %}{% if e.hz %}・{{ "%g"|format(e.hz) }} Hz{% endif %}</span></li>{% endfor %}</ul>{% if d.more %}<p class="muted">另外 {{ d.more }} 款沒列出來。</p>{% endif %}</details>{% endmacro %}
+{% macro cie(c, id, cls) %}<svg class="chart{% if cls %} {{ cls }}{% endif %}" id="{{ id }}" width="{{ c.w }}" height="{{ c.h }}" viewBox="0 0 {{ c.w }} {{ c.h }}" role="img" aria-label="CIE 1931 色度圖，標出 sRGB、DCI-P3、Rec.2020">
+<line class="grid" x1="{{ c.x0 }}" x2="{{ c.x1 }}" y1="{{ c.y0 }}" y2="{{ c.y0 }}"/><line class="grid" x1="{{ c.x0 }}" x2="{{ c.x0 }}" y1="{{ c.y0 }}" y2="{{ c.y1 }}"/>
+{% for t in c.xt %}<text class="ax" x="{{ t.x }}" y="{{ c.y0|float + 16 }}" text-anchor="middle">{{ t.v }}</text>{% endfor %}
+{% for t in c.yt %}<text class="ax" x="{{ c.x0|float - 6 }}" y="{{ t.y }}" text-anchor="end" dominant-baseline="middle">{{ t.v }}</text>{% endfor %}
+<polygon class="locus" points="{{ c.locus }}"><title>光譜軌跡（人眼看得到的顏色範圍）</title></polygon>
+{% for t in c.tri %}<polygon class="gam {{ t.id }}" points="{{ t.pts }}"><title>{{ t.name }}</title></polygon><text class="ax gl {{ t.id }}" x="{{ t.lx }}" y="{{ t.ly }}" text-anchor="middle">{{ t.name }}</text>{% endfor %}
+<circle class="wp" cx="{{ c.wx }}" cy="{{ c.wy }}" r="3"><title>D65 白點</title></circle>
+<text class="ax" x="{{ c.x1 }}" y="{{ c.y0|float - 6 }}" text-anchor="end">x</text><text class="ax" x="{{ c.x0|float + 6 }}" y="{{ c.y1|float + 12 }}">y</text></svg>{% endmacro %}
+{% macro dashbtn(id) %}<p class="dashbar"><button type="button" class="small dashadd" data-dash="{{ id }}" aria-pressed="false">＋ 加到我的儀表板</button></p>{% endmacro %}
 {# DI-UI-11：圖表兩區是主要區塊，一律展開；其他區塊包成 details.ansec，HTML 預設展開（桌機）；手機（≤640px）由 app.js 載入時收合 #}
 <h1>分析</h1><p class="muted">全部由程式計算，不經 AI。口徑和週報一樣；樣本少的列看看就好（n 小於 20 灰字）。</p>
-<nav class="toc"><a href="#charts">圖表</a><a href="#period">自訂期間</a><a href="#custom">自選交叉</a><a href="#oled">OLED 滲透率</a><a href="#series">品牌各系列</a><a href="#wow">週對週</a><a href="#tech">技術提及率</a><a href="#qt">季度趨勢</a><a href="#price">價格帶</a><a href="#bm">品牌×面板廠</a>
+<nav class="toc"><a href="#mydash">我的儀表板</a><a href="#charts">圖表</a><a href="#cie">CIE 色域圖</a><a href="#dist">分布圖</a><a href="#period">自訂期間</a><a href="#custom">自選交叉</a><a href="#oled">OLED 滲透率</a><a href="#series">品牌各系列</a><a href="#wow">週對週</a><a href="#tech">技術提及率</a><a href="#qt">季度趨勢</a><a href="#price">價格帶</a><a href="#bm">品牌×面板廠</a>
 <a href="#cross">交叉分析</a><a href="#profile">綜合比較</a><a href="#median">尺寸×技術</a><a href="#rumor">傳聞追蹤</a><a href="#fill">規格最缺</a></nav>
 
+{# Wave 7B（I38／I39）：我的儀表板，只存在這台裝置（localStorage di-dash）；app.js 把下面的圖複製一份排在這裡 #}
+<section id="mydash" class="mydash" aria-labelledby="mydash-h"><h2 id="mydash-h">我的儀表板</h2>
+<p class="muted" id="mydash-empty">在下面任一張圖按「＋ 加到我的儀表板」，圖就會排在這裡，只存在這台裝置。手機用 ↑ ↓ 調順序；桌機可以直接拖曳。</p>
+<p class="dashguess" id="mydash-guess" hidden></p>
+<ol class="dashlist" id="mydash-list" aria-label="我的儀表板的圖"></ol></section>
+
+<figure class="dashable" data-dash="scatter" data-dash-name="亮度 × 色域">
 <h2 id="charts">亮度 × 色域（{{ sc.n }} 款）</h2>
 {% if sc.pts %}<div class="scroll">{{ scatter(sc, ch_w, ch_h, ch_pad, "ch-scatter", "dchart" if scm and scm.pts else "") }}{% if scm and scm.pts %}{{ scatter(scm, chm_w, chm_h, chm_pad, "ch-scatter-m", "mchart") }}{% endif %}</div><p class="chartdl"><button type="button" class="small svgdl" data-for="ch-scatter" data-name="brightness-gamut">下載 SVG</button></p><p class="muted"><span class="key oled"></span> OLED {{ sc.oled }} 款　<span class="key lcd"></span> LCD {{ sc.lcd }} 款。點一下看機型；手指或滑鼠停在點上看名稱。數值是文章寫的，不是實測。</p>
 {% if sc.note %}<p class="chartnote">{{ sc.note }}</p>{% endif %}
 <details class="charttable"><summary>看成表格（{{ sc.table|length }} 款，依 SDR 亮度排）</summary><div class="scroll"><table class="data"><tr><th>機型</th><th>技術</th><th>SDR nits</th><th>DCI-P3</th></tr>{% for r in sc.table %}<tr><td><a href="/model?k={{ r.k|urlencode }}">{{ r.name }}</a></td><td>{{ r.tech }}</td><td>{{ "%g"|format(r.sdr) }}</td><td>{{ "%g"|format(r.p3) }}%</td></tr>{% endfor %}</table></div></details>
 {% else %}<p class="muted">同時有 SDR 亮度和 DCI-P3 的機型不到 5 款。</p>{% endif %}
+{{ dashbtn("scatter") }}</figure>
 
+<figure class="dashable" data-dash="makers" data-dash-name="面板廠占比">
 <h2 id="makers">面板廠占比（已知面板廠 {{ mkc.total }} 款）</h2>
 {% if mkc.bars %}<div class="scroll">{{ makers(mkc, "ch-makers", "dchart" if mkcm and mkcm.bars else "") }}{% if mkcm and mkcm.bars %}{{ makers(mkcm, "ch-makers-m", "mchart") }}{% endif %}</div><p class="chartdl"><button type="button" class="small svgdl" data-for="ch-makers" data-name="panel-makers">下載 SVG</button></p>
-<p class="muted">只算文章或面板型號推得出面板廠的機型；不知道面板廠的不列。</p>
+<p class="muted">只算文章或面板型號推得出面板廠的機型；不知道面板廠的不列。點一條看這家面板廠的機型。</p>
 {% if mkc.note %}<p class="chartnote">{{ mkc.note }}</p>{% endif %}
 <details class="charttable"><summary>看成表格</summary><table class="data"><tr><th>面板廠</th><th>款數</th><th>占比</th><th>OLED</th><th>LCD</th></tr>{% for r in mkc.table %}<tr><td>{{ r.mk }}</td><td>{{ r.n }}</td><td>{{ r.pct }}</td><td>{{ r.o }}</td><td>{{ r.l }}</td></tr>{% endfor %}</table></details>{% endif %}
+{{ dashbtn("makers") }}</figure>
+
+{% set cc = w7.cie %}<figure class="dashable" data-dash="cie" data-dash-name="CIE 色域圖">
+<h2 id="cie">CIE 色域圖（{{ cc.n }} 款有 DCI-P3）</h2>
+<div class="ciewrap"><div class="scroll">{{ cie(cc, "ch-cie", "dchart") }}{{ cie(w7.ciem, "ch-cie-m", "mchart") }}</div>
+<ul class="ciegroups">{% for g in cc.groups %}<li><a href="#drill-cie-{{ g.id }}" class="drillink" data-drill="drill-cie-{{ g.id }}">{{ g.label }}</a> <b>{{ g.n }}</b> 款（{{ g.pct }}）</li>{% endfor %}</ul></div>
+<p class="chartdl"><button type="button" class="small svgdl" data-for="ch-cie" data-name="cie-gamut">下載 SVG</button></p>
+<p class="muted"><span class="key gam-srgb"></span> sRGB　<span class="key gam-p3"></span> DCI-P3　<span class="key gam-bt2020"></span> Rec.2020。機型只有文章寫的 DCI-P3 覆蓋率、沒有色座標，所以依覆蓋率分三組估計在哪個範圍，不是實測。點組別看機型。</p>
+{% if cc.note %}<p class="chartnote">{{ cc.note }}</p>{% endif %}
+{% for g in cc.groups %}{{ drill("drill-cie-" ~ g.id, g.label, g.drill) }}{% endfor %}
+{{ dashbtn("cie") }}</figure>
+
+<h2 id="dist">分布圖</h2>
+<p class="muted">點一條：面板技術、尺寸、品牌直接開查找頁（條件一樣，可再篩）；刷新率在下面列出機型。</p>
+{% for key, title, sub in [("tech", "面板技術分布", "有面板技術的"), ("size", "尺寸分布", "有尺寸的"), ("refresh", "刷新率分布", "有刷新率的"), ("brand", "品牌分布（前 10）", "有品牌的")] %}{% set c = w7[key] %}
+<figure class="dashable" data-dash="{{ key }}" data-dash-name="{{ title }}"><h3 id="dist-{{ key }}">{{ title }}（{{ sub }} {{ c.total }} 款）</h3>
+{% if c.bars %}<div class="scroll">{{ bars(c, "ch-" ~ key, "dchart", title) }}{{ bars(w7[key ~ "m"], "ch-" ~ key ~ "-m", "mchart", title) }}</div>
+<p class="chartdl"><button type="button" class="small svgdl" data-for="ch-{{ key }}" data-name="dist-{{ key }}">下載 SVG</button></p>
+{% if key == "refresh" %}{% for b in c.bars %}{{ drill("drill-" ~ b.did, b.label, b.drill) }}{% endfor %}{% endif %}
+{% else %}<p class="nodata">還沒有資料。</p>{% endif %}
+{{ dashbtn(key) }}</figure>{% endfor %}
 
 {# Wave 3B（I36／I37／157）：自訂期間、自選兩個分類、品牌各系列——依網址參數即時計算，三者共用同一個期間 #}
 {% set per = cu.per %}{% set st = cu.stats %}
@@ -58,6 +103,7 @@
 <tr class="shift"><td>整體</td><td>{{ t.base }}</td>{% for c in t.cols %}<td>{{ t.overall[c] }}%</td>{% endfor %}</tr></table></div>
 <p class="muted">每列加起來是 100%，括號是款數。</p>{% endif %}
 
+<figure class="dashable" data-dash="oled" data-dash-name="OLED 滲透率">
 <h2 id="oled">OLED 滲透率（季度）</h2>
 {% set ot = an.oled_trend %}{% if ot %}<p class="muted">和「季度趨勢」同一個口徑：各季有面板技術資料的新機中 OLED 的占比。某季沒有資料就留空，不當成 0%。</p>
 <svg class="chart" id="ch-oled" width="{{ 60 + ot.rows|length * 56 }}" height="180" viewBox="0 0 {{ 60 + ot.rows|length * 56 }} 180" role="img" aria-label="各季 OLED 占比">
@@ -66,6 +112,7 @@
 <text class="ax" x="{{ x + 16 }}" y="168" text-anchor="middle">{{ r.quarter }}</text>{% endfor %}</svg>
 <details class="charttable"><summary>看成表格</summary><table class="data" id="oledtable"><tr><th>季度</th><th>有面板技術</th><th>OLED</th><th>占比</th></tr>{% for r in ot.rows %}<tr{% if r.n < 20 %} class="dim"{% endif %}><td>{{ r.quarter }}</td><td>{{ r.n if r.n else "" }}</td><td>{{ r.oled if r.n else "" }}</td><td>{% if r.pct is not none %}{{ r.pct }}%{% else %}無資料{% endif %}</td></tr>{% endfor %}</table></details>
 {% else %}<p class="nodata">還沒有季度面板技術資料。</p>{% endif %}
+{{ dashbtn("oled") }}</figure>
 
 <h2 id="series">品牌各系列對照（{{ per.label }}）</h2>
 <form method="get" action="/analysis#series" class="filters" id="seriesform">

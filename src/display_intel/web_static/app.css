@@ -290,3 +290,38 @@ li.vpad{padding:0!important;margin:0!important;border:0!important;background:non
 @media (min-width:1024px){.notes-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
   .notes-drawer{top:0;right:0;bottom:0;width:420px}}
 @media print{.notes-fab,.notes-drawer,.note-cmt,.note-form .row,button.bm-art{display:none!important}}
+/* ── Wave 7B（12／33／I38／I39／I41）：CIE 色域圖、分布圖、我的儀表板 ── */
+figure.dashable,figure.dashcopy{margin:0 0 8px}
+svg.chart .locus{fill:none;stroke:var(--fg);stroke-width:1.5;stroke-opacity:.7}
+svg.chart .gam{fill-opacity:.08;stroke-width:1.6}
+svg.chart .gam.srgb{fill:#0ea5e9;stroke:#0ea5e9}svg.chart .gam.p3{fill:#7c3aed;stroke:#7c3aed}svg.chart .gam.bt2020{fill:#16a34a;stroke:#16a34a;stroke-dasharray:5 3}
+svg.chart .wp{fill:var(--fg)}svg.chart .bar7{fill:var(--accent)}
+svg.chart a:hover .bar7,svg.chart a:focus .bar7{fill-opacity:.75}svg.chart a{cursor:pointer}
+.key.gam-srgb{background:#0ea5e9}.key.gam-p3{background:#7c3aed}.key.gam-bt2020{background:#16a34a}
+.ciewrap{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.ciegroups{list-style:none;margin:8px 0;padding:0}.ciegroups li{margin:0 0 8px}
+details.drill{margin:4px 0}details.drill summary{cursor:pointer;color:var(--accent)}
+.drilllist{margin:4px 0 8px;padding-left:20px;columns:2;column-gap:24px}.drilllist li{break-inside:avoid;margin:0 0 3px}
+.dashbar{margin:2px 0 14px}
+.mydash{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:10px 0 18px;background:var(--card)}
+.mydash h2{margin-top:4px}
+.dashguess{margin:6px 0;font-weight:600}.dashguess button.small{margin-left:6px}
+.dashlist{list-style:none;margin:0;padding:0}
+.dashitem{border-top:1px solid var(--line);padding:6px 0}.dashitem:first-child{border-top:0}
+.dashctl{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}.dashctl b{flex:1 1 auto}
+.draghandle{cursor:grab;color:var(--muted);user-select:none;padding:0 4px}
+.dashitem.dragging{opacity:.5}.dashitem.dropto{box-shadow:inset 0 3px 0 var(--accent)}
+.dashcopy h2,.dashcopy h3{font-size:1rem;margin:2px 0}
+/* 桌機：拖曳把手看得到，↑ ↓ 保留給鍵盤，但做小一點 */
+@media (min-width:641px){.dashctl .dashup,.dashctl .dashdn{padding:2px 8px}.dashitem[draggable=true]{cursor:default}}
+/* 手機：沒有拖曳，把手藏起來，↑ ↓ 和移除做成 44px 好按的大小；圖改用手機版那一張 */
+@media (max-width:640px){
+  .draghandle{display:none}
+  .dashctl button.small{min-width:44px;min-height:44px}
+  .ciewrap{display:block}.ciegroups li{min-height:44px;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+  .ciegroups a,details.drill summary{min-height:44px;display:inline-flex;align-items:center}
+  .drilllist{columns:1}.drilllist li{margin:0 0 8px}
+  .mydash{padding:6px 8px}
+  svg.chart.mchart .bar7+text{font-size:14px}
+}
+@media print{.dashbar,.dashctl button,.dashguess{display:none!important}}
