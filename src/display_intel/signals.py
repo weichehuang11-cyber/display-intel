@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from urllib.parse import quote
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import archive, derive, report
 from .archive import TZ
@@ -173,3 +173,87 @@ def query(items: list[dict], q: dict) -> dict:
 
 def recent_count(items: list[dict], days: int = 7) -> int:
     return sum(1 for s in items if s["age"] <= days)
+
+
+# ---------------------------------------------------------------- Batch 2B：週報對答案（傳聞人工標記）
+# 閉環：資料 → 猜（D 傳聞）→ 對答案（人工標「已證實／已推翻」）→ 調參數（本批不做，只提示）。
+# 標記存在 NAS 狀態目錄 rumor_review.json（以訊號 id 為鍵），不改 events、原始資料與資料庫。
+REVIEW_LABEL = {"confirmed": "已證實", "refuted": "已推翻"}
+RUMOR_DUE_DAYS = 30  # I56：資料沒有到期日欄位，一律用「傳聞蒐集日期 + 30 天」當到期日
+SOURCE_MIN_SAMPLE = 5  # I53：已標記少於 5 則的來源，比率旁註明「樣本少」
+NO_SOURCE = "（未註明來源）"
+
+
+def is_rumor(s: dict) -> bool:
+    return s.get("conf") == "D"
+
+
+def source_of(s: dict) -> str:
+    """I53 來源：訊號的來源名稱（src），沒有就用供應商，都沒有歸到「未註明來源」。"""
+    return (s.get("src") or "").strip() or (s.get("supplier") or "").strip() or NO_SOURCE
+
+
+def clean_reviews(raw) -> dict:
+    """rumor_review.json 讀進來的內容只留格式正確的：{訊號 id 字串: {"mark": confirmed|refuted, "at": ...}}。"""
+    out = {}
+    for k, v in (raw or {}).items() if isinstance(raw, dict) else []:
+        if isinstance(v, dict) and v.get("mark") in REVIEW_LABEL and str(k).isdigit():
+            out[str(k)] = v
+    return out
+
+
+def due_date(s: dict, days: int = RUMOR_DUE_DAYS) -> str:
+    try:
+        d = datetime.strptime(s["date"], "%Y-%m-%d")
+    except (KeyError, ValueError):
+        return ""
+    return (d + timedelta(days=days)).strftime("%Y-%m-%d")
+
+
+def overdue(items: list[dict], reviews: dict, days: int = RUMOR_DUE_DAYS) -> list[dict]:
+    """I56：到期（蒐集後超過 days 天）仍未標記的傳聞，最久的在前。已證實、已推翻的不列。"""
+    out = [dict(s, due=due_date(s, days), over=int(s["age"] - days)) for s in items
+           if is_rumor(s) and s["age"] > days and str(s["id"]) not in reviews]
+    return sorted(out, key=lambda s: -s["age"])
+
+
+def source_errors(items: list[dict], reviews: dict) -> dict:
+    """I53：依人工標記統計各來源的錯誤率（已推翻 ÷ 已標記）。沒有標記的來源不算比率；整體沒有標記＝樣本不足。"""
+    by_id = {str(s["id"]): s for s in items}
+    rows: dict[str, dict] = {}
+    for sid, rv in reviews.items():
+        s = by_id.get(sid)
+        if s is None:  # 訊號已不在目前資料（例如被排除），不計
+            continue
+        r = rows.setdefault(source_of(s), {"src": source_of(s), "marked": 0, "refuted": 0, "confirmed": 0})
+        r["marked"] += 1
+        r["refuted" if rv["mark"] == "refuted" else "confirmed"] += 1
+    unmarked: dict[str, int] = {}
+    for s in items:
+        if is_rumor(s) and str(s["id"]) not in reviews:
+            unmarked[source_of(s)] = unmarked.get(source_of(s), 0) + 1
+    out = []
+    for r in rows.values():
+        r["rate"] = r["refuted"] / r["marked"]
+        r["rate_txt"] = f"{r['rate'] * 100:.0f}%"
+        r["small"] = r["marked"] < SOURCE_MIN_SAMPLE
+        r["unmarked"] = unmarked.get(r["src"], 0)
+        out.append(r)
+    out.sort(key=lambda r: (-r["rate"], -r["marked"], r["src"].lower()))
+    pending = sorted(({"src": k, "unmarked": n} for k, n in unmarked.items() if k not in rows),
+                     key=lambda r: (-r["unmarked"], r["src"].lower()))
+    total = sum(r["marked"] for r in out)
+    return {"rows": out, "no_mark": pending, "total": total, "enough": total > 0,
+            "note": "" if total else "樣本不足：還沒有任何傳聞被標記「已證實」或「已推翻」，不計算錯誤率。"}
+
+
+def review_view(items: list[dict], reviews: dict, days: int = RUMOR_DUE_DAYS) -> dict:
+    """/signals 對答案區塊：傳聞數、已標記數、到期提醒、來源錯誤率。"""
+    reviews = clean_reviews(reviews)
+    rumors = [s for s in items if is_rumor(s)]
+    marked = [s for s in rumors if str(s["id"]) in reviews]
+    return {"rumors": len(rumors), "marked": len(marked),
+            "confirmed": sum(1 for s in marked if reviews[str(s["id"])]["mark"] == "confirmed"),
+            "refuted": sum(1 for s in marked if reviews[str(s["id"])]["mark"] == "refuted"),
+            "overdue": overdue(items, reviews, days), "sources": source_errors(items, reviews), "days": days,
+            "marks": {sid: dict(rv, label=REVIEW_LABEL[rv["mark"]]) for sid, rv in reviews.items()}}

@@ -12,4 +12,22 @@
 <button type="button" class="small withdraw">撤回</button>{% endif %}</td></tr>{% endfor %}</table></div>
 {% else %}<p>還沒有網頁更正。</p>{% endif %}
 <p class="muted">送到 GitHub 的更正要撤回：還沒合併就在 GitHub 關閉那個 PR 並刪除分支；已經合併就在 GitHub 刪掉那個 CSV 檔（已改的數值要再更正一次才會換回來）。</p>
+<section class="card" id="preview"><h2>更正預覽：會影響哪些統計</h2>
+<p class="muted">先看這筆更正會改到哪些頁面與統計，再決定要不要送出。預覽只在複本上試算，不存任何東西；不送出（或送出後撤回）統計就維持原樣。要真的更正，請到機型頁最下面「更正這個機型」。</p>
+<form method="get" action="/corrections#preview" class="filters"><label>機型 key <input name="pk" value="{{ pv.key if pv else '' }}" placeholder="品牌|機型…" aria-label="機型 key"></label>
+<label>欄位 <select name="pf">{% for h, f in edit_fields %}<option value="{{ f }}"{% if pv and pv.f == f %} selected{% endif %}>{{ h }}</option>{% endfor %}</select></label>
+<label>新值 <input name="pv" value="{{ pv.v if pv else '' }}" aria-label="新值"></label><button>預覽</button></form>
+{% if pv %}{% if pv.error %}<p class="err">{{ pv.error }}</p>{% else %}
+<p>預覽：<a href="/model?k={{ pv.key|urlencode }}">{{ pv.label }}</a>（尚未送出）</p>
+{% if pv.changes %}<ul>{% for c in pv.changes %}<li>{{ c.label }}：{{ c.old }} → {{ c.new }}</li>{% endfor %}</ul>{% endif %}
+{% if pv.stats %}<p><b>受影響的統計</b></p><ul id="impact">{% for x in pv.stats %}<li>{{ x }}</li>{% endfor %}</ul>
+{% else %}<p id="impact-none">這筆更正不會改變任何數值（只會把出處記成人工更正），沒有統計受影響。</p>{% endif %}
+<p><a href="/model?k={{ pv.key|urlencode }}">確認無誤，到機型頁送出更正</a>・<a href="/corrections">取消預覽</a></p>{% endif %}{% endif %}</section>
+<section class="card" id="hints"><h2>更正過的規則：類似機型提示</h2>
+<p class="muted">從已套用的更正（repo 更正檔與 NAS 網頁更正）找出「某機型某欄位被更正」，提示同品牌、同系列或同面板料號、而且這個欄位原值相同或相近（數值差 5% 內）的其他機型也檢查一下。只是提示，不會自動套用；要改請自己預覽、到機型頁送出。</p>
+{% if hints %}<div class="scroll"><table class="data"><tr><th>建議檢查</th><th>欄位</th><th>目前值</th><th>參考更正</th><th>相似依據</th><th></th></tr>
+{% for h in hints %}<tr class="hint"><td><a href="/model?k={{ h.key|urlencode }}">{{ h.label }}</a></td><td>{{ h.flabel }}</td><td>{{ h.cur_txt }}</td>
+<td><a href="/model?k={{ h.from_key|urlencode }}">{{ h.from_label }}</a>：{{ h.old_txt }} → {{ h.new_txt }}</td><td>{{ h.why|join("、") }}</td>
+<td>{% if h.edit %}<a href="/corrections?pk={{ h.key|urlencode }}&amp;pf={{ h.edit|urlencode }}&amp;pv={{ h.pv|urlencode }}#preview">預覽影響</a>{% endif %}</td></tr>{% endfor %}</table></div>
+{% else %}<p>目前沒有類似機型提示。</p>{% endif %}</section>
 <p id="cmsg" class="muted" role="status"></p>{% endblock %}

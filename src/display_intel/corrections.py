@@ -348,3 +348,111 @@ def unmatched(records: list[PanelRecord], cfg: dict) -> tuple[list[str], list[st
         if not any(matches(c, r) for r in records):
             miss.append(_label(c))
     return miss, errs
+
+
+# ---------------------------------------------------------------- Batch 2B：更正預覽（I50）與類似機型提示（I97）
+# 兩者都只「算」不「寫」：不動資料庫、不寫更正檔，也不改傳進來的紀錄。
+
+def simulate(rec: PanelRecord, item: dict) -> tuple[PanelRecord, dict, list[str]]:
+    """I50：在紀錄的複本上試套一筆更正（和 apply 同樣的寫值規則），回傳（套用後的複本, 變動 {欄位: [原值, 新值]}, 錯誤）。"""
+    from .verify import _derived
+    values, errors = validate(item)
+    after = rec.model_copy(deep=True)
+    if item.get("exclude"):
+        return after, {}, errors
+    data = after.spec.model_dump()
+    changes = {}
+    for f, v in values.items():
+        if data.get(f) != v:
+            changes[f] = [data.get(f), v]
+            data[f] = v
+    if changes:
+        after.spec = PanelSpec(**data)
+        after = _derived(after)
+    return after, changes, errors
+
+
+SIMILAR_NUM_PCT = 0.05  # I97：數值欄位原值差 5% 以內算「相近」
+
+
+def _series(model: str) -> str:
+    """機型的系列：第一個字（Zenbook 14 → zenbook）。太短（≤2 字）不算系列。"""
+    import re
+    w = re.split(r"[\s\-_]+", str(model or "").strip().lower())
+    return w[0] if w and len(w[0]) > 2 else ""
+
+
+def _close(cur, old) -> str:
+    """I97：候選機型目前的值和被更正前的原值比 → 「相同」「相近（差 x%）」或空字串。"""
+    if cur is None or old is None:
+        return ""
+    if _same(cur, old):
+        return "相同"
+    a, b = _num(cur), _num(old)
+    if a is not None and b is not None and not isinstance(cur, bool) and b and abs(a - b) / abs(b) <= SIMILAR_NUM_PCT:
+        return f"相近（差 {abs(a - b) / abs(b) * 100:.1f}%）"
+    return ""
+
+
+def rule_hints(rules: list[dict], records: list[PanelRecord], limit: int = 50) -> list[dict]:
+    """I97：已更正過的規則（某機型某欄位 原值 → 新值）→ 提示其他類似機型也檢查同一欄位。只提示、不套用。
+
+    rules：[{"key", "field", "old", "new", "old_known"}]。候選機型要：不是 E、不是同品牌同機型、這個欄位不是人工更正過、
+    目前值不等於新值；而且（同品牌 或 同面板料號），並符合下列之一：
+    - 這個欄位目前值和原值相同或相近（數值差 5% 內）；
+    - 原值不明時，要同面板料號或同系列才提示。
+    """
+    by_key = {r.key: r for r in records}
+    out, seen = [], set()
+    for rule in rules:
+        src = by_key.get(rule.get("key", ""))
+        f = rule.get("field", "")
+        if src is None or f not in PanelSpec.model_fields or f in IDENTITY:
+            continue
+        ss = src.spec
+        sb, sm, spm = (ss.brand or "").strip().lower(), (ss.model or "").strip().lower(), (ss.panel_model or "").strip().lower()
+        ser = _series(ss.model)
+        for c in records:
+            if c.key == src.key or c.confidence == Confidence.E:
+                continue
+            cs = c.spec
+            cb, cm = (cs.brand or "").strip().lower(), (cs.model or "").strip().lower()
+            if (cb, cm) == (sb, sm):
+                continue
+            fs = c.field_sources.get(f)
+            if fs is not None and fs.kind == "manual":
+                continue  # 這款這個欄位已經人工確認過
+            cur = getattr(cs, f, None)
+            if _same(cur, rule.get("new")):
+                continue  # 已經是更正後的值
+            why = []
+            same_brand = bool(cb) and cb == sb
+            same_pm = bool(spm) and spm == (cs.panel_model or "").strip().lower()
+            same_series = same_brand and bool(ser) and ser == _series(cs.model)
+            if not (same_brand or same_pm):
+                continue
+            if same_brand:
+                why.append("同品牌")
+            if same_series:
+                why.append(f"同系列（{ser}）")
+            if same_pm:
+                why.append(f"同面板料號（{cs.panel_model}）")
+            if rule.get("old_known", True):
+                close = _close(cur, rule.get("old"))
+                if not close:
+                    continue
+                why.append(f"同欄位原值{close}")
+            elif not (same_pm or same_series):
+                continue
+            else:
+                why.append("原值不明（只依料號／系列）")
+            k = (c.key, f)
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append({"key": c.key, "label": f"{cs.brand or ''} {cs.model or ''}".strip(), "field": f, "cur": cur,
+                        "from_key": src.key, "from_label": f"{ss.brand or ''} {ss.model or ''}".strip(),
+                        "old": rule.get("old"), "new": rule.get("new"), "old_known": rule.get("old_known", True),
+                        "why": why, "score": (0 if same_pm else 1) + (0 if same_series else 1)})
+    out.sort(key=lambda h: (h["score"], h["label"].lower(), h["field"]))
+    return out[:limit]

@@ -293,6 +293,31 @@ class State:
         with self.lock:
             _write_json(self.pending_path, rows)
 
+    # 傳聞對答案（Batch 2B I55）---------------------------------------
+    # 以訊號 id（events.id）為鍵：{"mark": confirmed|refuted, "at": 標記時間, "title": 當時標題, "src": 當時來源}。
+    # 只記人工判斷，不改 events 與原始資料；title／src 只是方便日後對照的快照。
+    @property
+    def rumor_review_path(self) -> Path:
+        return self.root / "rumor_review.json"
+
+    def rumor_reviews(self) -> dict:
+        with self.lock:
+            return signals.clean_reviews(_read_json(self.rumor_review_path, {}))
+
+    def set_rumor_review(self, sid: int, mark: str, meta: dict | None = None) -> dict:
+        """mark：confirmed／refuted；其他值（clear）＝取消標記。回傳原本的紀錄（沒有是 None）。"""
+        with self.lock:
+            r = self.rumor_reviews()
+            k = str(int(sid))
+            prev = r.get(k)
+            if mark in signals.REVIEW_LABEL:
+                r[k] = {"mark": mark, "at": now_utc().isoformat(),
+                        **{x: str((meta or {}).get(x, ""))[:160] for x in ("title", "src")}}
+            else:
+                r.pop(k, None)
+            _write_json(self.rumor_review_path, r)
+            return prev
+
     # 同步 -------------------------------------------------------------
     def sync_info(self) -> dict:
         return _read_json(self.root / "sync.json", {})
@@ -1649,6 +1674,117 @@ def correction_csv(rec: PanelRecord, values: dict, exclude: bool, note: str) -> 
     return text, errors
 
 
+# ---------------------------------------------------------------- Batch 2B：更正預覽（I50）與類似機型提示（I97）
+
+
+def _rank_value(rec: PanelRecord, metric: str):
+    """和 rank_rows 一樣的取值方式（排行榜用的數值）。"""
+    if metric == "ppi":
+        v = rec.ppi
+    elif metric == "usd":
+        v = _price_usd(rec)
+    elif metric == "contrast":
+        v = contrast_ratio(rec.spec.contrast)
+    else:
+        v = getattr(rec.spec, metric, None)
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+
+
+ROW_STAT = {"sz": "尺寸", "t": "面板技術", "r": "解析度", "hz": "刷新率", "sdr": "SDR 亮度", "p3": "DCI-P3", "mk": "面板廠",
+            "pm": "面板型號", "tc": "觸控", "usd": "美元價格", "done": "資料完整度"}
+SIMILAR_INPUTS = {"sz", "t", "rw", "hz", "sdr", "p3"}
+
+
+def correction_impact(snap: "Snapshot", rec: PanelRecord, text: str) -> dict:
+    """I50：這筆更正（CSV 文字）送出後會影響哪些統計。只在紀錄複本上試算，不寫任何東西。
+
+    判斷：在複本上套用 → 比較套用前後的欄位、查找列（model_row）、排行榜數值、相似機型的輸入；有變的才列。
+    排除（不列入報告）＝整款從查找、排行、比較、分析、週報拿掉。數值都沒變時，只有出處改成人工更正。"""
+    items, errs = corrections.parse_rows(list(csv.reader(io.StringIO(text))), "預覽")
+    stats, changes = [], {}
+    for it in items:
+        if it.get("exclude"):
+            return {"exclude": True, "changes": [], "errors": errs,
+                    "stats": ["查找 /search：這款不再列出", "排行榜 /rank：這款移出所有排行", "並排比較 /compare：這款不能再加入",
+                              "分析 /analysis：這款不再計入季度趨勢、交叉分析等統計", "市場訊號 /signals：這款的機型訊號不再列出",
+                              "週報：這款不再列入", "機型頁：可信度改為待確認（E）"]}
+        after, ch, e = corrections.simulate(rec, it)
+        errs += e
+        changes.update(ch)
+        if not ch:
+            continue
+        for f in ch:
+            stats.append(f"機型頁 /model：「{report.FIELD_LABELS.get(f, f)}」欄位（出處改為人工更正）")
+        stats.append("機型頁 /model：規格時間軸新增一筆「人工更正」")
+        stats.append("市場訊號 /signals：新增一則「規格更新」訊號")
+        stats.append("週報：「規格更新」會列出這筆人工更正")
+        b, a = model_row(rec), model_row(after)
+        cols = [lab for k, lab in ROW_STAT.items() if b.get(k) != a.get(k)]
+        if cols or b.get("x") != a.get("x"):
+            stats.append("查找 /search：" + ("、".join(cols) if cols else "全文搜尋") + (" 篩選與欄位" if cols else ""))
+        if rec.confidence != Confidence.E:
+            ranks = [m[1] for m in RANK_METRICS if _rank_value(rec, m[0]) != _rank_value(after, m[0])]
+            if ranks:
+                stats.append("排行榜 /rank：" + "、".join(ranks) + ("（D 傳聞只在勾選含傳聞時出現）"
+                                                                   if rec.confidence == Confidence.D else ""))
+        stats.append("並排比較 /compare：" + "、".join(report.FIELD_LABELS.get(f, f) for f in ch) + " 列")
+        if any(b.get(k) != a.get(k) for k in SIMILAR_INPUTS):
+            stats.append("機型頁 /model：相似機型（其他機型頁的相似推薦也可能變）")
+        if b.get("usd") != a.get("usd"):
+            stats.append("機型頁 /model：同價位機型")
+        if cols:
+            stats.append("分析 /analysis：用到" + "、".join(cols) + "的統計（季度趨勢、品牌 × 面板廠、交叉分析等）")
+    return {"exclude": False, "errors": errs, "stats": list(dict.fromkeys(stats)),
+            "changes": [{"f": f, "label": report.FIELD_LABELS.get(f, f), "old": report._fmt(o) or "—",
+                         "new": report._fmt(n) or "—"} for f, (o, n) in changes.items()]}
+
+
+def preview_csv(rec: PanelRecord, field_: str, value: str) -> tuple[str, list[str]]:
+    """/corrections 預覽表單：一個欄位、一個值 → 和機型頁一樣的更正 CSV（只拿來試算，不存）。"""
+    if field_ not in {f for _, f in EDIT_FIELDS}:
+        return "", ["沒有這個欄位"]
+    return correction_csv(rec, {field_: value}, False, "預覽（未送出）")
+
+
+def manual_rules(snap: "Snapshot") -> list[dict]:
+    """I97：既有更正（repo 更正檔與 NAS 網頁更正，都已在快照套用）→ 規則「某機型某欄位 原值 → 新值」。
+    原值取自規格時間軸的人工更正事件；沒有事件（例如早就套用過）時原值不明。"""
+    rules, have = [], set()
+    for key, evs in (snap.events or {}).items():
+        for e in evs:
+            if e.get("tag") != "人工更正":
+                continue
+            for f, (o, n) in (e.get("raw") or {}).items():
+                rules.append({"key": key, "field": f, "old": o, "new": n, "old_known": True})
+                have.add((key, f))
+    for key, rec in snap.records.items():
+        for f, fs in rec.field_sources.items():
+            if fs.kind == "manual" and (key, f) not in have and f in corrections.PanelSpec.model_fields:
+                rules.append({"key": key, "field": f, "old": None, "new": getattr(rec.spec, f, None), "old_known": False})
+                have.add((key, f))
+    return rules
+
+
+def correction_hints(snap: "Snapshot") -> list[dict]:
+    out = []
+    for h in corrections.rule_hints(manual_rules(snap), list(snap.records.values())):
+        h = dict(h, flabel=report.FIELD_LABELS.get(h["field"], h["field"]), cur_txt=report._fmt(h["cur"]) or "—",
+                 old_txt=report._fmt(h["old"]) or "—" if h["old_known"] else "不明", new_txt=report._fmt(h["new"]) or "—")
+        edit = next((f for _, f in EDIT_FIELDS if f == h["field"]), None)
+        if h["field"] in ("res_w", "res_h"):
+            edit = "res"
+        h["edit"] = edit or ""
+        if edit == "res":
+            r = snap.records.get(h["from_key"])
+            h["pv"] = f"{r.spec.res_w}x{r.spec.res_h}" if r and r.spec.res_w and r.spec.res_h else ""
+        elif edit == "touch":
+            h["pv"] = "是" if h["new"] is True else ("否" if h["new"] is False else "")
+        else:
+            h["pv"] = "" if h["new"] is None else str(_num(h["new"]))
+        out.append(h)
+    return out
+
+
 GITHUB_API = "https://api.github.com"
 PR_BRANCH_PREFIX = "corrections/web-"
 _CSV_NAME = re.compile(r"web-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\.csv")
@@ -2080,9 +2216,14 @@ def make_handler(app: App):
                                                                     key=lambda s: (s["conf"] > "B", -s["id"]))[:5]))
             if path == "/signals":
                 r = signals.query(snap.market, q)
+                back = "/signals" + (("?" + urlsplit(self.path).query) if urlsplit(self.path).query else "")
                 return self._send(200, app.render("signals.html", r=r, shown=r["items"][:300], cats=signals.CATS,
                                                   tags=signals.TAGS, tag_label=signals.TAG_LABEL,
-                                                  conf_label=signals.CONF_LABEL, cat_tag=signals.CAT_TAG))
+                                                  conf_label=signals.CONF_LABEL, cat_tag=signals.CAT_TAG,
+                                                  rv=signals.review_view(snap.market, app.state.rumor_reviews()),
+                                                  review_label=signals.REVIEW_LABEL, back=back[:600],
+                                                  rv_msg={"ok": "已記下標記", "clear": "已取消標記",
+                                                          "bad": "只能標記目前列出的 D 傳聞"}.get(q.get("rv", ""), "")))
             if path == "/strategy":
                 trade = strategy.load_tradeoff(app.settings.repo_dir / "config" / "tradeoff.yaml")
                 return self._send(200, app.render("strategy.html", st=strategy.build(snap.market, trade)))
@@ -2193,8 +2334,19 @@ def make_handler(app: App):
                 return self._send(200, app.render("unseen.html", un=unseen(snap, app.state.seen(), app.state.watches()),
                                                   baseline=tw(app.state.seen().get("baseline"), "%Y-%m-%d")))
             if path == "/corrections":
+                pv = None
+                pk, pf, pval = q.get("pk", ""), q.get("pf", ""), q.get("pv", "")
+                if pk:
+                    rec = snap.records.get(pk)
+                    if not rec:
+                        pv = {"error": "找不到這個機型", "key": pk}
+                    else:
+                        text, errs = preview_csv(rec, pf, pval)
+                        pv = ({"error": "；".join(errs), "key": pk} if errs else correction_impact(snap, rec, text))
+                        pv.update(key=pk, label=f"{rec.spec.brand} {rec.spec.model}", f=pf, v=pval)
                 return self._send(200, app.render("corrections.html", pending=list(reversed(app.state.pending())),
-                                                  overlay=snap.overlay, can_push=bool(app.settings.github_token) and not self._external()))
+                                                  overlay=snap.overlay, can_push=bool(app.settings.github_token) and not self._external(),
+                                                  hints=correction_hints(snap), pv=pv, edit_fields=EDIT_FIELDS))
             m = re.fullmatch(r"/corrections/([\w.-]+\.csv)", path)
             if m:
                 p = next((p for p in app.state.pending() if p.get("csv") == m.group(1)), None)
@@ -2250,6 +2402,18 @@ def make_handler(app: App):
                 return self._redirect("/", {"Set-Cookie": app.auth.cookie(token, (EXT_SESSION_DAYS if ext else SESSION_DAYS) * 86400)})
             if not self._authed():
                 return self._json(401, {"ok": False, "error": "請重新登入"})
+            if path == "/signals/review":
+                # I55：/signals 上的「已證實／已推翻」按鈕（一般表單，不靠 app.js）。來源檢查、登入照其他動作。
+                form = {k: v[0] for k, v in parse_qs(self._body(4096).decode("utf-8", "replace")).items()}
+                back = form.get("back", "/signals")
+                back = back if back.startswith("/signals") and "\n" not in back and "\r" not in back else "/signals"
+                sid = form.get("id", "")
+                s = next((x for x in (app.snap.market if app.snap else []) if str(x["id"]) == sid and signals.is_rumor(x)), None)
+                if s is None:
+                    return self._redirect(back + ("&" if "?" in back else "?") + "rv=bad")
+                mark = form.get("mark", "")
+                app.state.set_rumor_review(s["id"], mark, {"title": s["title"], "src": signals.source_of(s)})
+                return self._redirect(back + ("&" if "?" in back else "?") + ("rv=ok" if mark in signals.REVIEW_LABEL else "rv=clear"))
             if self.headers.get("X-DI") != "1":
                 return self._json(403, {"ok": False, "error": "請從網頁操作"})
             data = json.loads(self._body(2_100_000 if path in ("/api/innovation/import", "/api/submit/import") else 65536) or b"{}")
@@ -2347,6 +2511,11 @@ def make_handler(app: App):
             text, errors = correction_csv(rec, data.get("values") or {}, bool(data.get("exclude")), str(data.get("note", "")))
             if errors:
                 return 400, {"ok": False, "error": "；".join(errors)}
+            if data.get("preview"):
+                # I50：只試算影響哪些統計，不存 CSV、不寫 pending、不重建快照
+                imp = correction_impact(snap, rec, text)
+                return 200, {"ok": True, "preview": True, "stats": imp["stats"], "changes": imp["changes"],
+                             "exclude": imp["exclude"], "message": "這只是預覽，還沒有送出；不送出就什麼都不會改"}
             stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
             name = f"web-{stamp}-{secrets.token_hex(2)}.csv"
             label = f"{rec.spec.brand} {rec.spec.model}"
