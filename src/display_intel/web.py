@@ -466,6 +466,11 @@ RES_ALIASES = {
 }
 
 
+# DI-UI-03/04：這些叫法在查找頁與 Ctrl+K 要「整個詞」才算中（HD 不中 FHD／QHD、2K 不中 2.2K）；
+# 小寫、多字的（full hd）在比對前把空白拿掉。數字寫法（2560x1600）不在這裡，照舊子字串比對。
+RES_WORDS = sorted({a.lower() for v in RES_ALIASES.values() for a in v})
+
+
 def res_aliases(w, h) -> list[str]:
     """I32：解析度 → 常見叫法；也放「2560x1600」（x）與「2560*1600」，打哪種都找得到。"""
     try:
@@ -1022,33 +1027,38 @@ def field_timeline(events: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------- 分析頁圖表（SVG，伺服器算座標）
 
 CH_W, CH_H, CH_PAD = 640, 320, 44
+# DI-UI-01/02：手機另畫一張（寬 360、刻度減半、座標字 14px），390 寬手機上座標字實際約 14px，不是 640 縮小後的 6px
+CHM_W, CHM_H, CHM_PAD = 360, 280, 44
 
 
 def _is_oled(t: str) -> bool:
     return "OLED" in (t or "").upper()
 
 
-def chart_scatter(rows: list[dict]) -> dict:
-    """SDR 亮度 × DCI-P3 散佈圖：每款一點，OLED／LCD 分色；只畫兩個值都有、而且在合理範圍內的。"""
+def chart_scatter(rows: list[dict], w: int = CH_W, h: int = CH_H, pad: int = CH_PAD, sparse: bool = False) -> dict:
+    """SDR 亮度 × DCI-P3 散佈圖：每款一點，OLED／LCD 分色；只畫兩個值都有、而且在合理範圍內的。
+    sparse＝手機版：刻度減半（x 每 400／800、y 每 20）。"""
     pts = [r for r in rows if r.get("sdr") and r.get("p3") and 100 <= r["sdr"] <= 2000 and 30 <= r["p3"] <= 110]
     if len(pts) < 5:
         return {"n": len(pts), "pts": []}
     x0, x1 = 200, max(800, max(r["sdr"] for r in pts))
     y0, y1 = min(40, min(r["p3"] for r in pts)), 105
-    sx = lambda v: CH_PAD + (min(max(v, x0), x1) - x0) / (x1 - x0) * (CH_W - CH_PAD * 1.5)
-    sy = lambda v: CH_H - CH_PAD - (min(max(v, y0), y1) - y0) / (y1 - y0) * (CH_H - CH_PAD * 1.5)
+    sx = lambda v: pad + (min(max(v, x0), x1) - x0) / (x1 - x0) * (w - pad * 1.5)
+    sy = lambda v: h - pad - (min(max(v, y0), y1) - y0) / (y1 - y0) * (h - pad * 1.5)
     out = [{"x": f"{sx(r['sdr']):.1f}", "y": f"{sy(r['p3']):.1f}", "c": "oled" if _is_oled(r["t"]) else "lcd",
             "title": f"{r['b']} {r['m']}：SDR {r['sdr']:g} nits、DCI-P3 {r['p3']:g}%", "k": r["k"]} for r in pts]
-    xt = [{"v": v, "x": f"{sx(v):.1f}"} for v in range(x0, int(x1) + 1, 200 if x1 <= 1200 else 400)]
-    yt = [{"v": v, "y": f"{sy(v):.1f}"} for v in range(int(y0 // 10 * 10 + 10), 101, 10)]
+    k = 2 if sparse else 1
+    xt = [{"v": v, "x": f"{sx(v):.1f}"} for v in range(x0, int(x1) + 1, (200 if x1 <= 1200 else 400) * k)]
+    yt = [{"v": v, "y": f"{sy(v):.1f}"} for v in range(int(y0 // 10 * 10 + 10), 101, 10 * k)]
     return {"n": len(pts), "pts": out, "xt": xt, "yt": yt, "oled": sum(p["c"] == "oled" for p in out),
             "lcd": sum(p["c"] == "lcd" for p in out), "note": scatter_note(pts),
             "table": [{"k": r["k"], "name": f"{r['b']} {r['m']}".strip(), "tech": "OLED" if _is_oled(r["t"]) else "LCD",
                        "sdr": r["sdr"], "p3": r["p3"]} for r in sorted(pts, key=lambda r: (-r["sdr"], -r["p3"]))]}
 
 
-def chart_makers(rows: list[dict], top: int = 10) -> dict:
-    """面板廠占比：已知面板廠的機型數，前 top 家，OLED／LCD 疊在一條。"""
+def chart_makers(rows: list[dict], top: int = 10, w: int = CH_W, mobile: bool = False) -> dict:
+    """面板廠占比：已知面板廠的機型數，前 top 家，OLED／LCD 疊在一條。
+    mobile＝手機版：條比較粗、列距大、右邊留給 14px 的「款數（占比）」；面板廠名太長就截短（完整名在 title）。"""
     cnt: dict[str, list[int]] = {}
     for r in rows:
         if r.get("mk"):
@@ -1059,19 +1069,23 @@ def chart_makers(rows: list[dict], top: int = 10) -> dict:
     if not items:
         return {"bars": [], "total": 0}
     mx = max(sum(v) for _, v in items)
-    width = CH_W - 170
+    width = w - (210 if mobile else 170)
+    step, bh = (32, 20) if mobile else (26, 16)
     bars = []
     for i, (mk, (o, l)) in enumerate(items):
         wo, wl = o / mx * width, l / mx * width
-        bars.append({"mk": mk, "y": 8 + i * 26, "wo": f"{wo:.1f}", "wl": f"{wl:.1f}", "xl": f"{130 + wo:.1f}",
-                     "xt": f"{136 + wo + wl:.1f}", "n": o + l, "o": o, "l": l, "pct": f"{(o + l) / total:.0%}"})
+        y = 8 + i * step
+        bars.append({"mk": mk, "y": y, "wo": f"{wo:.1f}", "wl": f"{wl:.1f}", "xl": f"{130 + wo:.1f}",
+                     "xt": f"{136 + wo + wl:.1f}", "n": o + l, "o": o, "l": l, "pct": f"{(o + l) / total:.0%}",
+                     "ml": (mk[:13] + "…") if mobile and len(mk) > 14 else mk,
+                     "ty1": y + (15 if mobile else 11), "ty2": y + (15 if mobile else 12)})
     top3 = sum(b["n"] for b in bars[:3])
     lead = bars[0]
     oled_share = f"{lead['o'] / lead['n']:.0%}" if lead["n"] else "0%"
     note = (f"{lead['mk']} 最多（{lead['n']} 款，占 {lead['pct']}，其中 OLED {oled_share}）"
             + (f"；前 3 家合計占 {top3 / total:.0%}" if len(bars) >= 3 else "") + "。")
     rows_t = [{"mk": b["mk"], "n": b["n"], "o": b["o"], "l": b["l"], "pct": b["pct"]} for b in bars]
-    return {"bars": bars, "total": total, "h": 16 + len(bars) * 26, "note": note, "table": rows_t}
+    return {"bars": bars, "total": total, "h": 16 + len(bars) * step, "bh": bh, "w": w, "note": note, "table": rows_t}
 
 
 def _median(vals: list[float]):
@@ -1095,23 +1109,26 @@ def scatter_note(pts_rows: list[dict]) -> str:
 ISSUE_CHART_MAX = 26  # 每期新機數圖最多畫最近 26 期（半年）
 
 
-def chart_issue_counts(issues: list[dict], limit: int = ISSUE_CHART_MAX) -> dict:
-    """每期新機數圖（174）：最近 limit 期的新機款數，舊到新由左到右；附一句結論（I40）與表格（I35）。"""
+def chart_issue_counts(issues: list[dict], limit: int = ISSUE_CHART_MAX, w: int = CH_W, h: int = CH_H, pad: int = CH_PAD,
+                       labels: int = 4) -> dict:
+    """每期新機數圖（174）：最近 limit 期的新機款數，舊到新由左到右；附一句結論（I40）與表格（I35）。
+    labels＝日期刻度大約幾段；手機版傳 2（刻度減半）。"""
     rows = [{"date": i["date"], "n": int((i.get("counts") or {}).get("new", 0) or 0),
              "u": int((i.get("counts") or {}).get("updated", 0) or 0)} for i in issues[:limit]][::-1]
     if len(rows) < 2:
         return {"bars": [], "rows": rows, "note": ""}
     mx = max(max(r["n"] for r in rows), 1)
-    plot_h = CH_H - CH_PAD * 1.5
-    step = (CH_W - CH_PAD * 1.5) / len(rows)
+    plot_h = h - pad * 1.5
+    step = (w - pad * 1.5) / len(rows)
     bw = max(step * 0.7, 2)
     bars = []
     for i, r in enumerate(rows):
-        h = r["n"] / mx * plot_h
-        bars.append({"date": r["date"], "n": r["n"], "x": f"{CH_PAD + i * step + (step - bw) / 2:.1f}",
-                     "y": f"{CH_H - CH_PAD - h:.1f}", "w": f"{bw:.1f}", "h": f"{h:.1f}",
-                     "label": i == 0 or i == len(rows) - 1 or i % max(len(rows) // 4, 1) == 0,
-                     "lx": f"{CH_PAD + i * step + step / 2:.1f}"})
+        bh = r["n"] / mx * plot_h
+        gap = max(len(rows) // labels, 1)
+        bars.append({"date": r["date"], "n": r["n"], "x": f"{pad + i * step + (step - bw) / 2:.1f}",
+                     "y": f"{h - pad - bh:.1f}", "w": f"{bw:.1f}", "h": f"{bh:.1f}",
+                     "label": i == len(rows) - 1 or (i % gap == 0 and len(rows) - 1 - i >= gap / 2),
+                     "lx": f"{pad + i * step + step / 2:.1f}"})
     avg = sum(r["n"] for r in rows) / len(rows)
     last = rows[-1]
     best = max(rows, key=lambda r: r["n"])
@@ -1123,8 +1140,8 @@ def chart_issue_counts(issues: list[dict], limit: int = ISSUE_CHART_MAX) -> dict
         cmp = "接近"
     note = (f"最近一期（{last['date']}）新機 {last['n']} 款，{cmp}這 {len(rows)} 期平均 {avg:.1f} 款；"
             f"最多的是 {best['date']}（{best['n']} 款）。")
-    return {"bars": bars, "rows": rows[::-1], "note": note, "max": mx, "base_y": CH_H - CH_PAD,
-            "yt": [{"v": v, "y": f"{CH_H - CH_PAD - v / mx * plot_h:.1f}"} for v in sorted({0, mx // 2, mx})]}
+    return {"bars": bars, "rows": rows[::-1], "note": note, "max": mx, "base_y": h - pad,
+            "yt": [{"v": v, "y": f"{h - pad - v / mx * plot_h:.1f}"} for v in sorted({0, mx // 2, mx})]}
 
 
 # ---------------------------------------------------------------- 本期 3 個重點
@@ -1517,13 +1534,15 @@ def model_terms(rec: PanelRecord) -> list[tuple[str, str]]:
 
 
 def palette_items(snap: "Snapshot") -> dict:
-    """Ctrl+K 指令面板的清單：機型（key、名稱、短規格）與歷期週報日期。頁面清單寫在 app.js。"""
+    """Ctrl+K 指令面板的清單：機型（key、名稱、短規格、解析度叫法）與歷期週報日期。頁面清單寫在 app.js。
+    DI-UI-04：第 4 欄是解析度同義字（WQXGA、FHD…），rw 是要整個詞才算中的叫法（和查找頁同一份）。"""
     models = []
     for r in snap.rows:
         short = " ".join(x for x in [f'{r["sz"]:g}"' if r["sz"] else "", r["t"], r["r"], f'{r["hz"]:g}Hz' if r["hz"] else ""] if x)
-        models.append([r["k"], f'{r["b"]} {r["m"]}'.strip(), short])
+        m = re.match(r"\s*(\d{3,4})\D+(\d{3,4})", r.get("r") or "")
+        models.append([r["k"], f'{r["b"]} {r["m"]}'.strip(), short, " ".join(res_aliases(*m.groups())) if m else ""])
     models.sort(key=lambda m: m[1].lower())
-    return {"models": models, "issues": [i["date"] for i in snap.issues]}
+    return {"models": models, "issues": [i["date"] for i in snap.issues], "rw": RES_WORDS}
 
 
 # ---------------------------------------------------------------- 還沒看過的
@@ -2108,7 +2127,7 @@ def make_handler(app: App):
                 return self._send(200, app.render("howto.html", glossary=GLOSSARY, abbrev=ABBREV))
             if path == "/search":
                 return self._send(200, app.render("search.html", q=q.get("q", ""),
-                                                  data=_json_script(snap.rows)))
+                                                  data=_json_script(snap.rows), reswords=_json_script(RES_WORDS)))
             if path == "/model":
                 rec = snap.records.get(q.get("k", ""))
                 if not rec:
@@ -2141,6 +2160,8 @@ def make_handler(app: App):
             if path == "/issues":
                 return self._send(200, app.render("issues.html", issues=snap.issues, q=q.get("q", ""),
                                                   ic=chart_issue_counts(snap.issues), ch_w=CH_W, ch_h=CH_H, ch_pad=CH_PAD,
+                                                  icm=chart_issue_counts(snap.issues, w=CHM_W, h=CHM_H, pad=CHM_PAD, labels=2),
+                                                  chm_w=CHM_W, chm_h=CHM_H, chm_pad=CHM_PAD,
                                                   seen=app.state.seen()["items"], data=_json_script(snap.issue_search)))
             m = re.fullmatch(r"/issue/(\d{4}-\d{2}-\d{2})", path)
             if m:
@@ -2159,7 +2180,10 @@ def make_handler(app: App):
                                                   next=dates[i - 1] if i > 0 else ""))
             if path == "/analysis":
                 return self._send(200, app.render("analysis.html", an=snap.analysis, sc=chart_scatter(snap.rows),
-                                                  mkc=chart_makers(snap.rows), ch_w=CH_W, ch_h=CH_H, ch_pad=CH_PAD))
+                                                  mkc=chart_makers(snap.rows), ch_w=CH_W, ch_h=CH_H, ch_pad=CH_PAD,
+                                                  scm=chart_scatter(snap.rows, CHM_W, CHM_H, CHM_PAD, sparse=True),
+                                                  mkcm=chart_makers(snap.rows, w=CHM_W, mobile=True),
+                                                  chm_w=CHM_W, chm_h=CHM_H, chm_pad=CHM_PAD))
             if path == "/analysis/cross":
                 t = next((t for t in snap.analysis.get("cross_tables") or [] if t["title"] == q.get("t")), None)
                 if not t:

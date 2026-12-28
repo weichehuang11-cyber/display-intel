@@ -5,10 +5,18 @@
 {% if cmp.recs %}<p>目前選了：<a href="/model?k={{ cmp.recs[0].key|urlencode }}">{{ cmp.recs[0].spec.brand }} {{ cmp.recs[0].spec.model }}</a></p>{% endif %}
 {% else %}
 <p class="muted"><label><input type="checkbox" id="cmpdiff"> 只看不一樣的欄位</label>・<b class="best">綠底粗體</b>是這幾款裡最好的數值・<button type="button" class="small" id="cmpclear">清除選擇</button></p>
-<div class="scroll"><table class="data compare" id="cmptable"><thead><tr><th>欄位</th>{% for r in cmp.recs %}<th><a href="/model?k={{ r.key|urlencode }}">{{ r.spec.brand }} {{ r.spec.model }}</a>
+<div class="scroll dcmp"><table class="data compare" id="cmptable"><thead><tr><th>欄位</th>{% for r in cmp.recs %}<th><a href="/model?k={{ r.key|urlencode }}">{{ r.spec.brand }} {{ r.spec.model }}</a>
 <button type="button" class="small cmpdel" data-k="{{ r.key }}" aria-label="從比較移除 {{ r.spec.brand }} {{ r.spec.model }}">移除</button></th>{% endfor %}</tr></thead><tbody>
 {% for row in cmp.rows %}<tr{% if row.diff %} class="diff"{% else %} class="same"{% endif %}><td>{{ row.label }}</td>{% for v in row.vals %}<td{% if loop.index0 in row.best %} class="best"{% endif %}>{{ v }}</td>{% endfor %}</tr>{% endfor %}
 </tbody></table></div>
+<div id="mcmp" class="mcmp">{# DI-UI-08 手機：前 2 款上下兩張規格卡，兩款不一樣的項目標「不同」 #}
+{% if cmp.recs|length > 2 %}<p class="notice mcmphint">選了 {{ cmp.recs|length }} 款，手機先列前 2 款；桌機可並排多款。</p>{% endif %}
+<p class="muted mcmpkey"><span class="dmark">不同</span> 是這 2 款不一樣的項目</p>
+{% for r in cmp.recs[:2] %}{% set i = loop.index0 %}<section class="card mcard" aria-label="{{ r.spec.brand }} {{ r.spec.model }} 規格">
+<h2 class="mchead"><a href="/model?k={{ r.key|urlencode }}">{{ r.spec.brand }} {{ r.spec.model }}</a>
+<button type="button" class="small cmpdel" data-k="{{ r.key }}" aria-label="從比較移除 {{ r.spec.brand }} {{ r.spec.model }}">移除</button></h2>
+<dl class="mspec">{% for row in cmp.rows %}{% set a = row.vals[0]|string %}{% set b = row.vals[1]|string %}{% if a != "" or b != "" %}<div class="mrow{% if a != b %} diff{% else %} same{% endif %}"><dt>{{ row.label }}{% if a != b %} <span class="dmark">不同</span>{% endif %}</dt><dd{% if cmp.recs|length == 2 and i in row.best %} class="best"{% endif %}>{{ row.vals[i] if row.vals[i]|string != "" else "—" }}</dd></div>{% endif %}{% endfor %}</dl>
+</section>{% endfor %}</div>
 <p class="muted">數值以目前資料庫（含人工更正）為準；每個欄位的出處和原文依據在各機型頁。這一頁的網址可以加書籤。</p>
 {% endif %}
 <script id="cmpkeys" type="application/json">{{ cmp.sel|tojson }}</script>
