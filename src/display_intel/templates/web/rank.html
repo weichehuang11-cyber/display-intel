@@ -12,4 +12,18 @@
 <td><button type="button" class="small cmpadd" data-k="{{ r.k }}">加入比較</button></td></tr>{% endfor %}</table></div>
 <p class="muted">前 {{ top }} 款，同數值同名次；不含待確認（E）{% if not d %}和傳聞（D）{% endif %}。數值是文章寫的或程式算的（PPI），不是實測排名。{% if f == "contrast" %}對比是廠商或文章寫的數字，OLED 常寫 1,000,000:1 這類行銷數字，跨技術比較要小心；「∞:1」和看不懂的寫法不列。{% elif f == "delta_e" %}ΔE 越小顏色越準，一般 2 以下就很難用肉眼看出差異；各家量法不同，只供參考。{% endif %}</p>
 {% else %}<p>這個條件沒有有數值的機型。</p>{% endif %}
+{# 162：上面的尺寸篩選是區間；這裡是「同一個尺寸、同一個解析度」的完整對照 #}
+<h2 id="sameres">同尺寸同解析度對照</h2>
+<form method="get" action="/rank#sameres" class="filters" id="sameresform">
+<input type="hidden" name="f" value="{{ f }}">{% if sz %}<input type="hidden" name="sz" value="{{ sz }}">{% endif %}{% if t %}<input type="hidden" name="t" value="{{ t }}">{% endif %}{% if d %}<input type="hidden" name="d" value="1">{% endif %}
+<select name="cs" aria-label="尺寸"><option value="">選尺寸</option>{% for v in sro.sizes %}<option value="{{ v }}"{% if v == cs %} selected{% endif %}>{{ v }} 吋</option>{% endfor %}</select>
+<select name="cr" aria-label="解析度"><option value="">選解析度</option>{% for v in sro.res %}<option value="{{ v }}"{% if v == cr %} selected{% endif %}>{{ v|replace("x", "×") }}</option>{% endfor %}</select>
+<button>列出對照</button></form>
+{% if not sr %}<p class="muted">選一個尺寸和一個解析度，列出全部同規格的機型並排看（尺寸差 0.05 吋以內算同尺寸）。</p>
+{% elif sr.error %}<p class="nodata">{{ sr.error }}</p>
+{% else %}<div class="scroll"><table class="data" id="sametable"><tr><th>機型</th><th>技術</th><th>刷新率</th><th>SDR</th><th>DCI-P3</th><th>PPI</th><th>反應</th><th>PWM</th><th>面板廠</th><th>美元起價</th><th>可信度</th><th></th></tr>
+{% for r in sr.rows %}<tr><td><a href="/model?k={{ r.k|urlencode }}">{{ r.b }} {{ r.m }}</a></td><td>{{ r.t }}</td><td>{{ r.hz|num }}</td><td>{{ r.sdr|num }}</td><td>{{ r.p3|num }}{% if r.p3 %}%{% endif %}</td>
+<td>{{ r.ppi or "" }}</td><td>{{ r.rt|num }}{% if r.rt %} ms{% endif %}</td><td>{{ r.pwm|num }}{% if r.pwm %} Hz{% endif %}</td><td>{{ r.mk }}</td><td>{% if r.usd %}{{ "{:,}".format(r.usd) }}{% endif %}</td><td>{{ r.c }}</td>
+<td><button type="button" class="small cmpadd" data-k="{{ r.k }}">加入比較</button></td></tr>{% endfor %}</table></div>
+<p class="muted">{{ sr.label }} 共 {{ sr.rows|length }} 款；不含待確認（E）{% if not d %}和傳聞（D）{% endif %}。空白＝文章沒寫。</p>{% endif %}
 {% endblock %}

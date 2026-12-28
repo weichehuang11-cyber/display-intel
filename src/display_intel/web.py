@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -683,6 +684,7 @@ def compute_analysis(db: DB, records: list[PanelRecord], cfg: dict, now: datetim
     safe("median", lambda: analytics.median_table(cm))
     safe("fill", lambda: analytics.to_fill(vis, now, top=30))
     an["cross_n"] = len(cm)
+    safe("oled_trend", lambda: analytics.oled_trend(an.get("qt")))  # 156：在 trend_bars 之前算，只讀 counts
     if an.get("qt"):
         try:
             report.trend_bars(an["qt"])  # 每季的橫條分段（網頁用 SVG 畫，不用 inline style）
@@ -1219,6 +1221,80 @@ def contrast_ratio(v) -> float | None:
     except ValueError:
         return None
     return x if x >= 100 else None
+
+
+def analysis_custom(snap: "Snapshot", q: dict, today=None) -> dict:
+    """I36／I37／157：分析頁上依網址參數即時算的部分（期間 p 或 from/to、交叉 r/c、品牌 b）。"""
+    recs = list(snap.records.values())
+    per = analytics.parse_period(q.get("p", ""), q.get("from", "")[:10], q.get("to", "")[:10],
+                                 today=today or datetime.now(TZ).date())
+    rname, cname, brand = q.get("r", "")[:20], q.get("c", "")[:20], q.get("b", "")[:60].strip()
+    try:
+        stats = analytics.period_stats(recs, per["start"], per["end"])
+    except Exception as exc:
+        log.warning("自訂期間統計失敗：%s", exc)
+        stats = {"empty": True, "n": 0}
+    try:
+        cx = analytics.custom_crosstab(recs, rname, cname, per["start"], per["end"])
+    except Exception as exc:
+        log.warning("自訂交叉失敗：%s", exc)
+        cx = {"error": "這組交叉算不出來。"}
+    try:
+        bs = analytics.brand_series(recs, brand, per["start"], per["end"])
+        brands = analytics.brand_list(recs)
+    except Exception as exc:
+        log.warning("品牌系列對照失敗：%s", exc)
+        bs, brands = None, []
+    return {"per": per, "stats": stats, "cx": cx, "r": rname, "c": cname, "b": brand, "brands": brands,
+            "bs": bs, "dims": analytics.DIM_NAMES, "periods": analytics.PERIOD_CHOICES,
+            "pfrom": per["start"].isoformat() if per["start"] and not per["p"] else "",
+            "pto": per["end"].isoformat() if per["end"] and not per["p"] else ""}
+
+
+def _rec_size(rec: PanelRecord):
+    return rec.size_corrected or rec.spec.size_inch or rec.size_inferred or None
+
+
+def size_res_options(snap: "Snapshot", rumor: bool = False) -> dict:
+    """162：排行榜下方「同尺寸同解析度」的選單——資料裡出現過的尺寸（到 0.1 吋）與解析度。"""
+    sizes, res = Counter(), Counter()
+    for rec in snap.records.values():
+        if rec.confidence == Confidence.E or (rec.confidence == Confidence.D and not rumor):
+            continue
+        sz = _rec_size(rec)
+        w, h = _res_of(rec)
+        if sz:
+            sizes[f"{round(sz, 1):g}"] += 1
+        if w and h:
+            res[f"{w}x{h}"] += 1
+    return {"sizes": sorted(sizes, key=float),
+            "res": sorted(res, key=lambda x: (int(x.split("x")[0]) * int(x.split("x")[1]), x))}
+
+
+def size_res_table(snap: "Snapshot", size: str, res: str, rumor: bool = False) -> dict | None:
+    """162：指定尺寸（±0.05 吋）與解析度（寬x高）後，列出全部符合的機型並排對照；沒選回傳 None，選錯或查無在 error 寫明。"""
+    if not size and not res:
+        return None
+    try:
+        sz = float(size)
+        w, h = (int(x) for x in res.lower().replace("×", "x").split("x"))
+    except (TypeError, ValueError):
+        return {"error": "尺寸和解析度都要選。", "rows": []}
+    rows = []
+    for rec in snap.records.values():
+        if rec.confidence == Confidence.E or (rec.confidence == Confidence.D and not rumor):
+            continue
+        rs = _rec_size(rec)
+        if not rs or abs(rs - sz) > 0.05 or _res_of(rec) != (w, h):
+            continue
+        r = model_row(rec)
+        r.update(ppi=round(rec.ppi) if rec.ppi else None, rt=rec.spec.response_ms, pwm=rec.spec.pwm_hz)
+        rows.append(r)
+    rows.sort(key=lambda r: ((r["b"] or "").lower(), (r["m"] or "").lower(), r["k"]))
+    label = f'{sz:g} 吋 {w}×{h}'
+    if not rows:
+        return {"error": f"沒有 {label} 的機型。", "rows": [], "label": label}
+    return {"rows": rows, "label": label, "error": ""}
 
 
 def rank_rows(snap: "Snapshot", metric: str, size: str = "", tech: str = "", rumor: bool = False) -> list[dict]:
@@ -2579,6 +2655,7 @@ def make_handler(app: App):
                                                   next=dates[i - 1] if i > 0 else ""))
             if path == "/analysis":
                 return self._send(200, app.render("analysis.html", an=snap.analysis, sc=chart_scatter(snap.rows),
+                                                  cu=analysis_custom(snap, q),
                                                   mkc=chart_makers(snap.rows), ch_w=CH_W, ch_h=CH_H, ch_pad=CH_PAD,
                                                   scm=chart_scatter(snap.rows, CHM_W, CHM_H, CHM_PAD, sparse=True),
                                                   mkcm=chart_makers(snap.rows, w=CHM_W, mobile=True),
@@ -2626,8 +2703,11 @@ def make_handler(app: App):
                 size = q.get("sz", "") if q.get("sz", "") in RANK_SIZES else ""
                 tech = q.get("t", "") if q.get("t", "") in ("OLED", "LCD") else ""
                 rumor = q.get("d") == "1"
+                cs, cr = q.get("cs", "")[:8], q.get("cr", "")[:16]
                 return self._send(200, app.render("rank.html", rows=rank_rows(snap, metric, size, tech, rumor), metrics=RANK_METRICS,
-                                                  sizes=RANK_SIZES, f=metric, sz=size, t=tech, d=rumor, top=RANK_TOP))
+                                                  sizes=RANK_SIZES, f=metric, sz=size, t=tech, d=rumor, top=RANK_TOP,
+                                                  sr=size_res_table(snap, cs, cr, rumor), sro=size_res_options(snap, rumor),
+                                                  cs=cs, cr=cr))
             if path == "/api/palette":
                 return self._json(200, palette_items(snap))
             if path == "/status":
