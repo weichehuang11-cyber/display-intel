@@ -19,6 +19,14 @@ def _norm(s) -> str:
     return re.sub(r"[\s\-_()（）®™]+", "", str(s or "")).lower()
 
 
+# DI-081：「15"」「15 inch」「15-inch」「15吋」是同一個寫法；「2-in-1」不動
+_INCH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:\"|”|″|''|-?\s*inch(?:es)?\b|吋|英寸|인치)", re.I)
+
+
+def strip_inch(s) -> str:
+    return _INCH_RE.sub(r"\1", str(s or ""))
+
+
 def tech_family(tech: str | None) -> str:
     t = (tech or "").lower()
     if "oled" in t:
@@ -33,7 +41,7 @@ def model_norm(spec: PanelSpec) -> str:
 
     例如「ASUS ProArt P16（H7607）」與「ProArt P16」→ 都變成 "proartp16"。
     """
-    model = re.sub(r"[（(][^）)]*[）)]", " ", spec.model or "")
+    model = strip_inch(re.sub(r"[（(][^）)]*[）)]", " ", spec.model or ""))
     brand = (spec.brand or "").strip()
     if brand and model.lower().lstrip().startswith(brand.lower()):
         model = model.lstrip()[len(brand):]
@@ -56,7 +64,7 @@ def model_core(spec: PanelSpec) -> str:
     model = spec.model or ""
     for ko, en in _KO_WORDS:
         model = model.replace(ko, en)
-    model = re.sub(r"[（()）]", " ", model).strip()
+    model = strip_inch(re.sub(r"[（()）]", " ", model)).strip()
     brand = (spec.brand or "").strip()
     if brand and model.lower().startswith(brand.lower()):
         model = model[len(brand):].strip()
@@ -348,7 +356,7 @@ def merge_panel(db: DB, spec: PanelSpec, conf: Confidence, article: RawArticle, 
             tag = f"{spec.refresh_hz:g}hz" if spec.refresh_hz else ("touch" if spec.touch else "opt")
             if derive.different_generation(db.get_panel(key).spec, spec):  # 不同世代：用世代當區別（DI-020）
                 g = derive.generation_marks(spec)
-                tag = next((f"{k[0]}{g[k]}" for k in ("year", "gen", "cpu", "launch") if k in g), tag)
+                tag = next((f"{k[0]}{g[k]}" for k in ("year", "gen", "cpu", "num", "launch") if k in g), tag)
             key = f"{base}|{tag}"
             while db.get_panel(key):
                 key, n = f"{base}|{tag}{n}", n + 1
@@ -454,6 +462,7 @@ def consolidate(db: DB) -> int:
         target.flags = list(dict.fromkeys(target.flags + r.flags))[-20:]
         db.put_panel(_derived(target))
         db.conn.execute("DELETE FROM panels WHERE key = ?", (r.key,))
+        db.record_move(r.key, target.key)  # DI-066：網頁的筆記、關注照這張表找到現在那一筆
         removed += 1
     return removed
 

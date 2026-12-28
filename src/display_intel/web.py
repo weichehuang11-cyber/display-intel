@@ -412,6 +412,27 @@ class State:
             _write_json(self.notes_path, n)
             return e
 
+    def migrate_model_notes(self, snap: "Snapshot") -> int:
+        """DI-066：機型紀錄被合併、key 變了以後，把「機型」筆記搬到現在那一筆（新 key 已經有筆記就不動，兩筆都留著）。"""
+        with self.lock:
+            n = self.notes()
+            moved = 0
+            for k, e in list(n.items()):
+                if e["type"] != "model" or e["val"] in snap.records:
+                    continue
+                alt = resolve_key(snap, e["val"])
+                if len(alt) != 1:
+                    continue
+                nk = note_key("model", alt[0])
+                if nk in n:
+                    continue
+                n[nk] = e | {"val": alt[0]}
+                n.pop(k, None)
+                moved += 1
+            if moved:
+                _write_json(self.notes_path, n)
+            return moved
+
     # 同步 -------------------------------------------------------------
     def sync_info(self) -> dict:
         return _read_json(self.root / "sync.json", {})
@@ -808,6 +829,7 @@ class Snapshot:
     last_run: dict
     overlay: dict = field(default_factory=dict)
     market: list = field(default_factory=list)
+    moves: dict = field(default_factory=dict)  # DI-066：合併重複紀錄時的舊 key → 新 key（db.key_moves）
 
 
 def pending_items(state: State, repo_corrections: Path) -> tuple[list[dict], set[str]]:
@@ -904,6 +926,7 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
         an = compute_analysis(db, recs, cfg, now)
         sig = build_signals(recs, an, now)
         market = signals.build(db, by_key, now)
+        moves = db.key_moves()
         run = db.conn.execute("SELECT stage, finished, stats FROM runs ORDER BY id DESC LIMIT 1").fetchone()
         last_run = {"stage": run["stage"], "finished": tw(run["finished"]), "iso": run["finished"] or "",
                     "stats": _run_stats(run["stats"])} if run else {}
@@ -914,20 +937,35 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
     return Snapshot(built=now, records=by_key, rows=rows, base_updated=base, events=events, issues=issues,
                     issue_by_date=issue_by_date, issue_search=search, analysis=an, signals=sig, market=market,
                     commit=git_head(settings.repo_dir) if (settings.repo_dir / ".git").exists() else "",
-                    data_at=tw(data_at) if code == 0 else "", last_run=last_run,
+                    data_at=tw(data_at) if code == 0 else "", last_run=last_run, moves=moves,
                     overlay={"changed": stats.get("changed", 0), "pending": len(extra), "errors": stats.get("errors", []),
                              "unmatched": stats.get("unmatched", []), "in_repo": sorted(in_repo)})
 
 
+def _norm_model_part(s: str) -> str:
+    """key 的機型段去掉吋記號（DI-081：舊 key 可能是 macbookair15" 或 macbookair15inch）。"""
+    from .verify import strip_inch
+    s = strip_inch(s)
+    return re.sub(r"(\d)(?:inch(?:es)?)", r"\1", s)
+
+
 def resolve_key(snap: "Snapshot", key: str) -> list[str]:
     """找不到的機型 key（品牌|機型|尺寸|技術|解析度）→ 目前同品牌、同機型、還在報告裡的紀錄。尺寸、技術、解析度對得上的優先。"""
+    k, hops = key or "", 0
+    moves = getattr(snap, "moves", None) or {}
+    while k in moves and hops < 20:  # DI-066：合併時記下的搬家紀錄最準，先照它找
+        k, hops = moves[k], hops + 1
+    if hops and k in snap.records and snap.records[k].confidence != Confidence.E:
+        return [k]
     parts = (key or "").split("|")
     if len(parts) < 2 or not parts[0] or not parts[1]:
         return []
     from .verify import model_core
+    parts[1] = _norm_model_part(parts[1])
     # 同品牌、同機型；機型也比對 model_core（DI-027 合併後，「Zenbook Duo 2026」的舊連結要找得到「Zenbook Duo (2026)」）
     cands = [k for k, r in snap.records.items() if r.confidence != Confidence.E and k.split("|")[0] == parts[0]
-             and (k.split("|")[1] == parts[1] or (getattr(r, "spec", None) is not None and model_core(r.spec) == parts[1]))]
+             and (_norm_model_part(k.split("|")[1]) == parts[1]
+                  or (getattr(r, "spec", None) is not None and model_core(r.spec) == parts[1]))]
     for i in (2, 3, 4):  # 逐項收窄，收到沒有就停在上一層
         if len(parts) > i and parts[i] not in ("", "?"):
             narrower = [k for k in cands if len(k.split("|")) > i and k.split("|")[i] == parts[i]]
@@ -3136,6 +3174,12 @@ class App:
         with self.build_lock:
             t = time.time()
             self.snap = build_snapshot(self.settings, self.state, self.cfg)
+            try:
+                moved = self.state.migrate_model_notes(self.snap)
+                if moved:
+                    log.info("機型 key 變了：%d 則筆記搬到現在的紀錄", moved)
+            except Exception as exc:  # 筆記搬家失敗不影響網頁
+                log.warning("筆記搬家失敗：%s", type(exc).__name__)
             log.info("網頁資料已更新：%d 款機型、%d 期週報，%.1f 秒", len(self.snap.rows), len(self.snap.issues), time.time() - t)
             return self.snap
 
