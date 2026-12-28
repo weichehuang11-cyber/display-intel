@@ -667,12 +667,12 @@ def cross_models(records: list[PanelRecord]) -> list[PanelRecord]:
     return list(best.values())
 
 
-def crosstab(models, rdim, cdim, min_row_n: int = 5) -> dict | None:
+def crosstab(models, rdim, cdim, min_row_n: int = 5, min_pairs: int = 10) -> dict | None:
     rname, rfn, rord = rdim
     cname, cfn, cord = cdim
     pairs = [(rfn(r), cfn(r)) for r in models]
     pairs = [(a, b) for a, b in pairs if a and b]
-    if len(pairs) < 10:
+    if len(pairs) < min_pairs:
         return {"title": f"{rname} × {cname}", "base": len(pairs), "insufficient": True}
     rorder = [x for x in _order(rname, rfn, rord, models) if any(a == x for a, _ in pairs)]
     corder = [x for x in _order(cname, cfn, cord, models) if any(b == x for _, b in pairs)]
@@ -783,3 +783,184 @@ def median_table(models: list[PanelRecord]) -> list[dict]:
                         "price": round(median(p)) if p else None, "price_n": len(p),
                         "sdr": round(median(b)) if b else None, "sdr_n": len(b)})
     return out
+
+
+# ---------- Wave 3B：分析頁自訂期間（I36）、自訂維度（I37）、OLED 滲透率（156）、品牌各系列（157）；162 在 web.size_res_table ----------
+
+PERIOD_CHOICES = [("", "全部期間"), ("7", "最近 7 天"), ("30", "最近 30 天"), ("90", "最近 90 天"),
+                  ("180", "最近 180 天"), ("365", "最近一年")]
+
+
+def record_date(r: PanelRecord):
+    """自訂期間用的日期：有發表日用發表日，否則用第一次看到的日期（只取日期，不管時區）。"""
+    d = r.announced or r.first_seen
+    return d.date() if d else None
+
+
+def parse_period(p: str = "", start: str = "", end: str = "", today=None) -> dict:
+    """解析期間參數：p＝最近幾天（PERIOD_CHOICES）；或 start／end＝YYYY-MM-DD（優先於 p）。
+    回傳 {"p","start","end","label","error"}；start／end 為 date 或 None（None＝不限）。日期寫錯時 error 說明，視為不限。"""
+    from datetime import date
+    today = today or datetime.now().date()
+    out = {"p": "", "start": None, "end": None, "label": "全部期間", "error": ""}
+
+    def _d(s):
+        try:
+            return date.fromisoformat((s or "").strip()) if (s or "").strip() else None
+        except ValueError:
+            out["error"] = f"日期「{s}」看不懂，請用 YYYY-MM-DD。"
+            return None
+    s, e = _d(start), _d(end)
+    if s or e:
+        if s and e and s > e:
+            s, e = e, s
+        out.update(start=s, end=e, label=f"{s.isoformat() if s else '最早'} ～ {e.isoformat() if e else '最新'}")
+        return out
+    labels = dict(PERIOD_CHOICES)
+    if p in labels and p:
+        out.update(p=p, start=today - timedelta(days=int(p) - 1), end=today, label=labels[p])
+    return out
+
+
+def in_period(records: list[PanelRecord], start=None, end=None) -> list[PanelRecord]:
+    """期間內（含頭尾）且不是待確認（E）的紀錄。"""
+    out = []
+    for r in records:
+        if r.confidence == Confidence.E:
+            continue
+        d = record_date(r)
+        if d is None or (start and d < start) or (end and d > end):
+            continue
+        out.append(r)
+    return out
+
+
+def _dist(models, fn, order=None) -> dict:
+    vals = [v for v in (fn(r) for r in models) if v]
+    c = Counter(vals)
+    keys = [k for k in (order or [k for k, _ in c.most_common(8)]) if c.get(k)]
+    n = len(vals)
+    return {"n": n, "rows": [{"name": k, "count": c[k], "pct": round(100 * c[k] / n)} for k in keys]}
+
+
+def period_stats(records: list[PanelRecord], start=None, end=None) -> dict:
+    """I36：自訂期間的統計（以機型為單位、C 以上、每款取資料最完整的選配）。期間內沒有機型時 empty=True。"""
+    models = cross_models(in_period(records, start, end))
+    if not models:
+        return {"empty": True, "n": 0}
+    feat = []
+    for name, desc in FEATURES:
+        cnt = sum(1 for r in models if name in features(r.spec))
+        feat.append({"feature": name, "desc": desc, "count": cnt, "pct": round(100 * cnt / len(models))})
+    sdr = [r.spec.sdr_nits for r in models if r.spec.sdr_nits]
+    usd = [x for x in (rec_price_usd(r) for r in models) if x]
+    tech = _dist(models, _tech_bucket, TECH_ORDER)
+    oled = next((t for t in tech["rows"] if t["name"] == "OLED"), None)
+    return {"empty": False, "n": len(models),
+            "oled_pct": (oled["pct"] if oled else 0) if tech["n"] else None, "tech_n": tech["n"],
+            "tech": tech, "size": _dist(models, _size_bucket, SIZE_ORDER),
+            "refresh": _dist(models, _refresh_bucket, ["60Hz", "90–120Hz", "144–180Hz", "240Hz 以上"]),
+            "features": feat,
+            "sdr": round(median(sdr)) if sdr else None, "sdr_n": len(sdr),
+            "usd": round(median(usd)) if usd else None, "usd_n": len(usd)}
+
+
+DIM_NAMES = [d[0] for d in DIMENSIONS]
+
+
+def custom_crosstab(records: list[PanelRecord], rname: str, cname: str, start=None, end=None) -> dict | None:
+    """I37：使用者自選兩個分類（例如尺寸 × 刷新率）的交叉表，套用自訂期間。
+    回傳 None＝沒選；{"error": ...}＝選錯或沒有資料；否則和 crosstab 同格式（樣本少也照列，只是不算關聯強度）。"""
+    if not rname and not cname:
+        return None
+    dims = {d[0]: d for d in DIMENSIONS}
+    if rname not in dims or cname not in dims:
+        return {"error": "請從清單選兩個分類。"}
+    if rname == cname:
+        return {"error": "兩個分類要不一樣。"}
+    models = cross_models(in_period(records, start, end))
+    if not models:
+        return {"error": "這段期間沒有資料。", "empty": True}
+    t = crosstab(models, dims[rname], dims[cname], min_pairs=2)
+    if not t or t.get("insufficient"):
+        base = (t or {}).get("base", 0)
+        return {"error": f"這段期間同時有「{rname}」和「{cname}」資料的機型只有 {base} 款，至少要兩種「{rname}」、兩種「{cname}」才排得出表。",
+                "empty": base == 0}
+    return t
+
+
+def _next_q(q: str) -> str:
+    y, n = int(q[:4]), int(q[-1])
+    return f"{y + 1} Q1" if n == 4 else f"{y} Q{n + 1}"
+
+
+def oled_trend(qt: dict | None) -> dict | None:
+    """156：用季度趨勢的「面板技術」分布算各季 OLED 占比。
+    季度之間沒有資料（或那季沒有面板技術資料）時 pct=None——留空，不補 0。"""
+    if not qt or not qt.get("quarters"):
+        return None
+    dim = next((d for d in qt.get("dims") or [] if d["name"] == "面板技術"), None)
+    by_q = {r["quarter"]: r for r in (dim or {}).get("rows") or []}
+    qs = list(qt["quarters"])
+    full, q = [], qs[0]
+    while q <= qs[-1] and len(full) < 40:
+        full.append(q)
+        q = _next_q(q)
+    rows = []
+    for q in full:
+        r = by_q.get(q)
+        n = r["n"] if r else 0
+        oled = r["counts"].get("OLED", 0) if r else 0
+        rows.append({"quarter": q, "n": n, "oled": oled, "pct": round(100 * oled / n) if n else None})
+    if not any(r["pct"] is not None for r in rows):
+        return None
+    return {"rows": rows}
+
+
+def _series_word(r: PanelRecord) -> str | None:
+    """157：品牌內的「系列」＝型號第一個字（品牌欄位多寫的字先接到型號前面）。
+    例：Asus Zenbook 14 → Zenbook；brand=「Acer Swift」model=「Air 14」→ Swift。純數字或看不出來回傳 None。"""
+    brand_raw = (r.spec.brand or "").split()
+    words = brand_raw[1:] + (r.spec.model or "").split()
+    for w in words:
+        w2 = w.strip("()（）[],-–")
+        if w2 and not _re.fullmatch(r"[\d.]+(\"|吋|inch)?", w2, _re.I):
+            return w2[:1].upper() + w2[1:] if w2.islower() else w2
+    return None
+
+
+def brand_list(records: list[PanelRecord]) -> list[tuple[str, int]]:
+    c = Counter(b for b in (_brand_bucket(r) for r in cross_models(in_period(records))) if b)
+    return sorted(c.items(), key=lambda x: (-x[1], x[0].lower()))
+
+
+def brand_series(records: list[PanelRecord], brand: str, start=None, end=None) -> dict | None:
+    """157：同一品牌內各系列並排（款數、尺寸、OLED 占比、刷新率、亮度、價格中位數、例子）。
+    只有一個系列時 only_one=True；品牌沒有資料時 rows 為空。不做同系列前後代（那是 Batch 2A 的機型頁）。"""
+    if not brand:
+        return None
+    models = [r for r in cross_models(in_period(records, start, end)) if (_brand_bucket(r) or "").lower() == brand.lower()]
+    groups: dict[str, list] = {}
+    for r in models:
+        s = _series_word(r)
+        if s:
+            groups.setdefault(s.lower(), []).append(r)
+    rows = []
+    for ms in groups.values():
+        name = Counter(_series_word(r) for r in ms).most_common(1)[0][0]
+        sizes = sorted({round(s, 1) for s in ((r.size_corrected or r.spec.size_inch or r.size_inferred) for r in ms) if s})
+        tech = [r for r in ms if _tech_bucket(r)]
+        hz = [r.spec.refresh_hz for r in ms if r.spec.refresh_hz]
+        sdr = [r.spec.sdr_nits for r in ms if r.spec.sdr_nits]
+        usd = [x for x in (rec_price_usd(r) for r in ms) if x]
+        rows.append({"series": name, "n": len(ms),
+                     "sizes": "、".join(f"{s:g}" for s in sizes),
+                     "oled": round(100 * sum(1 for r in tech if _tech_bucket(r) == "OLED") / len(tech)) if tech else None,
+                     "tech_n": len(tech),
+                     "hz": f"{min(hz):g}–{max(hz):g}" if hz and min(hz) != max(hz) else (f"{hz[0]:g}" if hz else ""),
+                     "sdr": round(median(sdr)) if sdr else None, "sdr_n": len(sdr),
+                     "usd": round(median(usd)) if usd else None, "usd_n": len(usd),
+                     "examples": [{"k": r.key, "name": f"{r.spec.brand} {r.spec.model}"} for r in sorted(ms, key=lambda r: r.spec.model or "")[:3]]})
+    rows.sort(key=lambda x: (-x["n"], x["series"].lower()))
+    return {"brand": brand, "rows": rows, "n": len(models), "only_one": len(rows) == 1,
+            "unknown": len(models) - sum(r["n"] for r in rows)}
