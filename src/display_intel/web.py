@@ -659,6 +659,11 @@ def build_signals(records: list[PanelRecord], an: dict, now: datetime) -> list[d
 
 def compute_analysis(db: DB, records: list[PanelRecord], cfg: dict, now: datetime) -> dict:
     analytics.configure_price(cfg)
+    try:  # 154：額外的料號命名規則（config.yaml panel_extra_rules）
+        from . import panel_decode
+        panel_decode.configure_extra_rules(cfg)
+    except Exception as exc:
+        log.warning("料號額外規則設定失敗：%s", exc)
     an: dict = {}
     period = now - timedelta(days=7)
 
@@ -984,17 +989,90 @@ def _panel_dates(snap: "Snapshot", rec: PanelRecord, want: str) -> dict:
             "lu": tw(rec.last_updated, "%Y-%m-%d") if rec.last_updated else "", "since": since}
 
 
+# Wave 4A：10 料號已抽取的規格、192 欄位缺漏率、153 新料號追蹤
+PANEL_SPEC_FIELDS = [("panel_maker", "面板廠"), ("panel_tech", "面板技術"), ("size_inch", "尺寸（吋）"), ("_res", "解析度"),
+                     ("refresh_hz", "刷新率 Hz"), ("sdr_nits", "SDR 亮度 nits"), ("hdr_peak_nits", "HDR 峰值亮度 nits"),
+                     ("dci_p3_pct", "DCI-P3 %"), ("srgb_pct", "sRGB %"), ("adobe_rgb_pct", "Adobe RGB %"), ("ntsc_pct", "NTSC %"),
+                     ("contrast", "對比"), ("response_ms", "反應時間 ms"), ("surface", "表面處理"), ("touch", "觸控"),
+                     ("dimming", "調光方式"), ("pwm_hz", "PWM 頻率"), ("backplane", "背板"), ("color_depth_desc", "色深"),
+                     ("vrr_range", "可變刷新範圍")]
+
+
+def panel_specs(recs: list[PanelRecord]) -> list[dict]:
+    """10：這個料號已抽取的規格。只用紀錄裡實際寫出的值（面板廠也只用紀錄寫的，不用料號推算補）；
+    不同機型寫法不同時逐一列出、附上寫這個值的機型，不合併、不猜。沒有任何值回傳空清單。"""
+    out = []
+    for f, label in PANEL_SPEC_FIELDS:
+        vals: dict[str, list[str]] = {}
+        for r in recs:
+            v = _opt_val(r, f)
+            if v:
+                who = f"{r.spec.brand or ''} {r.spec.model or ''}".strip() or r.key
+                lst = vals.setdefault(v, [])
+                if who not in lst:
+                    lst.append(who)
+        if vals:
+            out.append({"f": f, "label": label, "vals": [{"v": v, "who": w} for v, w in vals.items()],
+                        "diff": len(vals) > 1})
+    return out
+
+
+def new_panel_parts(snap: "Snapshot", limit: int = 50) -> dict:
+    """153：每個面板料號（正規化後相同算一顆）取最早出現的日期（同 _panel_dates：有「料號改成這顆」的變更紀錄用那天，
+    否則用 first_seen），由新到舊排；沒有日期的另列「日期待補」，不排進時間序。不含 E、EDID 識別碼、筆電品牌 EDID 名稱。
+    面板廠：紀錄寫的（統一名稱）優先，沒寫才用料號推算並標 inferred。"""
+    from . import panel_decode as pd
+    groups: dict[str, dict] = {}
+    for r in snap.records.values():
+        pm = (r.spec.panel_model or "").strip()
+        n = norm_panel(pm)
+        if r.confidence == Confidence.E or not n or pd.is_edid_code(pm) or pd.laptop_vendor_panel_name(pm):
+            continue
+        d = _panel_dates(snap, r, n)
+        date = d["since"] or d["fs"]
+        g = groups.setdefault(n, {"norm": n, "pm": pm, "dates": [], "makers": set(), "models": set()})
+        if date:
+            g["dates"].append(date)
+        if r.spec.panel_maker:
+            g["makers"].add(pd.canonical_maker(r.spec.panel_maker))
+        g["models"].add(((r.spec.brand or "").lower(), (r.spec.model or "").lower()))
+    dated, undated = [], []
+    for g in groups.values():
+        if g["makers"]:
+            maker, inferred = "、".join(sorted(g["makers"])), False
+        else:
+            dec = pd.decode(g["pm"]) or {}
+            maker, inferred = dec.get("maker") or "", bool(dec.get("maker"))
+        row = {"pm": g["pm"], "norm": g["norm"], "maker": maker, "inferred": inferred, "models": len(g["models"]),
+               "date": min(g["dates"]) if g["dates"] else ""}
+        (dated if row["date"] else undated).append(row)
+    dated.sort(key=lambda x: (x["date"], x["norm"]), reverse=True)
+    undated.sort(key=lambda x: x["norm"])
+    return {"dated": dated[:limit], "n_dated": len(dated), "undated": undated, "limit": limit}
+
+
 def panel_usage(snap: "Snapshot", p: str) -> dict:
     """152／I58：由面板料號反查使用的機型（正規化後完全相同才算），依時間排（第一次看到早的在前）；
     沒有日期的列排最後、標「日期待補」。不含 E。"""
     want = norm_panel(p)
-    out = {"q": (p or "").strip(), "norm": want, "rows": [], "kind": panel_kind(p), "spellings": []}
+    out = {"q": (p or "").strip(), "norm": want, "rows": [], "kind": panel_kind(p), "spellings": [], "specs": []}
+    try:  # 192／153：未輸入料號也顯示；一項壞掉不影響查料號
+        out["gaps"] = analytics.field_gap_rates([r for r in snap.records.values() if r.confidence != Confidence.E])
+    except Exception as exc:
+        log.warning("欄位缺漏率失敗：%s", exc)
+        out["gaps"] = None
+    try:
+        out["new_parts"] = new_panel_parts(snap)
+    except Exception as exc:
+        log.warning("新料號清單失敗：%s", exc)
+        out["new_parts"] = None
     if not want:
         return out
-    rows, spell = [], set()
+    rows, spell, hits = [], set(), []
     for r in snap.records.values():
         if r.confidence == Confidence.E or norm_panel(r.spec.panel_model) != want:
             continue
+        hits.append(r)
         spell.add(r.spec.panel_model.strip())
         row = model_row(r)
         row.update(_panel_dates(snap, r, want))
@@ -1003,6 +1081,7 @@ def panel_usage(snap: "Snapshot", p: str) -> dict:
         rows.append(row)
     rows.sort(key=lambda x: (x["date"] == "", x["date"], x["b"].lower(), x["m"].lower(), x["k"]))
     out["rows"] = rows
+    out["specs"] = panel_specs(sorted(hits, key=lambda r: r.key))
     out["spellings"] = sorted(spell)
     out["models"] = len({(x["b"].lower(), x["m"].lower()) for x in rows})
     return out

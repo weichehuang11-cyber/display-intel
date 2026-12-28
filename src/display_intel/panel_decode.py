@@ -61,6 +61,34 @@ def configure_res_codes(cfg: dict):
         if m:
             RES_CODES[str(code).strip().upper()] = (int(m.group(1)), int(m.group(2)))
 
+# 154：可設定的命名片段。只在 EDID 與既有 RULES 都解不出時才套用，既有能解出的料號結果完全不變。
+# config.yaml 的 panel_extra_rules 範例：
+#   panel_extra_rules:
+#     - {pattern: "^TL(\\d{3})", maker: Tianma, size: 3d}
+#     - {pattern: "^VX", maker: Visionox}
+# size 只認 "3d"（三位數字，例如 160 → 16.0）、"atna"（兩位數字）或不寫（不推算尺寸）；pattern 不是合法正規表示式或沒寫 maker 的略過。
+EXTRA_RULES: list[tuple[str, str, Optional[str]]] = []
+
+
+def configure_extra_rules(cfg: dict):
+    EXTRA_RULES.clear()
+    for item in (cfg.get("panel_extra_rules") or []):
+        if not isinstance(item, dict):
+            continue
+        pat, maker = str(item.get("pattern") or "").strip(), str(item.get("maker") or "").strip()
+        size = item.get("size")
+        size = str(size).strip().lower() if size else None
+        if not pat or not maker or size not in (None, "3d", "atna"):
+            continue
+        try:
+            rx = re.compile(pat)
+        except re.error:
+            continue
+        if size and rx.groups < (2 if size == "atna" else 1):
+            continue  # 要推尺寸卻沒有數字群組
+        EXTRA_RULES.append((pat, canonical_maker(maker) or maker, size))
+
+
 # EDID 面板識別碼（3 個字母廠商代碼＋4 位十六進位），評測網站常以這種格式標示，例如 BOE0AAE、SDC4189
 EDID_VENDORS = {"BOE": "BOE", "AUO": "AUO", "SDC": "Samsung Display", "LGD": "LG Display", "CMN": "Innolux",
                 "SHP": "Sharp", "CSO": "CSOT", "IVO": "InfoVision", "TMA": "Tianma", "NCP": "Visionox"}
@@ -104,6 +132,21 @@ def decode(panel_model: Optional[str]) -> Optional[dict]:
             code = m_str[m.end(1):m.end(1) + 2]
             res = RES_CODES.get(f"{maker.upper()}:{code}") or RES_CODES.get(code)
         return {"maker": maker, "size_inch": size, "res": res}
+    for pattern, maker, size_mode in EXTRA_RULES:  # 154：既有規則都解不出才看額外規則
+        m = re.match(pattern, m_str)
+        if not m:
+            continue
+        size = None
+        try:
+            if size_mode == "3d":
+                size = int(m.group(1)) / 10
+            elif size_mode == "atna":
+                size = 10 + int(m.group(1)) + int(m.group(2)) / 10
+        except (IndexError, TypeError, ValueError):
+            size = None
+        if size is not None and not 10 <= size <= 35:
+            size = None
+        return {"maker": maker, "size_inch": size, "res": None, "extra_rule": True}
     return None
 
 
