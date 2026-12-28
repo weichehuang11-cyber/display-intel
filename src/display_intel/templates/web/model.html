@@ -9,10 +9,24 @@
 <span class="muted">關注後，這款的規格或可信度有變就會出現在首頁和「沒看過的」。</span></p>
 {% if watch_targets %}<div class="row watch-targets">{% for t in watch_targets %}<form method="post" action="/watch/target" class="row"><input type="hidden" name="type" value="{{ t.type }}"><input type="hidden" name="val" value="{{ t.val }}"><input type="hidden" name="on" value="{{ '0' if t.on else '1' }}"><input type="hidden" name="back" value="/model?k={{ rec.key|urlencode }}"><button class="small">{{ "取消關注" if t.on else "關注" }}{{ t.label }} {{ t.val }}</button></form>{% endfor %}
 <span class="muted">關注料號、品牌或技術：底下有新機型或規格變動就會出現在首頁。</span></div>{% endif %}
+{# Wave 7A：36／I63 筆記貼在機型、料號、技術；37 收藏；I66 已寫進報告；142 只給自己的備註 #}
+<h2 id="notes">我的筆記與標籤<span class="muted small-note">只存在 NAS、只有你看得到，不送 GitHub、不寫進週報</span></h2>
+<div class="notes-grid">{% for t in note_targets %}
+<details class="note-box"{% if t.note or t.tags or t.cmts or loop.first %} open{% endif %} data-type="{{ t.type }}" data-val="{{ t.val }}" data-label="{{ t.label }}">
+<summary><b>{{ t.type_label }}</b> {{ t.label }}{% for g in t.tags %} <span class="tag">#{{ g }}</span>{% endfor %}{% if t.report %} <span class="tag ok">已寫進報告</span>{% endif %}</summary>
+<form class="note-form"><label>筆記<textarea name="note" rows="3" maxlength="2000">{{ t.note }}</textarea></label>
+<label>標籤（逗號或空白分開）<input name="tags" value="{{ t.tags|join(', ') }}" maxlength="300"></label>
+<div class="row"><button type="submit" class="small">存筆記</button>
+<button type="button" class="small note-flag" data-flag="bm" aria-pressed="{{ 'true' if t.bm else 'false' }}">{{ "★ 已收藏" if t.bm else "☆ 收藏" }}</button>
+<label class="note-rep"><input type="checkbox" class="note-flag-ck" data-flag="report"{% if t.report %} checked{% endif %}> 已寫進報告</label></div></form>
+<div class="note-cmts"><b class="small">備註（只給自己）</b><ul class="list note-cl">{% for c in t.cmts %}<li><span class="muted">{{ c.at|tw }}</span> {{ c.text }} <button type="button" class="small note-cdel" data-i="{{ loop.index0 }}" aria-label="刪除這則備註">刪除</button></li>{% endfor %}</ul>
+<form class="note-cmt row"><input name="text" maxlength="500" placeholder="加一則備註…" aria-label="加一則備註"><button class="small">加入</button></form></div>
+<p class="muted note-msg" role="status"></p></details>{% endfor %}</div>
+<p class="muted">全部筆記、收藏與「已寫進報告」在畫面角落的「筆記」按鈕裡看，也能收藏目前這一頁。</p>
 <p>{{ card.screen }}{% if card.bright %}<br>{{ card.bright }}{% endif %}{% if card.gamut %}<br>{{ card.gamut }}{% endif %}<br>{{ card.panel }}{% if card.price %}・{{ card.price }}{% endif %}</p>
 <p class="muted">第一次看到 {{ row.fs }}・最後更新 {{ row.lu }}・規格完整度 {{ row.done }}%{% if row.q %}・{{ row.q }}{% endif %}
 ・<span class="tag" id="life" title="依第一次看到與最後更新推算，不是官方停產資訊">{{ life.text }}</span>
-{% if rec.source_url and safe_url(rec.source_url) %}・<a href="{{ safe_url(rec.source_url) }}" rel="noopener noreferrer" target="_blank">建立紀錄的文章</a>{% endif %}</p>
+{% if rec.source_url and safe_url(rec.source_url) %}・<a href="{{ safe_url(rec.source_url) }}" rel="noopener noreferrer" target="_blank">建立紀錄的文章</a> <button type="button" class="small bm-art" data-val="{{ safe_url(rec.source_url) }}" data-label="{{ (rec.spec.brand ~ ' ' ~ rec.spec.model ~ '：建立紀錄的文章')[:150] }}" aria-pressed="{{ 'true' if safe_url(rec.source_url) in art_bm else 'false' }}">{{ "★ 已收藏文章" if safe_url(rec.source_url) in art_bm else "☆ 收藏文章" }}</button>{% endif %}</p>
 {% if flags %}<div class="notice warn"><b>查核提醒</b><ul>{% for f in flags %}<li>{{ f }}</li>{% endfor %}</ul></div>{% endif %}
 {# 124：同機型不同面板料號對照（取代原本只有連結的一行） #}
 <h2 id="opts">同機型螢幕選配對照<span class="muted small-note">同品牌、同機型名稱的各面板料號並排</span></h2>
@@ -56,7 +70,7 @@
 <p class="muted">全部名詞與縮寫見<a href="/howto">怎麼用</a>。</p>{% endif %}
 <h2>歷次變更</h2>{% if events %}<ul class="list">{% for e in events %}<li><span class="tag">{{ e.kind }}</span>{% if e.tag %}<span class="tag">{{ e.tag }}</span>{% endif %}{{ e.at }}
 {% if e.sent %}<span class="muted">（{{ e.sent }} 週報）</span>{% endif %}{% if e.changes %}<div>{{ e.changes }}</div>{% endif %}
-{% if e.url %}<div class="muted"><a href="{{ e.url }}" rel="noopener noreferrer" target="_blank">{{ e.src or "出處" }}</a></div>{% elif e.src %}<div class="muted">{{ e.src }}</div>{% endif %}</li>{% endfor %}</ul>
+{% if e.url %}<div class="muted"><a href="{{ e.url }}" rel="noopener noreferrer" target="_blank">{{ e.src or "出處" }}</a>{% if safe_url(e.url) %} <button type="button" class="small bm-art" data-val="{{ e.url }}" data-label="{{ (rec.spec.brand ~ ' ' ~ rec.spec.model ~ '：' ~ (e.src or '出處') ~ ' ' ~ e.at)[:150] }}" aria-pressed="{{ 'true' if e.url in art_bm else 'false' }}">{{ "★ 已收藏文章" if e.url in art_bm else "☆ 收藏文章" }}</button>{% endif %}</div>{% elif e.src %}<div class="muted">{{ e.src }}</div>{% endif %}</li>{% endfor %}</ul>
 {% else %}<p class="muted">沒有變更紀錄。</p>{% endif %}
 <h2 id="fix">更正這個機型</h2>
 {% if pending %}<p>這個機型已有 {{ pending|length }} 筆網頁更正，見<a href="/corrections">更正</a>。</p>{% endif %}

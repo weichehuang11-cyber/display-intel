@@ -274,3 +274,19 @@ li.vpad{padding:0!important;margin:0!important;border:0!important;background:non
 #ftable .colrs{position:absolute;top:0;right:-3px;width:8px;height:100%;cursor:col-resize;touch-action:none;z-index:4;user-select:none}
 #ftable .colrs:hover,#ftable.colresizing .colrs{background:rgba(11,107,203,.25)}#ftable.colresizing{user-select:none;cursor:col-resize}
 @media print{#ftable .colrs{display:none}}
+/* Wave 7A 筆記、收藏與報告狀態：機型頁筆記格（桌機三欄、手機一欄）與全站「筆記」抽屜（手機下方、桌機右側） */
+.notes-grid{display:grid;grid-template-columns:1fr;gap:8px}
+.note-box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px}.note-box summary{cursor:pointer;min-height:44px;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.note-box textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);font:inherit;color:inherit}
+.note-box input[name=tags],.note-box input[name=text],.notes-drawer select{flex:1;min-width:0;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.note-box label{display:block;font-size:.85rem;margin:4px 0}.note-rep{display:inline-flex!important;align-items:center;gap:4px;min-height:44px}
+.note-cl li{padding:6px 10px}button.bm-art{margin-left:4px}
+.notes-fab{position:fixed;right:16px;bottom:16px;z-index:20;border-radius:22px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.notes-drawer{position:fixed;z-index:21;background:var(--bg);border:1px solid var(--line);box-shadow:0 0 18px rgba(0,0,0,.25);overflow:auto;padding:10px 14px;display:flex;flex-direction:column;gap:8px}
+.notes-drawer[hidden]{display:none}.nd-h{display:flex;align-items:center;justify-content:space-between}.nd-f select{flex:1 1 30%}
+.nd-it .row{margin-top:4px}
+@media (max-width:1023px){.notes-drawer{left:0;right:0;bottom:0;max-height:82vh;border-radius:14px 14px 0 0;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+  .notes-fab{bottom:calc(16px + env(safe-area-inset-bottom))}.nd-f select{flex:1 1 100%}}
+@media (min-width:1024px){.notes-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+  .notes-drawer{top:0;right:0;bottom:0;width:420px}}
+@media print{.notes-fab,.notes-drawer,.note-cmt,.note-form .row,button.bm-art{display:none!important}}

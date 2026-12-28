@@ -378,6 +378,40 @@ class State:
             _write_json(self.rumor_review_path, r)
             return prev
 
+    # Wave 7A 筆記、收藏與報告狀態 -------------------------------------------
+    @property
+    def notes_path(self) -> Path:
+        return self.root / "notes.json"
+
+    def notes(self) -> dict:
+        with self.lock:
+            raw = _read_json(self.notes_path, {})
+        out = {}
+        for e in (raw.values() if isinstance(raw, dict) else []):
+            c = clean_note_entry(e)
+            if c:
+                out[note_key(c["type"], c["val"])] = c
+        return out
+
+    def note_update(self, typ: str, val: str, label: str, op: str, data: dict) -> dict | None:
+        """改一筆筆記／收藏；全部清空就刪掉那筆。回傳改完的紀錄（刪掉回 None）。"""
+        t = note_target(typ, val, label)
+        if not t:
+            raise ValueError("這個對象不能記筆記或收藏")
+        with self.lock:
+            n = self.notes()
+            k = note_key(t["type"], t["val"])
+            base = n.get(k) or (t | {"note": "", "tags": [], "cmts": [], "bm": False, "report": False})
+            e = clean_note_entry(note_apply(base | {"label": t["label"]}, op, data, now_utc().isoformat()))
+            if e is None:
+                n.pop(k, None)
+            else:
+                n[k] = e
+            if len(n) > NOTES_MAX:
+                n = dict(sorted(n.items(), key=lambda kv: kv[1].get("at", ""))[-NOTES_MAX:])
+            _write_json(self.notes_path, n)
+            return e
+
     # 同步 -------------------------------------------------------------
     def sync_info(self) -> dict:
         return _read_json(self.root / "sync.json", {})
@@ -2335,6 +2369,139 @@ def _target_link(typ: str, val: str) -> str:
     return "/search?" + ("fb=" if typ == "brand" else "ft=") + quote(val, safe="")
 
 
+# ---------------------------------------------------------------- Wave 7A 筆記、收藏與報告狀態
+# 36 機型筆記與標籤、I63 筆記貼在機型／料號／技術、37 文章與訊號收藏、I66「已寫進報告」、142 只給自己的備註。
+# 全部存在 NAS 的 web-state/notes.json（不進 git、不送 GitHub、不對外分享）。
+# 對答案掛勾：收藏＝「猜這筆以後會用到」，標「已寫進報告」＝對答案；notes_view 的 stats.rate 是收藏後真的寫進報告的比例，只顯示不改任何排序或權重。
+NOTE_TYPES = {"model": "機型", "pm": "料號", "tech": "技術", "art": "文章", "sig": "訊號", "page": "頁面"}
+NOTE_TEXT_MAX, NOTE_TAG_LEN, NOTE_TAGS_MAX, NOTE_CMT_LEN, NOTE_CMTS_MAX, NOTES_MAX = 2000, 20, 12, 500, 50, 3000
+
+
+def note_key(typ: str, val: str) -> str:
+    return f"{typ}:{_fold(val) if typ in ('pm', 'tech') else str(val or '').strip()}"
+
+
+def clean_tags(v) -> list[str]:
+    """「客戶A, OLED、#待查」→ ["客戶A", "OLED", "待查"]；去重（不分大小寫）、每個最多 20 字、最多 12 個。"""
+    parts = v if isinstance(v, list) else re.split(r"[,，、;；#\s]+", str(v or ""))
+    out, seen = [], set()
+    for p in parts:
+        t = str(p or "").strip().lstrip("#")[:NOTE_TAG_LEN]
+        if t and t.casefold() not in seen:
+            seen.add(t.casefold())
+            out.append(t)
+    return out[:NOTE_TAGS_MAX]
+
+
+def note_target(typ: str, val: str, label: str = "") -> dict | None:
+    """檢查要貼筆記或收藏的對象。文章只收 http/https；訊號、頁面只收站內路徑或 http/https。不合格回 None。"""
+    typ, val = str(typ or ""), str(val or "").strip()[:600]
+    if typ not in NOTE_TYPES or not val:
+        return None
+    if typ == "model":
+        link = "/model?k=" + quote(val, safe="")
+    elif typ in ("pm", "tech"):
+        link = _target_link(typ, val)
+    elif typ == "art":
+        link = archive.safe_url(val)
+    else:
+        link = archive.safe_url(val) or (val if _safe_back(val, "") == val else "")
+    if not link:
+        return None
+    lab = re.sub(r"\s+", " ", str(label or "")).strip()[:160] or val[:160]
+    return {"type": typ, "val": val, "label": lab, "link": link}
+
+
+def _note_empty(e: dict) -> bool:
+    return not (e.get("note") or e.get("tags") or e.get("cmts") or e.get("bm") or e.get("report"))
+
+
+def clean_note_entry(e) -> dict | None:
+    if not isinstance(e, dict):
+        return None
+    t = note_target(e.get("type"), e.get("val"), e.get("label"))
+    if not t:
+        return None
+    cm = [{"at": str(c.get("at", ""))[:40], "text": str(c.get("text", ""))[:NOTE_CMT_LEN]}
+          for c in (e.get("cmts") or []) if isinstance(c, dict) and str(c.get("text", "")).strip()][-NOTE_CMTS_MAX:]
+    out = t | {"note": str(e.get("note") or "")[:NOTE_TEXT_MAX], "tags": clean_tags(e.get("tags") or []), "cmts": cm,
+               "bm": bool(e.get("bm")), "report": bool(e.get("report")), "at": str(e.get("at") or "")[:40],
+               "bm_at": str(e.get("bm_at") or "")[:40], "report_at": str(e.get("report_at") or "")[:40]}
+    return None if _note_empty(out) else out
+
+
+def note_apply(e: dict, op: str, data: dict, at: str) -> dict:
+    """op：save（筆記＋標籤）、comment（加一則備註）、cdel（刪第 i 則備註）、flag（bm 收藏／report 已寫進報告）。回傳新的紀錄。"""
+    e = dict(e)
+    if op == "save":
+        e["note"] = str(data.get("note") or "")[:NOTE_TEXT_MAX]
+        e["tags"] = clean_tags(data.get("tags"))
+    elif op == "comment":
+        txt = str(data.get("text") or "").strip()[:NOTE_CMT_LEN]
+        if not txt:
+            raise ValueError("備註是空的")
+        e["cmts"] = (list(e.get("cmts") or []) + [{"at": at, "text": txt}])[-NOTE_CMTS_MAX:]
+    elif op == "cdel":
+        cm = list(e.get("cmts") or [])
+        try:
+            i = int(data.get("i"))
+        except (TypeError, ValueError):
+            raise ValueError("找不到這則備註")
+        if not 0 <= i < len(cm):
+            raise ValueError("找不到這則備註")
+        cm.pop(i)
+        e["cmts"] = cm
+    elif op == "flag":
+        f = data.get("flag")
+        if f not in ("bm", "report"):
+            raise ValueError("不認得的標記")
+        on = bool(data.get("on"))
+        e[f] = on
+        e[f + "_at"] = at if on else ""
+    else:
+        raise ValueError("不認得的動作")
+    e["at"] = at
+    return e
+
+
+def notes_view(notes: dict, typ: str = "", tag: str = "", flag: str = "") -> dict:
+    """清單頁／抽屜用：依最後更新排序，可依類型、標籤、收藏／已寫進報告／還沒寫篩選。"""
+    rows = sorted((e for e in notes.values() if isinstance(e, dict)), key=lambda e: e.get("at", ""), reverse=True)
+    tags: dict[str, int] = {}
+    for e in rows:
+        for t in e.get("tags", []):
+            tags[t] = tags.get(t, 0) + 1
+    bm = [e for e in rows if e.get("bm")]
+    stats = {"n": len(rows), "bm": len(bm), "report": sum(1 for e in rows if e.get("report")),
+             "bm_report": sum(1 for e in bm if e.get("report"))}
+    stats["rate"] = round(stats["bm_report"] / stats["bm"] * 100) if stats["bm"] else None
+    if typ in NOTE_TYPES:
+        rows = [e for e in rows if e.get("type") == typ]
+    if tag:
+        rows = [e for e in rows if tag.casefold() in (t.casefold() for t in e.get("tags", []))]
+    if flag == "bm":
+        rows = [e for e in rows if e.get("bm")]
+    elif flag == "report":
+        rows = [e for e in rows if e.get("report")]
+    elif flag == "todo":
+        rows = [e for e in rows if e.get("bm") and not e.get("report")]
+    return {"items": [e | {"type_label": NOTE_TYPES[e["type"]], "at_tw": tw(e.get("at") or None)} for e in rows[:500]],
+            "tags": sorted(tags.items(), key=lambda kv: (-kv[1], kv[0].casefold())), "stats": stats, "types": NOTE_TYPES}
+
+
+def model_note_targets(notes: dict, rec: PanelRecord, mrow: dict) -> list[dict]:
+    """機型頁的筆記區：這款機型、它的面板料號、面板技術各一格（沒有料號或技術就不列）。"""
+    out = []
+    for typ, val, label in (("model", rec.key, f"{rec.spec.brand or ''} {rec.spec.model or ''}".strip()),
+                            ("pm", mrow.get("pm") or "", mrow.get("pm") or ""), ("tech", mrow.get("t") or "", mrow.get("t") or "")):
+        t = note_target(typ, val, label)
+        if t:
+            e = notes.get(note_key(typ, val)) or {}
+            out.append(t | {"type_label": NOTE_TYPES[typ], "note": e.get("note", ""), "tags": e.get("tags", []),
+                            "cmts": e.get("cmts", []), "bm": e.get("bm", False), "report": e.get("report", False)})
+    return out
+
+
 def watch_items(snap: "Snapshot", watches: dict, prefs: dict | None = None) -> list[dict]:
     """關注清單與從上次看過以來的變動。紀錄被合併或改名時用 resolve_key 找現在那一筆。
     prefs（State.watch_prefs）：types 決定類型（沒寫＝機型）、groups 分組、thr 各自的門檻。"""
@@ -3258,7 +3425,10 @@ def make_handler(app: App):
                 mrow, wnow = model_row(rec), app.state.watches()
                 watch_targets = [{"type": t, "label": WATCH_TYPES[t], "val": mrow[f], "on": target_key(t, mrow[f]) in wnow}
                                  for t, f in TARGET_FIELD.items() if mrow.get(f)]
+                all_notes = app.state.notes()
                 return self._send(200, app.render("model.html", rec=rec, row=model_row(rec), fields=field_rows(rec), flags=vflags,
+                                                  note_targets=model_note_targets(all_notes, rec, mrow),
+                                                  art_bm={e["val"] for e in all_notes.values() if e["type"] == "art" and e["bm"]},
                                                   conf=confidence_reasons(rec, vflags), fix=fix_target(q.get("fix")),
                                                   timeline=field_timeline(snap.events.get(rec.key, [])), tw_w=TIMELINE_W, tw_h=TIMELINE_H,
                                                   events=list(reversed(snap.events.get(rec.key, []))), same=same,
@@ -3374,6 +3544,10 @@ def make_handler(app: App):
                                                   sizes=RANK_SIZES, f=metric, sz=size, t=tech, d=rumor, top=RANK_TOP,
                                                   sr=size_res_table(snap, cs, cr, rumor), sro=size_res_options(snap, rumor),
                                                   cs=cs, cr=cr))
+            if path == "/api/notes":
+                # Wave 7A：我的筆記與收藏（只給自己看）；?type= 類型、tag= 標籤、flag=bm／report／todo
+                return self._json(200, {"ok": True} | notes_view(app.state.notes(), q.get("type", ""), q.get("tag", "")[:NOTE_TAG_LEN],
+                                                                  q.get("flag", "")))
             if path == "/api/issue-models":
                 return self._json(200, issue_models(snap))
             if path == "/api/palette":
@@ -3523,6 +3697,11 @@ def make_handler(app: App):
                 prev = app.state.set_watch(rec.key, watch_snapshot(rec) if on else None)
                 uid = app.state.push_undo("watch", prev, "關注" if on else "取消關注")
                 return self._json(200, {"ok": True, "on": on, "undo": uid})
+            if path == "/api/notes":
+                # Wave 7A：op＝save／comment／cdel／flag；只存 NAS 的 notes.json
+                e = app.state.note_update(str(data.get("type", "")), str(data.get("val", "")), str(data.get("label", "")),
+                                          str(data.get("op", "")), data)
+                return self._json(200, {"ok": True, "entry": e, "stats": notes_view(app.state.notes())["stats"]})
             if path == "/api/undo":
                 ok, msg = app.state.undo(str(data.get("id", "")))
                 if ok:
