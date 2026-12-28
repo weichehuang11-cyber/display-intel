@@ -17,6 +17,10 @@
 <button type="button" class="small cmpdel" data-k="{{ r.key }}" aria-label="從比較移除 {{ r.spec.brand }} {{ r.spec.model }}">移除</button></h2>
 <dl class="mspec">{% for row in cmp.rows %}{% set a = row.vals[0]|string %}{% set b = row.vals[1]|string %}{% if a != "" or b != "" %}<div class="mrow{% if a != b %} diff{% else %} same{% endif %}"><dt>{{ row.label }}{% if a != b %} <span class="dmark">不同</span>{% endif %}</dt><dd{% if cmp.recs|length == 2 and i in row.best %} class="best"{% endif %}>{{ row.vals[i] if row.vals[i]|string != "" else "—" }}</dd></div>{% endif %}{% endfor %}</dl>
 </section>{% endfor %}</div>
+{% if cmp.series %}{# 159／158：同系列兩代的規格差值 #}<h2 id="cmpseries">同系列兩代升級幅度（{{ cmp.series.old_label }} → {{ cmp.series.new_label }}）</h2>
+<div class="scroll"><table class="data compare gdelta"><thead><tr><th>規格</th><th>{{ cmp.series.old_label }}</th><th>{{ cmp.series.new_label }}</th><th>差值（新減舊）</th></tr></thead><tbody>
+{% for d in cmp.series.rows %}<tr><td>{{ d.label }}</td><td>{{ d.old or "—" }}</td><td>{{ d.new or "—" }}</td><td class="gd-{{ d.cls }}">{{ d.d }}</td></tr>{% endfor %}
+</tbody></table></div><p class="muted">{{ cmp.series.rule }}兩邊都有數字才算差值，缺資料寫「資料不足」，不估算。</p>{% endif %}
 <p class="muted">數值以目前資料庫（含人工更正）為準；每個欄位的出處和原文依據在各機型頁。這一頁的網址可以加書籤。</p>
 {% endif %}
 <script id="cmpkeys" type="application/json">{{ cmp.sel|tojson }}</script>

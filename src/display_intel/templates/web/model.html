@@ -10,7 +10,27 @@
 ・<span class="tag" id="life" title="依第一次看到與最後更新推算，不是官方停產資訊">{{ life.text }}</span>
 {% if rec.source_url and safe_url(rec.source_url) %}・<a href="{{ safe_url(rec.source_url) }}" rel="noopener noreferrer" target="_blank">建立紀錄的文章</a>{% endif %}</p>
 {% if flags %}<div class="notice warn"><b>查核提醒</b><ul>{% for f in flags %}<li>{{ f }}</li>{% endfor %}</ul></div>{% endif %}
-{% if same %}<p class="muted">同機型其他螢幕選配：{% for s in same %}<a href="/model?k={{ s.k|urlencode }}">{{ ((s.sz|num) ~ '"') if s.sz }} {{ s.t }} {{ s.r }}{{ (" " ~ (s.hz|num) ~ "Hz") if s.hz }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</p>{% endif %}
+{# 124：同機型不同面板料號對照（取代原本只有連結的一行） #}
+<h2 id="opts">同機型螢幕選配對照<span class="muted small-note">同品牌、同機型名稱的各面板料號並排</span></h2>
+{% if opts.only_one %}<p class="muted" id="opts-none">無其他選配：資料裡這個機型只有這一顆面板{% if row.pm %}（<a href="/panel?p={{ row.pm|urlencode }}">{{ row.pm }}</a>）{% endif %}。</p>
+{% else %}<p class="muted">共 {{ opts.cols|length }} 種螢幕選配，{{ opts.ndiff }} 項規格不同；<span class="dmark">不同</span> 是選配之間數值不一樣，「部分未知」是有的選配沒有這項資料（不猜）。</p>
+<div class="scroll"><table class="data compare popts"><thead><tr><th>欄位</th>{% for c in opts.cols %}<th>{% if c.me %}{{ c.name }}<div class="muted">（這款）</div>{% else %}<a href="/model?k={{ c.k|urlencode }}">{{ c.name }}</a>{% endif %}</th>{% endfor %}</tr></thead><tbody>
+{% for r in opts.rows %}<tr class="{{ 'diff' if r.diff else 'same' }}"><td>{{ r.label }}{% if r.diff %} <span class="dmark">不同</span>{% elif r.partial %} <span class="muted">部分未知</span>{% endif %}</td>
+{% for v in r.vals %}<td>{% if r.f == "panel_model" and v %}<a href="/panel?p={{ v|urlencode }}">{{ v }}</a>{% else %}{{ v or "—" }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div>
+<p class="muted"><a href="/compare{% for c in opts.cols[:limit_cmp|default(4)] %}{{ '?' if loop.first else '&amp;' }}k={{ c.k|urlencode }}{% endfor %}">全部欄位並排比較</a></p>{% endif %}
+{# 158／159：同系列前後代 #}
+<h2 id="series">同系列前後代<span class="muted small-note">{{ series.rule }}</span></h2>
+{% if not series.me %}<p class="muted" id="series-none">機型名稱看不出世代（沒有年份或 Gen 數字），不做前後代比較。</p>
+{% else %}<p class="muted">系列：{{ rec.spec.brand }} {{ series.me.name }}・這款是 {{ series.me.label }}</p>
+{% for m in series.missing %}<p class="notice series-missing">{{ m }}</p>{% endfor %}
+{% for pr in series.pairs %}<h3>{{ pr.title }}{% if pr.gap %}<span class="muted small-note">{{ pr.gap }}</span>{% endif %}</h3>
+<div class="scroll"><table class="data compare gdelta"><thead><tr><th>規格</th><th>{% if pr.old.key == rec.key %}{{ pr.old_label }}（這款）{% else %}<a href="/model?k={{ pr.old.key|urlencode }}">{{ pr.old_label }}</a>{% endif %}</th>
+<th>{% if pr.new.key == rec.key %}{{ pr.new_label }}（這款）{% else %}<a href="/model?k={{ pr.new.key|urlencode }}">{{ pr.new_label }}</a>{% endif %}</th><th>差值（新減舊）</th></tr></thead><tbody>
+{% for d in pr.rows %}<tr><td>{{ d.label }}</td><td>{{ d.old or "—" }}</td><td>{{ d.new or "—" }}</td><td class="gd-{{ d.cls }}">{{ d.d }}</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="muted">{% if pr.options > 1 %}那一代有 {{ pr.options }} 種螢幕選配，挑同尺寸、同面板技術的那款比。{% endif %}<a href="/compare?k={{ pr.old.key|urlencode }}&amp;k={{ pr.new.key|urlencode }}">兩代並排比較</a></p>{% endfor %}
+<p class="muted">兩邊都有數字才算差值；任一邊沒有資料寫「資料不足」，不估算。</p>{% endif %}
 {% if peers %}<h2 id="peers">同價位競品<span class="muted small-note">美元起價 ±{{ peer_pct }}%，這款 US${{ "{:,}".format(row.usd) }}</span></h2><div class="scroll"><table class="data"><tr><th>機型</th><th>螢幕</th><th>起價</th><th>差多少</th></tr>
 {% for p in peers %}<tr><td><a href="/model?k={{ p.k|urlencode }}">{{ p.b }} {{ p.m }}</a></td><td>{{ ((p.sz|num) ~ '"') if p.sz }} {{ p.t }} {{ p.r }}{{ (" " ~ (p.hz|num) ~ "Hz") if p.hz }}{{ (" " ~ (p.sdr|num) ~ " nits") if p.sdr }}</td>
 <td>US${{ "{:,}".format(p.usd) }}</td><td>{{ p.diff }}</td></tr>{% endfor %}</table></div>
@@ -19,7 +39,7 @@
 {% for p in similar %}<li><a href="/model?k={{ p.k|urlencode }}">{{ p.b }} {{ p.m }}</a> <span class="muted">{{ ((p.sz|num) ~ '"') if p.sz }} {{ p.t }} {{ p.r }}{{ (" " ~ (p.hz|num) ~ "Hz") if p.hz }}{{ (" " ~ (p.sdr|num) ~ " nits") if p.sdr }}・{{ p.why }}</span></li>{% endfor %}</ul>
 <p class="muted">不含傳聞（D）和同機型其他選配。<a href="/compare?k={{ rec.key|urlencode }}{% for p in similar[:3] %}&amp;k={{ p.k|urlencode }}{% endfor %}">和前 3 款並排比較</a></p>{% endif %}
 <h2>全部欄位</h2><div class="scroll"><table class="data"><tr><th>欄位</th><th>數值</th><th>出處</th><th>原文依據</th></tr>
-{% for f in fields %}<tr{% if f.manual %} class="manual"{% endif %}><td>{{ f.label }}</td><td>{{ f.v }}</td>
+{% for f in fields %}<tr{% if f.manual %} class="manual"{% endif %}><td>{{ f.label }}</td><td>{% if f.f == "panel_model" %}<a href="/panel?p={{ f.v|urlencode }}">{{ f.v }}</a>{% else %}{{ f.v }}{% endif %}</td>
 <td>{% if f.url %}<a href="{{ f.url }}" rel="noopener noreferrer" target="_blank">{{ f.src }}</a>{% else %}{{ f.src }}{% endif %}{% if f.corroborated %}<div class="muted">一致：{{ f.corroborated }}</div>{% endif %}</td>
 <td class="muted">{{ "" if f.manual else f.evidence }}</td></tr>{% endfor %}</table></div>
 {% if rec.ppi or rec.aspect_ratio %}<p class="muted">程式計算：{% if rec.ppi %}{{ rec.ppi|num }} PPI{% endif %} {{ rec.aspect_ratio or "" }} {% if rec.density_class %}像素密度{{ rec.density_class }}{% endif %}</p>{% endif %}

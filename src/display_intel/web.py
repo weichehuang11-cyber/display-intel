@@ -866,7 +866,244 @@ def compare_table(snap: "Snapshot", keys: list[str]) -> dict:
         add(f, label, vals, raw)
     add("_fs", "第一次看到", [m["fs"] for m in rows_meta], [None] * len(recs))
     add("_lu", "最後更新", [m["lu"] for m in rows_meta], [None] * len(recs))
-    return {"recs": recs, "rows": rows, "missing": missing, "sel": [r.key for r in recs]}
+    return {"recs": recs, "rows": rows, "missing": missing, "sel": [r.key for r in recs], "series": compare_series(recs)}
+
+
+# ---------------------------------------------------------------- Wave 2A：面板料號對照、料號反查、同系列前後代
+# 124 同機型不同面板料號對照、152／I58 料號頁（用在哪些機型＋時間線）、159 規格升級幅度、158 今年與去年同系列
+
+PANEL_OPT_FIELDS = [("panel_model", "面板料號"), ("panel_maker", "面板廠"), ("panel_tech", "面板技術"), ("size_inch", "尺寸"),
+                    ("_res", "解析度"), ("refresh_hz", "刷新率"), ("sdr_nits", "SDR 亮度"), ("hdr_peak_nits", "HDR 峰值亮度"),
+                    ("dci_p3_pct", "DCI-P3"), ("srgb_pct", "sRGB"), ("surface", "表面處理"), ("touch", "觸控"),
+                    ("pwm_hz", "PWM 頻率"), ("_usd", "美元起價（約）")]
+_PANEL_SEP = re.compile(r"[\s\-_‐‑‒–—―－]+")
+
+
+def norm_panel(pm) -> str:
+    """料號比對用：全形轉半形、轉大寫、去掉空白與各種連字號／底線。「ATNA60DL01-0」「atna60dl01 0」「ATNA60DL010」視為同一顆。"""
+    import unicodedata
+    return _PANEL_SEP.sub("", unicodedata.normalize("NFKC", str(pm or "")).upper())
+
+
+def panel_kind(pm) -> dict:
+    """料號種類說明（只讀 panel_decode）：EDID 識別碼、筆電品牌自己的 EDID 名稱，或一般面板廠料號（附料號推算的面板廠）。"""
+    from . import panel_decode as pd
+    if not norm_panel(pm):
+        return {"kind": "", "note": ""}
+    if pd.is_edid_code(pm):
+        return {"kind": "edid", "note": "這是 EDID 識別碼：看得出面板廠，但不是面板料號，不同面板可能共用同一個代碼。"}
+    if pd.laptop_vendor_panel_name(pm):
+        return {"kind": "vendor", "note": "這是筆電品牌自己的 EDID 名稱，不是面板廠料號，看不出是哪家面板廠。"}
+    d = pd.decode(pm) or {}
+    return {"kind": "part", "note": f"依料號開頭推算是 {d['maker']} 的面板。" if d.get("maker") else ""}
+
+
+def _opt_val(rec: PanelRecord, f: str) -> str:
+    s = rec.spec
+    if f == "_res":
+        return f"{s.res_w}×{s.res_h}" if s.res_w and s.res_h else ""
+    if f == "_usd":
+        p = _price_usd(rec)
+        return f"${p:,.0f}" if p else ""
+    if f == "panel_maker":
+        return s.panel_maker or ""  # 只用紀錄寫的面板廠，不用料號推算補
+    v = getattr(s, f, None)
+    if isinstance(v, bool):
+        return "是" if v else "否"
+    if isinstance(v, list):
+        return "、".join(map(str, v))
+    return str(_num(v)) if v not in (None, "", []) else ""
+
+
+def same_model_recs(snap: "Snapshot", rec: PanelRecord) -> list[PanelRecord]:
+    """同品牌、同機型名稱（不分大小寫）、不是 E 的其他紀錄（＝同機型的其他螢幕選配）。"""
+    b, m = (rec.spec.brand or "").lower(), (rec.spec.model or "").lower()
+    return sorted((r for r in snap.records.values() if r.key != rec.key and r.confidence != Confidence.E
+                   and (r.spec.brand or "").lower() == b and (r.spec.model or "").lower() == m), key=lambda r: r.key)
+
+
+def panel_options(snap: "Snapshot", rec: PanelRecord) -> dict:
+    """124：同機型各螢幕選配並排（這款在第一欄），每列標出選配之間不一樣的規格。
+    有值的選配之間數值不同＝「不同」；有的選配沒有資料＝「部分未知」（不當成相同，也不猜）。只有一顆料號時 only_one=True。"""
+    recs = [rec] + same_model_recs(snap, rec)
+    rows = []
+    for f, label in PANEL_OPT_FIELDS:
+        vals = [_opt_val(r, f) for r in recs]
+        if not any(vals):
+            continue
+        known = {norm_panel(v) if f == "panel_model" else v for v in vals if v}
+        rows.append({"f": f, "label": label, "vals": vals, "diff": len(known) > 1, "partial": "" in vals and len(recs) > 1})
+    return {"cols": [{"k": r.key, "pm": r.spec.panel_model or "", "me": r.key == rec.key,
+                      "name": " ".join(x for x in [(f'{_num(r.spec.size_inch)}"' if r.spec.size_inch else ""),
+                                                   r.spec.panel_tech or "", _opt_val(r, "_res")] if x) or r.key}
+                     for r in recs],
+            "rows": rows, "only_one": len(recs) == 1, "ndiff": sum(1 for r in rows if r["diff"])}
+
+
+def _panel_dates(snap: "Snapshot", rec: PanelRecord, want: str) -> dict:
+    """I58：這款紀錄的日期。first_seen（第一次看到）、last_updated（最後更新）；事件裡面板料號改成這顆的時間（since）。
+    只用資料裡有的，沒有就是空字串（頁面標「日期待補」）。"""
+    since = ""
+    for e in sorted(snap.events.get(rec.key, []) if getattr(snap, "events", None) else [], key=lambda e: e.get("iso", "")):
+        ch = (e.get("raw") or {}).get("panel_model")
+        if ch and norm_panel(ch[1]) == want and e.get("iso"):
+            since = tw(e["iso"], "%Y-%m-%d")
+            break
+    return {"fs": tw(rec.first_seen, "%Y-%m-%d") if rec.first_seen else "",
+            "lu": tw(rec.last_updated, "%Y-%m-%d") if rec.last_updated else "", "since": since}
+
+
+def panel_usage(snap: "Snapshot", p: str) -> dict:
+    """152／I58：由面板料號反查使用的機型（正規化後完全相同才算），依時間排（第一次看到早的在前）；
+    沒有日期的列排最後、標「日期待補」。不含 E。"""
+    want = norm_panel(p)
+    out = {"q": (p or "").strip(), "norm": want, "rows": [], "kind": panel_kind(p), "spellings": []}
+    if not want:
+        return out
+    rows, spell = [], set()
+    for r in snap.records.values():
+        if r.confidence == Confidence.E or norm_panel(r.spec.panel_model) != want:
+            continue
+        spell.add(r.spec.panel_model.strip())
+        row = model_row(r)
+        row.update(_panel_dates(snap, r, want))
+        row["date"] = row["since"] or row["fs"]
+        row["conf"] = r.confidence.label
+        rows.append(row)
+    rows.sort(key=lambda x: (x["date"] == "", x["date"], x["b"].lower(), x["m"].lower(), x["k"]))
+    out["rows"] = rows
+    out["spellings"] = sorted(spell)
+    out["models"] = len({(x["b"].lower(), x["m"].lower()) for x in rows})
+    return out
+
+
+# 159／158：同系列前後代。資料裡沒有「系列／世代」欄位，用保守規則：同品牌、機型名稱去掉世代標記後相同。
+# 世代標記只認兩種：4 位數年份（2019～2039，例如「Zenbook 14 (2026)」）、Gen 數字（「Gen 3」「3rd Gen」「第 3 代」）。
+# 名稱看不出世代的不配對（不用上市時間或第一次看到去猜，也不重切世代）。
+SERIES_RULE = ("同系列判斷：同品牌、機型名稱拿掉世代標記後相同。世代標記只認名稱裡的年份（例如 2025、2026）"
+               "或「Gen 數字／第幾代」；名稱看不出世代的機型不做前後代比較。")
+_GEN_YEAR = re.compile(r"(?<![0-9A-Za-z])(20[1-3]\d)(?![0-9A-Za-z])")
+_GEN_NUM = re.compile(r"(?i)(?<![0-9A-Za-z])(?:gen\s*(\d{1,2})|(\d{1,2})\s*(?:st|nd|rd|th)\s*gen|第\s*(\d{1,2})\s*代)(?![0-9A-Za-z])")
+SERIES_DELTA = [("size_inch", "尺寸", "吋"), ("res_w", "水平解析度", "px"), ("res_h", "垂直解析度", "px"),
+                ("refresh_hz", "刷新率", "Hz"), ("sdr_nits", "SDR 亮度", "nits"), ("hdr_peak_nits", "HDR 峰值亮度", "nits"),
+                ("dci_p3_pct", "DCI-P3", "%"), ("srgb_pct", "sRGB", "%"), ("pwm_hz", "PWM 頻率", "Hz"),
+                ("response_ms", "反應時間", "ms"), ("_usd", "美元起價（約）", "US$")]
+SERIES_TEXT = [("panel_tech", "面板技術"), ("panel_maker", "面板廠"), ("panel_model", "面板料號")]
+
+
+def series_of(rec: PanelRecord) -> dict | None:
+    """機型 → {"key": 系列比對鍵, "name": 系列名, "gen": 世代數字, "kind": "year"|"gen", "label": "2026 款"|"第 3 代"}；
+    名稱看不出世代回傳 None。年份與 Gen 同時出現、或出現兩個以上年份時不判斷（回傳 None）。"""
+    model = rec.spec.model or ""
+    years = _GEN_YEAR.findall(model)
+    gens = [next(g for g in m.groups() if g) for m in _GEN_NUM.finditer(model)]
+    if len(years) + len(gens) != 1:
+        return None
+    if years:
+        kind, gen, rest = "year", int(years[0]), _GEN_YEAR.sub(" ", model)
+    else:
+        kind, gen, rest = "gen", int(gens[0]), _GEN_NUM.sub(" ", model)
+    name = re.sub(r"\s+", " ", re.sub(r"[（()）\[\]]", " ", rest)).strip(" -–,")
+    if not name:
+        return None
+    return {"key": f"{(rec.spec.brand or '').strip().lower()}|{name.lower()}|{kind}", "name": name, "gen": gen, "kind": kind,
+            "label": f"{gen} 款" if kind == "year" else f"第 {gen} 代"}
+
+
+def _delta_val(rec: PanelRecord, f: str):
+    if f == "_usd":
+        return _price_usd(rec)
+    v = getattr(rec.spec, f, None)  # 只用紀錄裡的規格欄位，不用推算的尺寸、解析度
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def gen_delta(old: PanelRecord, new: PanelRecord) -> list[dict]:
+    """159：兩代規格差值（新減舊）。兩邊都有數字才算差值；任一邊缺就寫「資料不足」，不估算。文字欄位只說相同或改變。"""
+    rows = []
+    for f, label, unit in SERIES_DELTA:
+        a, b = _delta_val(old, f), _delta_val(new, f)
+        if a is None and b is None:
+            continue
+        if a is None or b is None:
+            d, cls = "資料不足", "na"
+        else:
+            diff = b - a
+            if diff == 0:
+                d, cls = "相同", "same"
+            else:
+                pct = f"（{diff / a * 100:+.0f}%）" if a else ""
+                d = (f"{'+' if diff > 0 else '−'}US${abs(diff):,.0f}{pct}" if f == "_usd"
+                     else f"{'+' if diff > 0 else '−'}{_num(round(abs(diff), 2))} {unit}{pct}")
+                cls = "up" if (diff > 0) != (f in LOWER_BETTER or f == "response_ms") else "down"
+                if f in ("size_inch", "_usd"):
+                    cls = "chg"  # 尺寸、價格沒有好壞
+        rows.append({"label": label, "old": _opt_val(old, f) if f == "_usd" else (_num(a) if a is not None else ""),
+                     "new": _opt_val(new, f) if f == "_usd" else (_num(b) if b is not None else ""), "d": d, "cls": cls})
+    for f, label in SERIES_TEXT:
+        a, b = (getattr(old.spec, f, None) or "").strip(), (getattr(new.spec, f, None) or "").strip()
+        if not a and not b:
+            continue
+        same = (norm_panel(a) == norm_panel(b)) if f == "panel_model" else (a.lower() == b.lower())
+        rows.append({"label": label, "old": a, "new": b, "d": "資料不足" if not a or not b else ("相同" if same else "改變"),
+                     "cls": "na" if not a or not b else ("same" if same else "chg")})
+    return rows
+
+
+def _pick_in_gen(cands: list[PanelRecord], rec: PanelRecord) -> PanelRecord:
+    """同一代有多個螢幕選配時，挑最接近這款的：同尺寸、同面板技術優先，再看規格完整度。"""
+    def score(r):
+        known, total = analytics.completeness(r)
+        return (r.spec.size_inch != rec.spec.size_inch, (r.spec.panel_tech or "").lower() != (rec.spec.panel_tech or "").lower(),
+                -(known / total if total else 0), r.key)
+    return sorted(cands, key=score)[0]
+
+
+def series_compare(snap: "Snapshot", rec: PanelRecord) -> dict:
+    """158／159：這款的上一代、下一代（同系列、世代數字最接近的一代）。缺一代就在 missing 寫明缺哪一代，不假裝有比較。"""
+    me = series_of(rec)
+    out = {"rule": SERIES_RULE, "me": me, "pairs": [], "missing": []}
+    if not me:
+        return out
+    gens: dict[int, list[PanelRecord]] = {}
+    for r in snap.records.values():
+        if r.confidence == Confidence.E:
+            continue
+        s = series_of(r)
+        if s and s["key"] == me["key"] and s["gen"] != me["gen"]:
+            gens.setdefault(s["gen"], []).append(r)
+    older = [g for g in gens if g < me["gen"]]
+    newer = [g for g in gens if g > me["gen"]]
+    unit = (lambda g: f"{g} 款") if me["kind"] == "year" else (lambda g: f"第 {g} 代")
+    if older:
+        g = max(older)
+        o = _pick_in_gen(gens[g], rec)
+        gap = me["gen"] - g
+        out["pairs"].append({"title": f"{unit(g)} → {unit(me['gen'])}", "old": o, "new": rec, "old_label": unit(g),
+                             "new_label": unit(me["gen"]), "rows": gen_delta(o, rec), "options": len(gens[g]),
+                             "gap": f"中間缺 {unit(me['gen'] - 1)}" if gap == 2 else (f"中間缺 {gap - 1} 代" if gap > 2 else "")})
+    else:
+        out["missing"].append(f"缺少上一代（{unit(me['gen'] - 1)}）：資料裡沒有同系列更早的機型，不做比較。")
+    if newer:
+        g = min(newer)
+        n = _pick_in_gen(gens[g], rec)
+        gap = g - me["gen"]
+        out["pairs"].append({"title": f"{unit(me['gen'])} → {unit(g)}", "old": rec, "new": n, "old_label": unit(me["gen"]),
+                             "new_label": unit(g), "rows": gen_delta(rec, n), "options": len(gens[g]),
+                             "gap": f"中間缺 {unit(me['gen'] + 1)}" if gap == 2 else (f"中間缺 {gap - 1} 代" if gap > 2 else "")})
+    else:
+        out["missing"].append(f"缺少下一代（{unit(me['gen'] + 1)}）：資料裡還沒有同系列較新的機型。")
+    return out
+
+
+def compare_series(recs: list[PanelRecord]) -> dict | None:
+    """並排比較頁：剛好 2 款、同系列、不同世代時，附舊→新的規格差值（159／158）；其他情況回傳 None。"""
+    if len(recs) != 2:
+        return None
+    a, b = series_of(recs[0]), series_of(recs[1])
+    if not a or not b or a["key"] != b["key"] or a["gen"] == b["gen"]:
+        return None
+    (old, so), (new, sn) = sorted([(recs[0], a), (recs[1], b)], key=lambda x: x[1]["gen"])
+    return {"old_label": so["label"], "new_label": sn["label"], "name": sn["name"], "rows": gen_delta(old, new), "rule": SERIES_RULE}
 
 
 # 怎麼用頁的名詞解釋（166）與縮寫對照（167）。只寫一般公認的定義；各家量法不同的地方直接講。
@@ -2156,7 +2393,8 @@ def make_handler(app: App):
                                                   card=report.panel_card(rec), watching=watching,
                                                   peers=price_peers(snap, rec.key), peer_pct=PEER_PCT,
                                                   similar=similar_models(snap, rec.key), life=lifecycle(rec),
-                                                  terms=model_terms(rec)))
+                                                  terms=model_terms(rec), opts=panel_options(snap, rec),
+                                                  series=series_compare(snap, rec)))
             if path == "/issues":
                 return self._send(200, app.render("issues.html", issues=snap.issues, q=q.get("q", ""),
                                                   ic=chart_issue_counts(snap.issues), ch_w=CH_W, ch_h=CH_H, ch_pad=CH_PAD,
@@ -2202,6 +2440,10 @@ def make_handler(app: App):
                     return self._send(404, b"not found", "text/plain")
                 return self._send(200, ("\ufeff" + p["csv_text"]).encode("utf-8"), "text/csv; charset=utf-8",
                                   {"Content-Disposition": f'attachment; filename="{p["csv"]}"'})
+            if path == "/panel":
+                # 152／I58：面板料號頁（用在哪些機型、依時間排）；沒帶料號就只顯示查詢框
+                pq = (q.get("p", "") or "").strip()[:80]
+                return self._send(200, app.render("panel.html", pu=panel_usage(snap, pq)))
             if path == "/compare":
                 keys = [k for k in parse_qs(urlsplit(self.path).query).get("k", []) if k][:COMPARE_MAX]
                 return self._send(200, app.render("compare.html", cmp=compare_table(snap, keys), limit=COMPARE_MAX))
