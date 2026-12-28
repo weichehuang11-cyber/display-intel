@@ -268,6 +268,35 @@ $$('button.watch').forEach(function(b){b.addEventListener('click',function(){var
     b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'取消關注':'關注';toast(on?'已關注，有變動會在首頁出現':'已取消關注',j.undo)})
     .catch(function(){b.disabled=false;toast('連不到 NAS，沒有存')})})});
 
+// ---------- I18 存下的條件 × 近 7 天新機（首頁關注清單的提醒，只在這台裝置比對，不寄信） ----------
+// 規則照查找頁 run()：q 全文（含解析度叫法）、fb fm ft fcv ftc 完全相同、fs1 fs2 fhz frw fsdr fp1 fp2 數值範圍、fc 可信度、fd1 fd2 第一次看到、fman。
+// 只影響排序的 s、d 和其他不認得的參數忽略。
+function savedMatch(r,qs,RM){var p=new URLSearchParams(qs||'');
+  function n(k){var v=parseFloat(p.get(k));return isNaN(v)?null:v}
+  var words=RM.n(p.get('q')||p.get('fq')||'').split(/\s+/).filter(Boolean),b=p.get('fb'),m=p.get('fm'),t=p.get('ft'),cv=p.get('fcv'),tc=p.get('ftc'),c=p.get('fc'),d1=p.get('fd1'),d2=p.get('fd2');
+  var s1=n('fs1'),s2=n('fs2'),hz=n('fhz'),rw=n('frw'),sdr=n('fsdr'),p1=n('fp1'),p2=n('fp2');
+  if(b&&r.b!==b)return false;if(m&&r.mk!==m)return false;if(t&&r.t!==t)return false;
+  if(s1!=null&&!(r.sz>=s1))return false;if(s2!=null&&!(r.sz<=s2))return false;
+  if(hz!=null&&!(r.hz>=hz))return false;if(rw!=null&&!(r.rw>=rw))return false;if(sdr!=null&&!(r.sdr>=sdr))return false;
+  if(p1!=null&&!(r.usd>=p1))return false;if(p2!=null&&!(r.usd<=p2))return false;if(cv&&r.cv!==cv)return false;
+  if(tc&&r.tc!==tc)return false;if(c&&c.indexOf(r.c)<0)return false;if(d1&&r.fs<d1)return false;if(d2&&r.fs>d2)return false;
+  if(p.get('fman')&&!r.manual)return false;
+  if(words.length){var x=RM.n(r.x+' '+r.r+' '+(r.sz||'')+' '+(r.hz?r.hz+'hz':''));for(var i=0;i<words.length;i++)if(!RM.hit(x,words[i]))return false}
+  return true}
+(function(){var nm=$('#newmodels'),box=$('#watch-alerts');if(!nm||!box)return;
+  var rows=[],sv=[];try{rows=JSON.parse(nm.textContent)||[]}catch(e){}
+  try{sv=JSON.parse(localStorage.getItem('di-saved')||'[]');sv=Array.isArray(sv)?sv.filter(function(s){return s&&typeof s.n==='string'&&typeof s.q==='string'&&s.q.charAt(0)==='?'}).slice(0,30):[]}catch(e){sv=[]}
+  if(!rows.length||!sv.length)return;
+  var RM=resMatcher(JSON.parse(($('#reswords')||{}).textContent||'[]')),hits=[];
+  sv.forEach(function(s){var m=rows.filter(function(r){return savedMatch(r,s.q,RM)});if(m.length)hits.push({s:s,m:m})});
+  if(!hits.length)return;
+  box.appendChild(el('b','符合你存下條件的新機型（近 7 天）'));var ul=el('ul',null,{'class':'list'});
+  hits.forEach(function(h){var li=el('li');li.appendChild(el('span','提醒',{'class':'tag new'}));li.appendChild(el('a','「'+h.s.n+'」',{href:'/search'+h.s.q}));
+    li.appendChild(document.createTextNode(' '+h.m.length+' 款：'));
+    h.m.slice(0,5).forEach(function(r,i){if(i)li.appendChild(document.createTextNode('、'));li.appendChild(el('a',(r.b?r.b+' ':'')+(r.m||''),{href:'/model?k='+encodeURIComponent(r.k)}))});
+    if(h.m.length>5)li.appendChild(document.createTextNode('…'));ul.appendChild(li)});
+  box.appendChild(ul);box.hidden=false})();
+
 // ---------- 更正 ----------
 var fx=$('#fixform');
 if(fx){var act='nas';$$('button[type=submit]',fx).forEach(function(b){b.addEventListener('click',function(){act=b.value})});

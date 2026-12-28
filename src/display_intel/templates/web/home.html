@@ -7,10 +7,27 @@
 {% if top3 %}<h2>本期 3 個重點<span class="muted small-note">（{{ latest.date }} 週報）</span></h2><ol class="list top3">{% for t in top3 %}
 <li>{% if t.watch %}<span class="tag new">關注</span>{% endif %}<a href="{{ t.link }}">{{ t.title }}</a>{% if t.detail %}<div class="muted">{{ t.detail }}</div>{% endif %}</li>{% endfor %}</ol>
 {% else %}<p class="muted">還沒有寄出過的週報，重點會在第一期之後出現。</p>{% endif %}
-{% if watched %}<h2>關注的機型（{{ watched|length }}）</h2><ul class="list">{% for w in watched %}<li>
-{% if w.missing %}<span class="muted">{{ w.name }}：找不到了（可能被合併或排除）</span>{% else %}<a href="/model?k={{ w.cur|urlencode }}">{{ w.name }}</a>
+<div id="watch-alerts" class="notice" hidden></div>
+<script id="newmodels" type="application/json">{{ newmodels|safe }}</script>
+<script id="reswords" type="application/json">{{ reswords|safe }}</script>
+{% if watched or wgroups %}<h2>關注的機型（{{ watched|length }}）<span class="muted small-note">也可以關注料號、品牌、技術（在機型頁）</span></h2>
+{% if wgroups %}<p class="row wgroups" id="wgroups"><a href="/"{% if not wg %} aria-current="page"{% endif %}>全部</a>
+{% for g in wgroups %}<a href="/?wg={{ g.name|urlencode }}"{% if wg == g.name %} aria-current="page"{% endif %}>{{ g.label }}（{{ g.n }}）</a>{% endfor %}</p>{% endif %}
+<ul class="list">{% for w in watched %}<li data-wk="{{ w.k }}">
+<span class="tag">{{ w.type_label }}</span><span class="tag wgroup">{{ w.group or "未分組" }}</span>
+{% if w.missing %}<span class="muted">{{ w.name }}：找不到了（可能被合併或排除）</span>{% else %}{% if w.type == "model" %}<a href="/model?k={{ w.cur|urlencode }}">{{ w.name }}</a>{% else %}<a href="{{ w.link }}">{{ w.name }}</a>{% endif %}
 {% if w.changes %}<span class="tag new">有變動 {{ w.changes|length }}</span><div class="muted">{% for c in w.changes[:4] %}{{ c.label }}：{{ c.old or "—" }} → {{ c.new or "—" }}{% if not loop.last %}；{% endif %}{% endfor %}{% if w.changes|length > 4 %}…{% endif %}</div>
-{% else %}<span class="muted">{{ w.row.sz|num }}{% if w.row.sz %}"{% endif %} {{ w.row.t }} {{ w.row.r }}・沒有新變動</span>{% endif %}{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% elif w.type == "model" %}<span class="muted">{{ w.row.sz|num }}{% if w.row.sz %}"{% endif %} {{ w.row.t }} {{ w.row.r }}・沒有新變動</span>{% else %}<span class="muted">底下 {{ w.n }} 款・沒有新變動</span>{% endif %}{% endif %}
+{% if w.thr.sdr is defined %}<span class="muted small-note">SDR 門檻 {{ w.thr.sdr|num }} nits</span>{% endif %}{% if w.thr.hz is defined %}<span class="muted small-note">刷新率門檻 {{ w.thr.hz|num }} Hz</span>{% endif %}
+<details class="wprefs"><summary class="muted">分組・門檻</summary>
+<form method="post" action="/watch/prefs" class="row"><input type="hidden" name="key" value="{{ w.k }}"><input type="hidden" name="back" value="/{{ ('?wg=' ~ (wg|urlencode)) if wg }}">
+<label>分組 <select name="group"><option value="">未分組</option>{% for g in group_names %}<option{% if g == w.group %} selected{% endif %}>{{ g }}</option>{% endfor %}</select></label>
+<label>或新分組 <input name="group_new" maxlength="20" placeholder="自己取名"></label>
+<label>SDR 變動超過 <input type="number" name="thr_sdr" min="0" step="any" value="{{ w.thr.sdr if w.thr.sdr is defined else '' }}"> nits 才標示</label>
+<label>刷新率變動超過 <input type="number" name="thr_hz" min="0" step="any" value="{{ w.thr.hz if w.thr.hz is defined else '' }}"> Hz</label>
+<button class="small">存</button></form>
+{% if w.type != "model" %}<form method="post" action="/watch/target" class="row"><input type="hidden" name="type" value="{{ w.type }}"><input type="hidden" name="val" value="{{ w.val }}"><input type="hidden" name="on" value="0"><button class="small">取消關注</button></form>{% endif %}
+<p class="muted">門檻空白＝任何不同都算變動。</p></details></li>{% else %}<li class="muted">這個分組還沒有項目。</li>{% endfor %}</ul>{% endif %}
 {% if market_top %}<h2>最新市場訊號<span class="muted small-note">近 7 天 A、B 等級優先</span></h2><ul class="list">{% for s in market_top %}
 <li class="sig"><span class="tag fresh {{ s.fresh_c }}">{{ s.fresh }}</span><span class="tag">{{ s.cat_label }}</span>{% if s.link %}<a href="{{ s.link }}">{{ s.title }}</a>{% else %}{{ s.title }}{% endif %}<div class="muted">{{ s.summary }}</div></li>{% endfor %}</ul>
 <p><a class="more-link" href="/signals?days=7">看全部市場訊號</a></p>{% endif %}
@@ -29,6 +46,10 @@
 <a class="stat" href="/corrections"><b>{{ snap.overlay.pending }}</b><span>待送更正</span></a></section>
 <h2>查找</h2><form action="/search" method="get" class="row"><input type="search" name="q" placeholder="例如 ASUS OLED 120" aria-label="查找"><button>查</button></form>
 <p><a href="/innovation/new">有點子？記到發想室</a></p>
+<h2 id="mute">靜音品牌的訊號</h2><p class="muted">靜音後，這個品牌的訊號不出現在訊號列表（首頁、沒看過的、市場訊號頁）；資料不會刪。</p>
+<form method="post" action="/watch/mute" class="row"><input type="hidden" name="on" value="1"><input type="hidden" name="back" value="/#mute">
+<select name="brand" aria-label="要靜音的品牌">{% for b in mute_brands %}{% if b not in muted %}<option>{{ b }}</option>{% endif %}{% endfor %}</select><button>靜音</button></form>
+{% if muted %}<ul class="list" id="muted">{% for b in muted %}<li>{{ b }} <form method="post" action="/watch/mute" class="row"><input type="hidden" name="brand" value="{{ b }}"><input type="hidden" name="on" value="0"><input type="hidden" name="back" value="/#mute"><button class="small">取消靜音</button></form></li>{% endfor %}</ul>{% endif %}
 <p class="muted kbd-hint">在任何一頁按 Ctrl+K（Mac 是 ⌘K）或「⌕」，可以直接跳到機型、期數或頁面；按 ? 看快捷鍵。</p>
 <h2>最近幾期</h2><ul class="list">{% for i in snap.issues[:5] %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>
 <span class="muted">新機 {{ i.counts.new }}・更新 {{ i.counts.updated }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}</span></li>{% else %}<li>還沒有寄出過的週報。</li>{% endfor %}</ul>
