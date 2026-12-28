@@ -1194,3 +1194,120 @@ def write_compare_sheet(ws, ctx: dict):
                "滑鼠移到數值上可看出處與原文；橘字＝傳聞、面板原廠規格或人工更正。"])
     ws.cell(row=ws.max_row, column=1).font = Font(italic=True, color="7F7F7F")
     return ws
+
+
+# ---------------------------------------------------------------- I67／I68：週摘要草稿、主題簡報大綱（只新增；不經 AI、不寄信）
+# 只用既有資料以規則組字，給網頁放進可編輯的 <textarea>。不改 build_report、render_html、highlights 的行為。
+
+DRAFT_SECTIONS = [("new", "新機"), ("updated", "規格更新"), ("rumor_confirmed", "傳聞證實"), ("rumor", "傳聞（未證實）")]
+DRAFT_NAMES_MAX, DRAFT_ROWS_MAX, OUTLINE_MODELS_MAX = 6, 3, 8
+DRAFT_NOTE = "（草稿由程式依本期既有資料組成，未經 AI；不會自動寄出，請自行檢查修改後再使用。）"
+
+
+def _draft_names(cards: list[dict], limit: int = DRAFT_NAMES_MAX) -> str:
+    names = [" ".join(x for x in [c.get("brand") or "", c.get("model") or ""] if x) or "（無機型名）" for c in cards]
+    return "、".join(names[:limit]) + (f" 等 {len(names)} 款" if len(names) > limit else "")
+
+
+def weekly_summary_draft(issue: dict | None, date: str, top: list[str] | None = None) -> str:
+    """I67：一期週報（archive.build_issue 的結果）→ 純文字週摘要草稿：本期計數＋重點條列。
+    top：網頁算好的「本期 3 個重點」標題（issue_top3，程式挑），有就放最前面。沒有這一期回「無資料」。"""
+    if not issue:
+        return f"顯示器情報週摘要（草稿）｜{date or '—'} 期\n\n無資料：找不到這一期週報。\n"
+    sec = issue.get("sections") or {}
+    counts = issue.get("counts") or {}
+    lines = [f"顯示器情報週摘要（草稿）｜{date} 期", ""]
+    parts = [f"{label} {len(sec.get(k) or [])} 款" for k, label in DRAFT_SECTIONS]
+    parts += [f"面板廠產線 {counts.get('fab', len(issue.get('fab') or []))} 則",
+              f"平台 {counts.get('platform', len(issue.get('platform') or []))} 則",
+              f"產業 {counts.get('industry', len(issue.get('industry') or []))} 則"]
+    lines += ["本期計數：" + "、".join(parts), ""]
+    if top:
+        lines.append("本期重點（程式挑選）：")
+        lines += [f"- {t}" for t in top if t]
+        lines.append("")
+    lines.append("本期重點條列：")
+    n0 = len(lines)
+    for k, label in DRAFT_SECTIONS:
+        cards = sec.get(k) or []
+        if cards:
+            lines.append(f"- {label}（{len(cards)} 款）：{_draft_names(cards)}")
+    for r in (issue.get("fab") or [])[:DRAFT_ROWS_MAX]:
+        head = " ".join(x for x in [r.get("maker") or "", r.get("site") or ""] if x) or "面板廠"
+        st = f"（{r['status']}）" if r.get("status") else ""
+        lines.append(f"- 產線：{head}{st}" + (f"：{(r.get('summary') or '')[:80]}" if r.get("summary") else ""))
+    for r in (issue.get("platform") or [])[:DRAFT_ROWS_MAX]:
+        head = " ".join(x for x in [r.get("vendor") or "", r.get("tech") or ""] if x) or "平台"
+        lines.append(f"- 平台：{head}" + (f"：{(r.get('summary') or '')[:80]}" if r.get("summary") else ""))
+    for r in (issue.get("industry") or [])[:DRAFT_ROWS_MAX]:
+        lines.append(f"- 產業：{(r.get('title') or '')[:80]}")
+    if len(lines) == n0:
+        lines.append("- 本期沒有新機、更新、產線、平台或產業消息。")
+    lines += ["", DRAFT_NOTE]
+    return "\n".join(lines) + "\n"
+
+
+def topic_outline(title: str, recs: list[PanelRecord] | None = None, issue: dict | None = None) -> str:
+    """I68：選定主題 → 純文字簡報大綱（標題、重點、代表機型）。
+    recs：這個主題的機型（呼叫端已排除待確認 E）；issue：主題是「某一期」時給 archive.build_issue 的結果。
+    沒有資料明寫「無資料」。只用文章寫的數值，不推算、不經 AI。"""
+    head = f"簡報大綱：{title}"
+    if issue is not None:
+        sec = issue.get("sections") or {}
+        cards = [c for k, _ in DRAFT_SECTIONS for c in (sec.get(k) or [])]
+        if not cards and not any(issue.get(k) for k in ("fab", "platform", "industry")):
+            return f"{head}\n\n無資料：這一期沒有可用的內容。\n"
+        out = [head, "", "一、本期概況"]
+        out += [f"- {label}：{len(sec.get(k) or [])} 款" for k, label in DRAFT_SECTIONS]
+        out += [f"- 面板廠產線 {len(issue.get('fab') or [])} 則、平台 {len(issue.get('platform') or [])} 則、"
+                f"產業 {len(issue.get('industry') or [])} 則", "", "二、重點"]
+        n0 = len(out)
+        for r in (issue.get("fab") or [])[:DRAFT_ROWS_MAX]:
+            out.append("- 產線：" + " ".join(x for x in [r.get("maker") or "", r.get("site") or "", r.get("status") or ""] if x))
+        for r in (issue.get("platform") or [])[:DRAFT_ROWS_MAX]:
+            out.append("- 平台：" + " ".join(x for x in [r.get("vendor") or "", r.get("tech") or ""] if x))
+        for r in (issue.get("industry") or [])[:DRAFT_ROWS_MAX]:
+            out.append(f"- 產業：{(r.get('title') or '')[:80]}")
+        if len(out) == n0:
+            out.append("- 無資料")
+        out += ["", "三、代表機型"]
+        out += [f"- {c.get('brand') or ''} {c.get('model') or ''}｜{c.get('screen') or '螢幕規格未寫'}".replace("  ", " ")
+                for c in cards[:OUTLINE_MODELS_MAX]] or ["- 無資料"]
+        return "\n".join(out + ["", DRAFT_NOTE]) + "\n"
+    recs = [r for r in (recs or []) if r.confidence != Confidence.E]
+    if not recs:
+        return f"{head}\n\n無資料：目前資料裡沒有這個主題的機型。\n"
+    rumor = sum(1 for r in recs if r.confidence == Confidence.D)
+    out = [head, "", "一、概況", f"- 共 {len(recs)} 款" + (f"（其中傳聞 D {rumor} 款）" if rumor else "")]
+    techs: dict[str, int] = {}
+    for r in recs:
+        if r.spec.panel_tech:
+            techs[r.spec.panel_tech] = techs.get(r.spec.panel_tech, 0) + 1
+    out.append("- 面板技術：" + ("、".join(f"{t} {n} 款" for t, n in sorted(techs.items(), key=lambda x: (-x[1], x[0])))
+                                if techs else "文章沒寫"))
+    sizes = sorted(s for s in (r.spec.size_inch or r.size_inferred for r in recs) if s)
+    out.append(f"- 尺寸：{sizes[0]:g}–{sizes[-1]:g} 吋" if sizes and sizes[0] != sizes[-1]
+               else (f"- 尺寸：{sizes[0]:g} 吋" if sizes else "- 尺寸：文章沒寫"))
+    out += ["", "二、重點"]
+    n0 = len(out)
+    for label, get, unit in (("刷新率最高", lambda r: r.spec.refresh_hz, "Hz"), ("SDR 亮度最高", lambda r: r.spec.sdr_nits, "nits"),
+                             ("PPI 最高", lambda r: r.ppi, "PPI")):
+        vals = [(get(r), r) for r in recs if isinstance(get(r), (int, float)) and get(r) > 0]
+        if vals:
+            v, r = max(vals, key=lambda x: (x[0], x[1].key))
+            out.append(f"- {label}：{r.spec.brand or ''} {r.spec.model or ''}（{v:g} {unit}）".replace("  ", " "))
+    newest = max(recs, key=lambda r: (r.first_seen, r.key))
+    out.append(f"- 最近加入：{newest.spec.brand or ''} {newest.spec.model or ''}（{newest.first_seen:%Y-%m-%d} 第一次看到）"
+               .replace("  ", " "))
+    if len(out) == n0:
+        out.append("- 無資料")
+    out += ["", "三、代表機型（最近更新在前）"]
+    for r in sorted(recs, key=lambda r: (-r.last_updated.timestamp(), r.key))[:OUTLINE_MODELS_MAX]:
+        s = r.spec
+        size = s.size_inch or r.size_inferred
+        screen = "・".join(x for x in [f'{size:g}"' if size else "", s.panel_tech or "",
+                                       f"{s.res_w}×{s.res_h}" if s.res_w and s.res_h else "",
+                                       f"{s.refresh_hz:g}Hz" if s.refresh_hz else ""] if x)
+        name = " ".join(x for x in [s.brand or "", s.model or ""] if x) or "（無機型名）"
+        out.append(f"- {name}｜{screen or '螢幕規格未寫'}｜可信度 {r.confidence.value}")
+    return "\n".join(out + ["", DRAFT_NOTE]) + "\n"

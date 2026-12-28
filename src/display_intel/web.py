@@ -1628,6 +1628,111 @@ def launch_ics(snap: "Snapshot", now: datetime | None = None) -> str:
     return "\r\n".join(_ics_fold(x) for x in lines) + "\r\n"
 
 
+# ---------------------------------------------------------------- Wave 4B：時程表（47）、面板量產時程（165）、草稿與大綱（I67／I68）
+
+def launch_timeline(snap: "Snapshot") -> dict:
+    """47：用 launch_period（launch_range 只認 YYYY-MM 與 YYYY Qn）排出時程表，依期間開始日由早到晚。
+    不含待確認（E）。沒寫的算「無時程」，寫了但解不出的算「時程寫法無法解析」，兩者都不列入表。"""
+    items, none, unparsed = [], 0, 0
+    for rec in snap.records.values():
+        if rec.confidence == Confidence.E:
+            continue
+        raw = (rec.spec.launch_period or "").strip()
+        r = launch_range(raw) if raw else None
+        if not raw:
+            none += 1
+            continue
+        if not r:
+            unparsed += 1
+            continue
+        s = rec.spec
+        size = s.size_inch or rec.size_inferred
+        items.append({"start": r[0], "end": r[1], "label": r[2], "raw": raw, "k": rec.key, "b": s.brand or "", "m": s.model or "",
+                      "screen": " ".join(x for x in [f'{_num(size)}"' if size else "", s.panel_tech or "",
+                                                      f"{s.res_w}×{s.res_h}" if s.res_w and s.res_h else ""] if x),
+                      "c": rec.confidence.value, "rumor": rec.confidence == Confidence.D})
+    items.sort(key=lambda x: (x["start"], x["end"], x["b"].lower(), x["m"].lower(), x["k"]))
+    groups: list[dict] = []
+    for it in items:
+        if not groups or groups[-1]["label"] != it["label"]:
+            groups.append({"label": it["label"], "start": it["start"], "rows": []})
+        groups[-1]["rows"].append(it)
+    return {"rows": items, "groups": groups, "none": none, "unparsed": unparsed}
+
+
+FAB_MASS = report.FAB_STATUS["mass_production"]
+
+
+def fab_schedule(snap: "Snapshot") -> dict:
+    """165：各期週報的產線事件（issue["fab"]）→ 面板廠、廠區、狀態、摘要、出現期別。
+    狀態只照資料裡寫的（已是 FAB_STATUS 中文）；沒寫狀態的留空。不推定日期、不從摘要猜日期；「期別」是出現在哪幾期週報。
+    同一面板廠、廠區、狀態、摘要在多期出現時合併成一列。量產（mass_production）另外標出。"""
+    merged: dict[tuple, dict] = {}
+    for d in sorted(snap.issue_by_date):
+        for r in snap.issue_by_date[d].get("fab") or []:
+            st = r.get("status") or ""
+            k = (r.get("maker") or "", r.get("site") or "", st, r.get("summary") or "")
+            row = merged.setdefault(k, {"maker": k[0], "site": k[1], "gen": r.get("gen") or "", "tech": r.get("tech") or "",
+                                        "status": st, "summary": k[3], "mass": st == FAB_MASS, "dates": []})
+            if d not in row["dates"]:
+                row["dates"].append(d)
+    rows = sorted(merged.values(), key=lambda r: (r["dates"][0], r["maker"].lower(), r["site"].lower()))
+    return {"rows": rows, "mass": [r for r in rows if r["mass"]], "no_status": sum(1 for r in rows if not r["status"])}
+
+
+def outline_topics(snap: "Snapshot") -> list[dict]:
+    """I68 可選的主題：品牌、面板技術、面板廠（來自現有機型，不含 E）、各期週報。"""
+    brands, techs, makers = Counter(), Counter(), Counter()
+    for rec in snap.records.values():
+        if rec.confidence == Confidence.E:
+            continue
+        if rec.spec.brand:
+            brands[rec.spec.brand] += 1
+        if rec.spec.panel_tech:
+            techs[rec.spec.panel_tech] += 1
+        if rec.maker:
+            makers[rec.maker] += 1
+
+    def opts(kind, c):
+        return [{"v": f"{kind}:{name}", "label": f"{name}（{n}）"} for name, n in sorted(c.items(), key=lambda x: (-x[1], x[0].lower()))]
+    return [{"kind": "brand", "label": "品牌", "opts": opts("brand", brands)},
+            {"kind": "tech", "label": "面板技術", "opts": opts("tech", techs)},
+            {"kind": "maker", "label": "面板廠", "opts": opts("maker", makers)},
+            {"kind": "issue", "label": "某一期", "opts": [{"v": "issue:" + i["date"], "label": i["date"] + " 期"} for i in snap.issues]}]
+
+
+OUTLINE_KINDS = {"brand": "品牌", "tech": "面板技術", "maker": "面板廠", "issue": "週報"}
+
+
+def topic_outline_text(snap: "Snapshot", topic: str) -> str:
+    """I68：「種類:值」→ report.topic_outline 的大綱文字。認不得的主題或沒有機型的一律寫「無資料」。"""
+    kind, _, val = (topic or "").partition(":")
+    val = val.strip()[:80]
+    if kind not in OUTLINE_KINDS or not val:
+        return report.topic_outline(f"{OUTLINE_KINDS.get(kind, '主題')} {val}".strip(), [])
+    title = f"{OUTLINE_KINDS[kind]} {val}"
+    if kind == "issue":
+        return report.topic_outline(title + " 期", issue=snap.issue_by_date.get(val) or {})
+    low = val.lower()
+    get = {"brand": lambda r: r.spec.brand, "tech": lambda r: r.spec.panel_tech, "maker": lambda r: r.maker}[kind]
+    recs = [r for r in snap.records.values() if r.confidence != Confidence.E and (get(r) or "").lower() == low]
+    return report.topic_outline(title, recs)
+
+
+def timeline_ctx(snap: "Snapshot", q: dict) -> dict:
+    """/timeline 頁的內容。?draft=1 才組週摘要草稿（?d= 指定期，預設最新一期）；?topic= 組簡報大綱。都只放進 textarea，不寄信。"""
+    dates = [i["date"] for i in snap.issues]
+    d = q.get("d", "") if q.get("d", "") in dates else (dates[0] if dates else "")
+    draft = None
+    if q.get("draft") == "1":
+        top = [t["title"] for t in issue_top3(snap, d)] if d else []
+        draft = report.weekly_summary_draft(snap.issue_by_date.get(d), d, top)
+    topic = (q.get("topic") or "")[:120]
+    return {"tl": launch_timeline(snap), "fab": fab_schedule(snap), "fab_mass": FAB_MASS, "dates": dates, "d": d,
+            "draft": draft, "topics": outline_topics(snap), "topic": topic,
+            "outline": topic_outline_text(snap, topic) if topic else None}
+
+
 def _xml(s) -> str:
     """XML 文字跳脫；拿掉 XML 1.0 不允許的控制字元。"""
     s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(s or ""))
@@ -2696,6 +2801,8 @@ def make_handler(app: App):
             if path == "/compare":
                 keys = [k for k in parse_qs(urlsplit(self.path).query).get("k", []) if k][:COMPARE_MAX]
                 return self._send(200, app.render("compare.html", cmp=compare_table(snap, keys), limit=COMPARE_MAX))
+            if path == "/timeline":
+                return self._send(200, app.render("timeline.html", **timeline_ctx(snap, q)))
             if path == "/rank":
                 metric = q.get("f", RANK_METRICS[0][0])
                 if metric not in {m[0] for m in RANK_METRICS}:
