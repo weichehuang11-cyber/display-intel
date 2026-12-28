@@ -1,6 +1,8 @@
 {% extends "base.html" %}{% block title %}{{ rec.spec.brand }} {{ rec.spec.model }}{% endblock %}{% block body %}
 <p><a href="/search">← 查找</a></p>
-<h1>{{ rec.spec.brand }} {{ rec.spec.model }} <span class="tag">{{ rec.confidence.label }}</span>{% if row.manual %}<span class="tag ok">有人工更正</span>{% endif %}</h1>
+<h1>{{ rec.spec.brand }} {{ rec.spec.model }} <a class="small-note fixlink" href="/model?k={{ rec.key|urlencode }}&amp;fix=_all#fix">這筆抓錯</a></h1>
+<details class="conf" id="conf"><summary><span class="tag">{{ rec.confidence.label }}</span>{% if row.manual %}<span class="tag ok">有人工更正</span>{% endif %} <span class="muted">可信度依據（點開看）</span></summary>
+<ul>{% if conf and conf.meaning %}<li>可信度 {{ conf.level }}：{{ conf.meaning }}</li>{% endif %}{% for x in (conf.reasons if conf else []) %}<li>{{ x }}</li>{% else %}<li>原因待補</li>{% endfor %}</ul></details>
 <p class="muted"><a href="/innovation/new?from={{ ("/model?k=" ~ rec.key)|urlencode }}&amp;t={{ (rec.spec.brand ~ " " ~ rec.spec.model)|urlencode }}">記到發想室</a></p>
 <p><button type="button" class="small cmpadd" data-k="{{ rec.key }}">加入比較</button>
 <button type="button" class="small watch" data-k="{{ rec.key }}" aria-pressed="{{ 'true' if watching else 'false' }}">{{ "取消關注" if watching else "關注" }}</button>
@@ -43,7 +45,7 @@
 <h2>全部欄位</h2><div class="scroll"><table class="data"><tr><th>欄位</th><th>數值</th><th>出處</th><th>原文依據</th></tr>
 {% for f in fields %}<tr{% if f.manual %} class="manual"{% endif %}><td>{{ f.label }}</td><td>{% if f.f == "panel_model" %}<a href="/panel?p={{ f.v|urlencode }}">{{ f.v }}</a>{% else %}{{ f.v }}{% endif %}</td>
 <td>{% if f.url %}<a href="{{ f.url }}" rel="noopener noreferrer" target="_blank">{{ f.src }}</a>{% else %}{{ f.src }}{% endif %}{% if f.corroborated %}<div class="muted">一致：{{ f.corroborated }}</div>{% endif %}</td>
-<td class="muted">{{ "" if f.manual else f.evidence }}</td></tr>{% endfor %}</table></div>
+<td class="muted">{{ "" if f.manual else f.evidence }} <a class="fixlink" href="/model?k={{ rec.key|urlencode }}&amp;fix={{ f.f|urlencode }}#fix">這筆抓錯</a></td></tr>{% endfor %}</table></div>
 {% if rec.ppi or rec.aspect_ratio %}<p class="muted">程式計算：{% if rec.ppi %}{{ rec.ppi|num }} PPI{% endif %} {{ rec.aspect_ratio or "" }} {% if rec.density_class %}像素密度{{ rec.density_class }}{% endif %}</p>{% endif %}
 {% if timeline %}<h2>規格與價格時間軸</h2><div class="scroll"><table class="data timeline"><tr><th>欄位</th><th>變化（依時間）</th><th>走勢</th></tr>
 {% for t in timeline %}<tr><td>{{ t.label }}</td><td>{% for p in t.points %}<span class="tlp"><span class="muted">{{ p.at }}</span> {{ p.v }}</span>{% if not loop.last %} → {% endif %}{% endfor %}</td>
@@ -60,8 +62,12 @@
 {% if pending %}<p>這個機型已有 {{ pending|length }} 筆網頁更正，見<a href="/corrections">更正</a>。</p>{% endif %}
 <p class="muted">只填錯的欄位；空白＝不動；填「清空」＝確認原本的數值錯了、保持空白。觸控填「是／否」，解析度寫 2560x1600。人工更正以你為準，之後的新聞不會覆蓋。
 這筆更正只對這個螢幕選配（自動帶入尺寸、解析度比對）。</p>
+{% if fix %}<p class="notice warn" id="fixhint">回報「這筆抓錯」：{% if fix.editable %}已帶入欄位 <b>{{ fix.label }}</b>（下面標 ★ 的那格，目前值見框內灰字），填正確的值後再送出；沒送出前資料不會變。
+{% elif fix.all %}整筆資料抓錯：只填錯的欄位；不是筆電或不該列入就勾「排除」。沒送出前資料不會變。
+{% else %}<b>{{ fix.label }}</b> 不能在這裡直接改；請在「來源說明」寫明哪裡錯、正確是什麼，並更正相關欄位。{% endif %}</p>{% endif %}
 <form id="fixform" class="fix" data-key="{{ rec.key }}">
-<div class="grid">{% for h, f in edit_fields %}<label>{{ h }}<input name="{{ f }}" placeholder="{{ edit[f] or '（空白）' }}" maxlength="200"></label>{% endfor %}</div>
+<div class="grid">{% for h, f in edit_fields %}{% set hot = fix and fix.editable and fix.f == f %}<label{% if hot %} class="fixme" id="fix-{{ f }}"{% endif %}>{% if hot %}★ {% endif %}{{ h }}<input name="{{ f }}" placeholder="{{ edit[f] or '（空白）' }}" maxlength="200"{% if hot %} autofocus aria-describedby="fixhint"{% endif %}></label>{% endfor %}
+<label>來源網址（選填，http:// 或 https:// 開頭才存成連結）<input name="source_url" type="text" inputmode="url" placeholder="https://…" maxlength="500"></label></div>
 <label><input type="checkbox" name="exclude"> 排除：這筆不是筆電或不該列入週報</label>
 <label>來源說明（必填，會顯示在週報出處）<input name="note" value="網頁更正 {{ today }}" maxlength="200" required></label>
 <p class="warn">送到 GitHub 前想一下：周報 repo 是<b>公開</b>的，送出的數值和來源說明任何人都看得到。供應商或公司內部、還沒公開的資料請選「只存在 NAS」。</p>
