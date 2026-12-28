@@ -73,5 +73,11 @@ jobs:
           git add data/intel.sqlite corrections 2>/dev/null || exit 0
           git diff --cached --quiet && exit 0
           git commit -m "data: 週報已寄出 $(TZ=Asia/Taipei date +%F)"
-          git pull --rebase -X theirs || true
-          git push
+          # DI-078：推不上去就重新拉、重試 3 次；還是不行就讓這一步紅燈並說明（不再用 || true 吞掉 rebase 失敗）
+          for i in 1 2 3; do
+            if git pull --rebase -X theirs && git push; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 15))
+          done
+          echo "::error::資料庫推不回 GitHub（試了 3 次）。這次「已寄出」的紀錄沒有存回 repo，下一期可能把同一批事件再寄一次。請把這個工作的紀錄給 Claude 看。"
+          exit 1

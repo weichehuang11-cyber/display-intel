@@ -37,11 +37,14 @@ def safe_url(u: str | None) -> str:
     return u if u.lower().startswith(("https://", "http://")) else ""
 
 
-def issue_date(reported_at: str) -> str:
+def issue_date(reported_at: str, cfg: dict | None = None) -> str:
+    """這期的日期＝排程那天（config.slot_date：台灣時間往前推 12 小時）。DI-082：GitHub 排程延遲到週一凌晨才寄出，
+    仍算週日那期，不會變成週一。"""
+    from .config import slot_date
     dt = datetime.fromisoformat(reported_at)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=ZoneInfo("UTC"))
-    return dt.astimezone(TZ).strftime("%Y-%m-%d")
+    return slot_date(cfg or {}, dt.astimezone(TZ)).strftime("%Y-%m-%d")
 
 
 def reported_events(db: DB) -> dict[str, list[dict]]:
