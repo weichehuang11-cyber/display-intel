@@ -8,6 +8,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -198,11 +199,40 @@ def test_i49_restore_returns_old_value_and_keeps_record(site):
         if r["csv"] == name2:
             r["status"] = "pushed"
     app.state.save_pending(rows)
+    _, _, page = _get(base, "/corrections", c)
+    assert "PR 沒合併，停止套用" in page
+    # 已合併進 repo（repo 的 corrections/ 有同名 CSV）的不假裝能還原
+    tmp = app.cfg["corrections_dir"]
+    (Path(tmp) / name2).write_text((app.state.root / "corrections" / name2).read_text(encoding="utf-8"), encoding="utf-8")
+    app.rebuild()
     code, h, _ = _form(base, "/corrections/restore", c, [("csv", name2)])
     assert "rs=pushed" in h["Location"]
     assert next(p for p in app.state.pending() if p["csv"] == name2)["status"] == "pushed"
     _, _, page = _get(base, "/corrections", c)
-    assert "已送到 GitHub，不能在這裡還原" in page
+    assert "已合併進 repo，不能在這裡還原" in page
+
+
+def test_di065_pushed_but_pr_closed_can_stop_applying(site):
+    """DI-065：送到 GitHub、PR 被關掉沒合併的更正，NAS 上可以停止套用（紀錄保留、標「PR 沒合併」）。"""
+    app, base, _ = site
+    c = _login(base)
+    k = _key(app, "Bolt", "Qux 15")
+    code, j = _api(base, "/api/correct", c, {"key": k, "values": {"sdr_nits": "430"}, "note": "虛構"})
+    name = j["csv"]
+    rows = app.state.pending()
+    for r in rows:
+        if r["csv"] == name:
+            r.update(status="pushed", pr=999)
+    app.state.save_pending(rows)
+    app.rebuild()
+    assert app.snap.records[k].spec.sdr_nits == 430
+    code, h, _ = _form(base, "/corrections/restore", c, [("csv", name)])
+    assert code == 303 and "rs=ok" in h["Location"]
+    assert app.snap.records[k].spec.sdr_nits is None
+    p = next(p for p in app.state.pending() if p["csv"] == name)
+    assert p["status"] == "restored" and p["pr_not_merged"] and p["pr"] == 999
+    _, _, page = _get(base, "/corrections", c)
+    assert "（PR 沒合併）" in page
 
 
 # ---------------------------------------------------------------- I52

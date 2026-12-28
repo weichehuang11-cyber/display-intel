@@ -10,15 +10,16 @@
 {% elif rs == "none" %}<p class="notice warn" id="rs-msg">找不到這筆更正。</p>{% endif %}
 {% if pending %}<div class="scroll" id="log"><table class="data"><tr><th>時間</th><th>機型</th><th>來源說明</th><th>狀態</th><th></th></tr>
 {% for p in pending %}<tr data-csv="{{ p.csv }}"><td>{{ p.created|tw }}</td><td><a href="/model?k={{ p.key|urlencode }}">{{ p.label }}</a></td><td>{{ p.note }}{% set cm = cmeta.get(p.csv) if cmeta else none %}{% if cm and safe_url(cm.source_url) %}<div><a class="srclink" href="{{ safe_url(cm.source_url) }}" rel="noopener noreferrer" target="_blank">來源連結</a></div>{% endif %}</td>
-<td>{% if p.status == "pushed" %}已開 PR{% if p.pr %} #{{ p.pr }}{% endif %}{% if p.branch %}（{{ p.branch }}）{% endif %} {{ p.commit }}{% if p.csv in overlay.in_repo %}・已合併進 repo{% else %}・等合併{% endif %}{% elif p.status == "withdrawn" %}已撤回{% elif p.status == "restored" %}<span class="tag restored">已還原</span>{% if p.restored %} {{ p.restored|tw }}{% endif %}{% else %}只在 NAS{% endif %}
+<td>{% if p.status == "pushed" %}已開 PR{% if p.pr %} #{{ p.pr }}{% endif %}{% if p.branch %}（{{ p.branch }}）{% endif %} {{ p.commit }}{% if p.csv in overlay.in_repo %}・已合併進 repo{% else %}・等合併{% endif %}{% elif p.status == "withdrawn" %}已撤回{% elif p.status == "restored" %}<span class="tag restored">已還原</span>{% if p.pr_not_merged %}（PR 沒合併）{% endif %}{% if p.restored %} {{ p.restored|tw }}{% endif %}{% else %}只在 NAS{% endif %}
 {% if p.error %}<div class="err">{{ p.error }}</div>{% endif %}</td>
 <td><a href="/corrections/{{ p.csv }}">下載 CSV</a>{% if p.status == "nas" %} <button type="button" class="small push" {% if not can_push %}disabled{% endif %}>送到 GitHub（公開）</button>
 <button type="button" class="small withdraw">撤回</button>
 <form method="post" action="/corrections/restore" class="inline"><input type="hidden" name="csv" value="{{ p.csv }}"><button type="submit" class="small">還原</button></form>
-{% elif p.status == "pushed" %}<div class="muted">已送到 GitHub，不能在這裡還原（見下方說明）</div>{% endif %}</td></tr>{% endfor %}</table></div>
+{% elif p.status == "pushed" and p.csv in overlay.in_repo %}<div class="muted">已合併進 repo，不能在這裡還原（見下方說明）</div>
+{% elif p.status == "pushed" %}<div class="muted">PR 在 GitHub 被關掉沒合併時：</div><form method="post" action="/corrections/restore" class="inline"><input type="hidden" name="csv" value="{{ p.csv }}"><button type="submit" class="small">PR 沒合併，停止套用</button></form>{% endif %}</td></tr>{% endfor %}</table></div>
 <p class="muted">「還原」：只在 NAS 的更正改成不再套用，欄位回到更正前的值；紀錄留著、標示「已還原」，不會刪掉。另外存檔後 30 分鐘內也可以用畫面下方提示的「復原」。</p>
 {% else %}<p>還沒有網頁更正。</p>{% endif %}
-<p class="muted">送到 GitHub 的更正要撤回：還沒合併就在 GitHub 關閉那個 PR 並刪除分支；已經合併就在 GitHub 刪掉那個 CSV 檔（已改的數值要再更正一次才會換回來）。</p>
+<p class="muted">送到 GitHub 的更正要撤回：還沒合併就在 GitHub 關閉那個 PR 並刪除分支，再回這裡按「PR 沒合併，停止套用」；已經合併就在 GitHub 刪掉那個 CSV 檔（已改的數值要再更正一次才會換回來）。</p>
 <section class="card" id="preview"><h2>更正預覽：會影響哪些統計</h2>
 <p class="muted">先看這筆更正會改到哪些頁面與統計，再決定要不要送出。預覽只在複本上試算，不存任何東西；不送出（或送出後撤回）統計就維持原樣。要真的更正，請到機型頁最下面「更正這個機型」。</p>
 <form method="get" action="/corrections#preview" class="filters"><label>機型 key <input name="pk" value="{{ pv.key if pv else '' }}" placeholder="品牌|機型…" aria-label="機型 key"></label>

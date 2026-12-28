@@ -128,15 +128,65 @@ class Settings:
         )
 
 
-def _read_json(path: Path, default):
+class StateFileBroken(ValueError):
+    """狀態檔讀不到或格式錯誤時，拒絕整份寫回（DI-067），免得一次寫入把舊資料蓋光。"""
+
+
+_BROKEN: dict[str, str] = {}  # 讀壞的狀態檔路徑 → 原因；修好（或刪掉）前不寫回
+# 寫入前先留一份 .bak 的狀態檔（DI-067：筆記、更正、關注這類手動累積、壞了不能重算的）
+BACKUP_FILES = {"notes.json", "pending.json", "watch.json", "watch_prefs.json", "correction_meta.json", "rumor_review.json"}
+
+
+def _mark_broken(path: Path, why: str):
+    if str(path) not in _BROKEN:
+        stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
+        try:  # 原檔留著不動，另存一份 .broken 方便比對
+            shutil.copyfile(path, path.with_name(f"{path.name}.broken-{stamp}"))
+        except OSError:
+            pass
+        log.error("狀態檔 %s %s：先不寫入，免得蓋掉舊資料（已另存 .broken）", path.name, why)
+    _BROKEN[str(path)] = why
+
+
+def broken_state_files() -> dict[str, str]:
+    return {Path(k).name: v for k, v in _BROKEN.items()}
+
+
+def _read_json(path: Path, default, strict: bool = True):
+    """讀狀態檔。檔案不存在＝預設值；讀不到或格式錯誤：strict 時記成「壞了」並拒絕之後的寫回（DI-067），
+    非 strict（已看紀錄、登入、同步結果這類可以重來的）照舊當成空的。"""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        _BROKEN.pop(str(path), None)
         return default
+    except OSError as exc:
+        if strict:
+            _mark_broken(path, f"讀不到（{type(exc).__name__}）")
+        return default
+    try:
+        v = json.loads(text)
+    except ValueError:
+        if strict:
+            _mark_broken(path, "格式錯誤")
+        return default
+    _BROKEN.pop(str(path), None)
+    return v
 
 
 def _write_json(path: Path, obj, mode: int = 0o600):
+    if str(path) in _BROKEN:
+        _read_json(path, None)  # 再讀一次：已經修好或移走就放行
+        if str(path) in _BROKEN:
+            raise StateFileBroken(f"{path.name} 讀不到或格式錯誤（{_BROKEN[str(path)]}），為了不蓋掉舊資料這次沒有存。"
+                                  f"請修好或移走這個檔案（原檔已另存 {path.name}.broken-日期）")
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.name in BACKUP_FILES and path.exists():
+        try:
+            shutil.copyfile(path, path.with_name(path.name + ".bak"))
+            os.chmod(path.with_name(path.name + ".bak"), mode)
+        except OSError:
+            pass
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     os.chmod(tmp, mode)
@@ -162,7 +212,7 @@ class State:
 
     def seen(self) -> dict:
         with self.lock:
-            s = _read_json(self.seen_path, None)
+            s = _read_json(self.seen_path, None, strict=False)
             if not s:
                 # 第一次開：一週前以前的東西都當作看過，只列最近的
                 s = {"baseline": (now_utc() - timedelta(days=7)).isoformat(), "items": {}}
@@ -401,20 +451,20 @@ class State:
         with self.lock:
             n = self.notes()
             k = note_key(t["type"], t["val"])
+            if k not in n and len(n) >= NOTES_MAX:  # DI-076：到上限不再默默刪最舊的，改成擋下來說清楚
+                raise ValueError(f"筆記和收藏已經有 {NOTES_MAX} 筆（上限），沒有新增；請先到筆記頁刪掉不用的")
             base = n.get(k) or (t | {"note": "", "tags": [], "cmts": [], "bm": False, "report": False})
             e = clean_note_entry(note_apply(base | {"label": t["label"]}, op, data, now_utc().isoformat()))
             if e is None:
                 n.pop(k, None)
             else:
                 n[k] = e
-            if len(n) > NOTES_MAX:
-                n = dict(sorted(n.items(), key=lambda kv: kv[1].get("at", ""))[-NOTES_MAX:])
             _write_json(self.notes_path, n)
             return e
 
     # 同步 -------------------------------------------------------------
     def sync_info(self) -> dict:
-        return _read_json(self.root / "sync.json", {})
+        return _read_json(self.root / "sync.json", {}, strict=False)
 
     def save_sync(self, info: dict):
         _write_json(self.root / "sync.json", info, mode=0o644)
@@ -441,7 +491,7 @@ class Auth:
         return self.state.root / "sessions.json"
 
     def _sessions(self) -> dict:
-        data = _read_json(self.path, {})
+        data = _read_json(self.path, {}, strict=False)
         now = now_utc().isoformat()
         return {k: v for k, v in data.items() if v > now}
 
@@ -3683,7 +3733,8 @@ def make_handler(app: App):
             if path == "/api/palette":
                 return self._json(200, palette_items(snap))
             if path == "/status":
-                return self._send(200, app.render("status.html", external=self._external(), client=self._client()))
+                return self._send(200, app.render("status.html", external=self._external(), client=self._client(),
+                                                  broken_files=broken_state_files()))
             return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一頁。"))
 
         # POST --------------------------------------------------------------
@@ -3754,8 +3805,12 @@ def make_handler(app: App):
                     p = next((p for p in rows if p.get("csv") == form.get("csv", "")), None)
                     if p is not None:
                         st = p.get("status") or "nas"
-                        if st == "pushed":
-                            res = "pushed"
+                        if st == "pushed" and p.get("csv") in ((app.snap.overlay if app.snap else {}).get("in_repo") or []):
+                            res = "pushed"  # 已合併進 repo：要在 GitHub 刪 CSV
+                        elif st == "pushed":  # DI-065：PR 被關掉沒合併時，NAS 這邊也要能停止套用
+                            p.update(status="restored", restored=now_utc().isoformat(), pr_not_merged=True)
+                            app.state.save_pending(rows)
+                            res = "ok"
                         elif st == "nas":
                             p.update(status="restored", restored=now_utc().isoformat())
                             app.state.save_pending(rows)
