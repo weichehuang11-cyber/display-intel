@@ -2,7 +2,8 @@
 <h1>查找機型</h1>
 <div class="srch">
 <form id="filters" class="filters" autocomplete="off">
-<div class="fqrow"><input type="search" id="fq" value="{{ q }}" placeholder="全文：品牌、機型、面板廠、型號、處理器、技術" aria-label="全文">
+<div class="fqrow"><input type="search" id="fq" value="{{ q }}" list="fqlist" placeholder="全文：品牌、機型、面板廠、型號、處理器、技術" aria-label="全文">
+<datalist id="fqlist"></datalist>
 <button type="button" id="fopen" class="fopen" aria-controls="fdrawer" aria-expanded="false">篩選<span id="fbadge" class="badge" hidden></span></button></div>
 <div id="fdrawer" class="fdrawer" role="group" aria-label="篩選條件">
 <div class="fdhead"><b>篩選條件</b><button type="button" id="fclose" class="small">關閉</button></div>
@@ -20,7 +21,7 @@
 <label>第一次看到 <input type="date" id="fd1"> – <input type="date" id="fd2"></label>
 <label><input type="checkbox" id="fman"> 只看有人工更正的</label>
 <button type="button" id="freset">清除條件</button> <button type="button" id="fcsv">下載這些（CSV）</button>
-<button type="button" id="fsave">存這組條件</button> <button type="button" id="fcols" aria-expanded="false">選欄位</button>
+<button type="button" id="fsave">存這組條件</button> <button type="button" id="fcols" aria-expanded="false">選欄位</button> <button type="button" id="fcolw">清除欄寬</button>
 <div class="fdfoot"><button type="button" id="fdone">看結果</button></div></div></form>
 <div id="fback" class="fback" hidden></div>
 <div class="sres">
@@ -31,7 +32,7 @@
 <th data-s="b">品牌</th><th data-s="m">機型</th><th data-s="sz">尺寸</th><th data-s="t">技術</th><th data-s="rw">解析度</th><th data-s="hz">Hz</th>
 <th data-s="sdr">SDR</th><th data-s="p3">P3%</th><th data-s="mk">面板廠</th><th data-s="usd">美元起價</th><th data-s="c">可信度</th><th data-s="fs">第一次看到</th><th data-s="lu">更新</th><th>比較</th></tr></thead><tbody></tbody></table></div>
 </div></div>
-<p class="muted">鍵盤：/ 跳到全文搜尋、j／k 下一筆／上一筆（Enter 打開）、g 再按 s 回查找、? 看全部快捷鍵。存下的條件、最近搜尋和選的欄位只記在這台裝置。左右捲動時第一欄固定。點表頭排序；點機型看全部欄位、出處、歷次變更和更正。最多顯示 500 筆，再加條件縮小；「下載這些」是全部符合的，不只 500 筆。條件會記在網址上，可以加書籤。</p>
+<p class="muted">鍵盤：/ 跳到全文搜尋、j／k 下一筆／上一筆（Enter 打開）、g 再按 s 回查找、? 看全部快捷鍵。存下的條件、最近搜尋和選的欄位只記在這台裝置。左右捲動時第一欄固定。點表頭排序，拖表頭右緣調整欄寬（記在這台裝置，「清除欄寬」回預設）；全文框可以打一句話，例如「16 吋 OLED 120Hz以上」「亮度 500 以上」，料號打錯一個字或分隔符號不同也找得到；點機型看全部欄位、出處、歷次變更和更正。最多顯示 500 筆，再加條件縮小；「下載這些」是全部符合的，不只 500 筆。條件會記在網址上，可以加書籤。</p>
 <script id="data" type="application/json">{{ data|safe }}</script>
 <script id="reswords" type="application/json">{{ reswords|safe }}</script>
 {% endblock %}

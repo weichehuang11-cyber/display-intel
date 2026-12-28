@@ -2127,7 +2127,19 @@ def palette_items(snap: "Snapshot") -> dict:
         m = re.match(r"\s*(\d{3,4})\D+(\d{3,4})", r.get("r") or "")
         models.append([r["k"], f'{r["b"]} {r["m"]}'.strip(), short, " ".join(res_aliases(*m.groups())) if m else ""])
     models.sort(key=lambda m: m[1].lower())
-    return {"models": models, "issues": [i["date"] for i in snap.issues], "rw": RES_WORDS}
+    # I31：Ctrl+K 輸入時也提示資料裡既有的品牌與面板料號（去重、不分大小寫；料號欄有 / , ; 分隔多個時拆開）
+    brands: dict[str, str] = {}
+    pms: dict[str, str] = {}
+    for r in snap.rows:
+        b = (r.get("b") or "").strip()
+        if b:
+            brands.setdefault(b.lower(), b)
+        for p in re.split(r"[/,;，、|]+", r.get("pm") or ""):
+            p = p.strip()
+            if p:
+                pms.setdefault(re.sub(r"[-_\s.]+", "", p.lower()), p)
+    return {"models": models, "issues": [i["date"] for i in snap.issues], "rw": RES_WORDS,
+            "brands": sorted(brands.values(), key=str.lower), "pms": sorted(pms.values(), key=str.lower)}
 
 
 # ---------------------------------------------------------------- 還沒看過的

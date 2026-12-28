@@ -13,6 +13,60 @@ function resMatcher(list){var set={},multi=[];(list||[]).forEach(function(w){w=S
   function hit(s,w){if(!set[w])return s.indexOf(w)>=0;var i=s.indexOf(w);
     while(i>=0){var a=i?s.charAt(i-1):'',b=s.charAt(i+w.length);if(!/[a-z0-9.+]/.test(a)&&!/[a-z0-9.+]/.test(b))return true;i=s.indexOf(w,i+1)}return false}
   return {n:n,hit:hit}}
+// 171／I30 一句話查詢：從查找框抽出數字條件（亮度／SDR／nits、刷新率／Hz、尺寸／吋 ＋ 以上／以下／超過…），
+// 有抽到數字條件時，句中的面板技術詞（OLED、IPS…）也改成對 r.t 的條件，其餘字照舊當關鍵字（AND）。
+// 沒抽到任何數字條件＝看不懂，整句原封不動退回關鍵字查找。純函式、不碰 DOM（測試用 node 直接跑）。
+// 欄位詞（放在數字前面的）；hz、nits、吋 只當數字後面的單位，免得「120Hz 16吋」被讀成刷新率 16
+var QP_F={sdr:'亮度|sdr',hz:'刷新率|更新率',sz:'螢幕尺寸|尺寸'},
+  QP_U={sdr:'nits|nit|尼特|cd/m2',hz:'hz|赫茲',sz:'吋|寸|inch|"'},
+  QP_PRE='>=|≥|=>|>|<=|≤|=<|<|不超過|不高於|不少於|不低於|超過|大於|高於|多於|至少|至多|低於|小於|少於|不到|未滿',
+  QP_POST='含以上|或以上|以上|含以下|或以下|以下|以內|起',
+  QP_TECH=['qd-oled','qdoled','woled','tandem-oled','amoled','oled','mini-led','miniled','micro-led','microled','ips','lcd','va','tn','ltpo','ltps','igzo','e-ink'];
+function qpOp(pre,post){pre=pre||'';post=post||'';
+  if(/^(>=|≥|=>|至少|不少於|不低於)$/.test(pre))return 'ge';if(/^(>|超過|大於|高於|多於)$/.test(pre))return 'gt';
+  if(/^(<=|≤|=<|至多|不超過|不高於)$/.test(pre))return 'le';if(/^(<|低於|小於|少於|不到|未滿)$/.test(pre))return 'lt';
+  if(/以上|起/.test(post))return 'ge';if(/以下|以內/.test(post))return 'le';return 'eq'}
+function qParse(text,RM){var raw=String(text==null?'':text),s=raw.toLowerCase(),conds=[],tech=[];
+  if(s.normalize)s=s.normalize('NFKC');
+  var N='(\\d+(?:\\.\\d+)?)',S='\\s*',PRE='('+QP_PRE+')?',POST='('+QP_POST+')?';
+  ['sdr','hz','sz'].forEach(function(f){
+    // 欄位詞在前：「亮度 500 以上」「SDR>=500」「刷新率 120 以下」「亮度超過 500 nits」
+    var a=new RegExp('(?:'+QP_F[f]+')'+S+'(?:要|在|是|為|:)?'+S+PRE+S+N+S+'(?:'+QP_U[f]+')?'+S+POST,'g');
+    s=s.replace(a,function(all,pre,v,post){conds.push({f:f,op:qpOp(pre,post),v:parseFloat(v)});return ' '});
+    // 單位在後：「超過 120Hz」「120Hz以上」「16吋以上」「16 吋」；亮度、刷新率沒寫以上／以下就不算（照舊當關鍵字）
+    var b=new RegExp(PRE+S+N+S+'(?:'+QP_U[f]+')'+S+POST,'g');
+    s=s.replace(b,function(all,pre,v,post){if(f!=='sz'&&!pre&&!post)return all;conds.push({f:f,op:qpOp(pre,post),v:parseFloat(v)});return ' '})});
+  if(!conds.length){var w0=(RM?RM.n(raw):raw.toLowerCase()).split(/\s+/).filter(Boolean);return {conds:[],tech:[],words:w0}}
+  s=s.replace(/[，,、。；;！!？?]|而且|並且|以及|的|且|和|跟|及/g,' ');
+  var words=[];(RM?RM.n(s):s).split(/\s+/).filter(Boolean).forEach(function(w){if(QP_TECH.indexOf(w)>=0)tech.push(w.replace(/[-\s]/g,''));else words.push(w)});
+  return {conds:conds,tech:tech,words:words}}
+function qCond(r,c){var x=r[c.f];if(x==null||x===''||isNaN(+x))return false;x=+x;
+  if(c.op==='ge')return x>=c.v;if(c.op==='gt')return x>c.v;if(c.op==='le')return x<=c.v;if(c.op==='lt')return x<c.v;
+  // 等於：尺寸整數吋＝同一整數吋（16 吋中 16.0／16.1，不中 15.6）；有小數就差 0.05 以內
+  if(c.f==='sz'&&c.v===Math.floor(c.v))return Math.floor(x+1e-9)===c.v;return Math.abs(x-c.v)<0.05}
+// I33 料號容錯：先照原本片段比對；比不到、而且查詢詞像料號（去掉 - _ 空白 . 後有英文有數字、至少 6 碼）時，
+// 拿去掉分隔符號的料號比：是它的一段，或整個料號編輯距離 ≤1（少一、多一或錯一個字元）。一般短字不會因此亂中。
+function pmCompact(s){return String(s==null?'':s).toLowerCase().replace(/[-_\s.]+/g,'')}
+function pmLike(w){var c=pmCompact(w);return c.length>=6&&/\d/.test(c)&&/[a-z]/.test(c)}
+function lev1(a,b){if(a===b)return 0;var la=a.length,lb=b.length;if(Math.abs(la-lb)>1)return 2;
+  var i=0;while(i<la&&i<lb&&a.charAt(i)===b.charAt(i))i++;
+  if(la===lb)return a.slice(i+1)===b.slice(i+1)?1:2;if(la>lb)return a.slice(i+1)===b.slice(i)?1:2;return a.slice(i)===b.slice(i+1)?1:2}
+function pmFuzzy(pm,w){if(!pm||!pmLike(w))return false;var q=pmCompact(w);
+  return String(pm).split(/[\/,;，、|]+/).some(function(p){p=pmCompact(p);return p.length>0&&(p.indexOf(q)>=0||lev1(p,q)<=1)})}
+// 查找比對（查找頁 run() 用）：Q＝qParse 的結果。條件全部成立＋每個關鍵字都中（或料號容錯中）才算。
+function qMatch(r,Q,RM){var i;for(i=0;i<Q.conds.length;i++)if(!qCond(r,Q.conds[i]))return false;
+  if(Q.tech.length){var t=String(r.t||'').toLowerCase().replace(/[-\s]/g,'');for(i=0;i<Q.tech.length;i++)if(t.indexOf(Q.tech[i])<0)return false}
+  if(Q.words.length){var s=RM.n(r.x+' '+r.r+' '+(r.sz||'')+' '+(r.hz?r.hz+'hz':''));
+    for(i=0;i<Q.words.length;i++)if(!RM.hit(s,Q.words[i])&&!pmFuzzy(r.pm,Q.words[i]))return false}
+  return true}
+// I31 輸入提示：資料裡既有的品牌與面板料號（去重）。sugHits 用最後一個詞找（不分大小寫、分隔符號），開頭相符的排前面；沒有符合就回空陣列。
+function sugList(rows){var seen={},out=[];(rows||[]).forEach(function(r){
+    if(r.b&&!seen['b'+r.b.toLowerCase()]){seen['b'+r.b.toLowerCase()]=1;out.push({v:r.b,s:'品牌'})}
+    String(r.pm||'').split(/[\/,;，、|]+/).forEach(function(p){p=p.trim();if(p&&!seen['p'+pmCompact(p)]){seen['p'+pmCompact(p)]=1;out.push({v:p,s:'面板料號'})}})});
+  return out}
+function sugHits(list,q,lim){q=pmCompact(q);if(!q)return [];var a=[],b=[];
+  (list||[]).forEach(function(x){var v=pmCompact(x.v),i=v.indexOf(q);if(i===0)a.push(x);else if(i>0)b.push(x)});
+  return a.concat(b).slice(0,lim||8)}
 function el(tag,text,attrs){var e=document.createElement(tag);if(text!=null)e.textContent=text;for(var k in (attrs||{}))e.setAttribute(k,attrs[k]);return e}
 // 目前這頁的選單項目標出來
 $$('.top nav a,.tabbar a').forEach(function(a){var p=a.getAttribute('href');if(p==='/'?location.pathname==='/':location.pathname.indexOf(p)===0)a.setAttribute('aria-current','page')});
@@ -51,6 +105,10 @@ function palRender(){var rm=resMatcher(palData&&palData.rw),q=rm.n(pal.input.val
   PAGES.forEach(function(p){if(!q.length||hit(p[0]+' '+p[1]))out.push({t:p[0],s:'頁面',u:p[1]})});
   if(palData){var lim=q.length?40:0;
     palData.issues.forEach(function(d){if(q.length&&out.length<60&&hit(d+' 週報'))out.push({t:d+' 週報',s:'期數',u:'/issue/'+d})});
+    // I31 品牌、面板料號提示（資料來自 /api/palette 的 brands、pms）：品牌帶到查找頁的品牌篩選，料號帶到查找頁搜這個料號
+    if(q.length){var pq=pal.input.value.trim();
+      sugHits((palData.brands||[]).map(function(b){return {v:b}}),pq,5).forEach(function(x){out.push({t:x.v,s:'品牌',u:'/search?fb='+encodeURIComponent(x.v)})});
+      sugHits((palData.pms||[]).map(function(p){return {v:p}}),pq,5).forEach(function(x){out.push({t:x.v,s:'面板料號',u:'/search?q='+encodeURIComponent(x.v)})})}
     for(var i=0;i<palData.models.length&&lim>0;i++){var m=palData.models[i];if(hit(m[1]+' '+m[2]+' '+(m[3]||''))){out.push({t:m[1]||'（無機型名）',s:m[2],u:'/model?k='+encodeURIComponent(m[0])});lim--}}
     if(q.length)out.push({t:'在查找頁搜「'+pal.input.value.trim()+'」',s:'全部欄位',u:'/search?q='+encodeURIComponent(pal.input.value.trim())})}
   palHits=out;palSel=Math.min(palSel,Math.max(out.length-1,0));pal.list.textContent='';
@@ -59,7 +117,7 @@ function palRender(){var rm=resMatcher(palData&&palData.rw),q=rm.n(pal.input.val
   pal.input.setAttribute('aria-activedescendant',out.length?'palo'+palSel:'');
   var cur=$('#palo'+palSel);if(cur&&cur.scrollIntoView)cur.scrollIntoView({block:'nearest'})}
 function palOpen(){if(!pal){var wrap=el('div',null,{'class':'pal',role:'dialog','aria-modal':'true','aria-label':'快速跳轉'});
-    var box=el('div',null,{'class':'box'});var input=el('input',null,{type:'search',placeholder:'找機型、期數（2026-12-20）或頁面',
+    var box=el('div',null,{'class':'box'});var input=el('input',null,{type:'search',placeholder:'找機型、品牌、面板料號、期數（2026-12-20）或頁面',
       'aria-label':'快速跳轉','role':'combobox','aria-expanded':'true','aria-controls':'pallist',autocomplete:'off'});
     var list=el('ul',null,{role:'listbox',id:'pallist'});
     box.appendChild(input);box.appendChild(list);box.appendChild(el('div','↑↓ 選擇・Enter 打開・Esc 關閉',{'class':'foot muted'}));wrap.appendChild(box);document.body.appendChild(wrap);
@@ -128,7 +186,7 @@ if(table&&DATA){
     li.appendChild(dl);li.appendChild(el('button','加入比較',{type:'button','class':'small cmpadd','data-k':r.k}));return li}
   function num(id){var v=parseFloat($('#'+id).value);return isNaN(v)?null:v}
   function run(){
-    var words=RM.n($('#fq').value).split(/\s+/).filter(Boolean),b=$('#fb').value,m=$('#fm').value,t=$('#ft').value,
+    var Q=qParse($('#fq').value,RM),b=$('#fb').value,m=$('#fm').value,t=$('#ft').value,
       s1=num('fs1'),s2=num('fs2'),hz=num('fhz'),rw=num('frw'),sdr=num('fsdr'),p1=num('fp1'),p2=num('fp2'),cv=$('#fcv').value,tc=$('#ftc').value,c=$('#fc').value,d1=$('#fd1').value,d2=$('#fd2').value,man=$('#fman').checked;
     var hits=DATA.filter(function(r){
       if(b&&r.b!==b)return false;if(m&&r.mk!==m)return false;if(t&&r.t!==t)return false;
@@ -137,8 +195,7 @@ if(table&&DATA){
       if(p1!=null&&!(r.usd>=p1))return false;if(p2!=null&&!(r.usd<=p2))return false;if(cv&&r.cv!==cv)return false;
       if(tc&&r.tc!==tc)return false;if(c&&c.indexOf(r.c)<0)return false;if(d1&&r.fs<d1)return false;if(d2&&r.fs>d2)return false;
       if(man&&!r.manual)return false;
-      if(words.length){var s=RM.n(r.x+' '+r.r+' '+(r.sz||'')+' '+(r.hz?r.hz+'hz':''));for(var i=0;i<words.length;i++)if(!RM.hit(s,words[i]))return false}
-      return true});
+      return qMatch(r,Q,RM)});
     hits.sort(function(a,x){var p=a[sortKey],q=x[sortKey];if(p==null||p==='')return 1;if(q==null||q==='')return -1;return (p>q?1:p<q?-1:0)*sortDir});
     last=hits;
     var u=new URLSearchParams();IDS.forEach(function(id){var v=$('#'+id).value;if(v)u.set(id==='fq'?'q':id,v)});if(man)u.set('fman','1');
@@ -217,6 +274,26 @@ if(table&&DATA){
       cb.addEventListener('change',function(){var v=hiddenGet().filter(function(x){return x!==i});if(!cb.checked)v.push(i);try{localStorage.setItem('di-cols',JSON.stringify(v))}catch(e){}colsApply()});
       lb.appendChild(cb);lb.appendChild(document.createTextNode(' '+c));box.appendChild(lb)});
     box.hidden=false;btn.setAttribute('aria-expanded','true')});
+  // I31 查找框輸入提示：用最後一個詞找既有品牌與面板料號，選了就帶入（前面打的字保留）；沒有符合就清空，不出現提示
+  var SUG=sugList(DATA),fql=$('#fqlist');
+  function sugShow(){if(!fql)return;var v=$('#fq').value,m=/(\S*)$/.exec(v),last=m?m[1]:'',head=v.slice(0,v.length-last.length);fql.textContent='';
+    if(last.length<1)return;sugHits(SUG,last,8).forEach(function(x){if(norm(x.v)===norm(last))return;fql.appendChild(el('option',x.s,{value:head+x.v}))})}
+  $('#fq').addEventListener('input',sugShow);
+  // I24 欄寬：拖表頭右緣調整（滑鼠、觸控都行），記在這台裝置（localStorage 'di-colw'，{欄序: px}）；「清除欄寬」回預設。
+  // 只設 thead 的 th 寬度，tbody 由虛擬捲動照畫；把手的點擊不會觸發排序。
+  function colwGet(){try{var v=JSON.parse(localStorage.getItem('di-colw')||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch(e){return {}}}
+  function colwApply(){var w=colwGet();$$('thead th',table).forEach(function(th,i){var px=parseInt(w[i],10);if(px>=40&&px<=1200){th.style.width=px+'px';th.style.minWidth=px+'px'}else{th.style.width='';th.style.minWidth=''}})}
+  $$('thead th',table).forEach(function(th,i){var hd=el('span',null,{'class':'colrs','aria-hidden':'true',title:'拖曳調整欄寬'});th.appendChild(hd);
+    hd.addEventListener('click',function(e){e.stopPropagation()});
+    hd.addEventListener('pointerdown',function(e){e.preventDefault();e.stopPropagation();var x0=e.clientX,w0=th.getBoundingClientRect().width,px=Math.round(w0);
+      if(hd.setPointerCapture)try{hd.setPointerCapture(e.pointerId)}catch(_){}
+      table.classList.add('colresizing');
+      function mv(ev){px=Math.max(40,Math.min(1200,Math.round(w0+ev.clientX-x0)));th.style.width=px+'px';th.style.minWidth=px+'px'}
+      function up(){hd.removeEventListener('pointermove',mv);hd.removeEventListener('pointerup',up);hd.removeEventListener('pointercancel',up);table.classList.remove('colresizing');
+        var w=colwGet();w[i]=px;try{localStorage.setItem('di-colw',JSON.stringify(w))}catch(_){}vrKey='';vrSoon()}
+      hd.addEventListener('pointermove',mv);hd.addEventListener('pointerup',up);hd.addEventListener('pointercancel',up)})});
+  colwApply();
+  $('#fcolw').addEventListener('click',function(){try{localStorage.removeItem('di-colw')}catch(e){}colwApply();vrKey='';vrSoon();toast('欄寬已回到預設')});
   $('#freset').addEventListener('click',function(){$$('#filters input').forEach(function(e){if(e.type==='checkbox')e.checked=false;else e.value=''});$$('#filters select').forEach(function(e){e.value=''});run()});
   run();
 }

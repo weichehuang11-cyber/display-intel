@@ -269,3 +269,8 @@ textarea.draftbox{display:block;width:100%;box-sizing:border-box;margin:6px 0 12
 tr.fabmass td{background:rgba(21,128,61,.08)}
 tr.vpad td{padding:0!important;border:0!important;height:auto}
 li.vpad{padding:0!important;margin:0!important;border:0!important;background:none!important;box-shadow:none!important;list-style:none}
+/* I24 查找表欄寬調整把手 */
+#ftable thead th{position:relative}#ftable thead th:first-child{position:sticky}
+#ftable .colrs{position:absolute;top:0;right:-3px;width:8px;height:100%;cursor:col-resize;touch-action:none;z-index:4;user-select:none}
+#ftable .colrs:hover,#ftable.colresizing .colrs{background:rgba(11,107,203,.25)}#ftable.colresizing{user-select:none;cursor:col-resize}
+@media print{#ftable .colrs{display:none}}
