@@ -374,3 +374,66 @@ def write_profile_sheet(ws, ctx: dict):
     ws.freeze_panes = "D5"
     ws.sheet_view.showGridLines = False
     return ws
+
+
+# ---------- I29 並排比較匯出 ----------
+
+CMP_BEST = "DEEDE4"   # 畫面 td.best 的 rgba(21,128,61,.14) 疊在白底上
+CMP_DIFF = "FBEBDD"   # 值不一樣的列：欄位名稱格底色（同手機版 .mrow.diff 的橘色）
+CMP_DIFF_FONT = "B45309"
+
+
+def _cmp_cell(v):
+    """數字照數字寫；文字一律經過 excel_safe（= + - @ Tab 換行開頭的加前引號）。"""
+    if isinstance(v, bool):
+        return _excel_safe("是" if v else "否")
+    if isinstance(v, (int, float)):
+        return v
+    return _excel_safe("" if v is None else str(v))
+
+
+def compare_workbook(cmp: dict, title: str = "並排比較") -> bytes:
+    """把 web.compare_table 的結果寫成 .xlsx：第一欄欄位名稱，每款一欄，最後一欄「差異」。
+    最好的數值綠底粗體（同畫面 td.best）；值不一樣的列，欄位名稱格橘底、差異欄寫「不同」。
+    少於 2 款時只寫一行說明，不產生對照表。"""
+    import io
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "並排比較"
+    recs, rows = cmp.get("recs") or [], cmp.get("rows") or []
+    n = len(recs)
+    if n < 2:
+        ws.cell(row=1, column=1, value=_excel_safe("選的機型少於 2 款，沒有可以對照的內容。請先在比較頁選 2～4 款再匯出。"))
+        ws.column_dimensions["A"].width = 60
+    else:
+        ncols = n + 2
+        _title(ws, 1, title, ncols)
+        _note(ws, 2, "綠底粗體＝這幾款裡最好的數值；欄位名稱橘底、最後一欄寫「不同」＝這幾款的值不一樣。數值以匯出當時的資料庫為準。", ncols)
+        names = ["欄位"] + [" ".join(x for x in [r.spec.brand, r.spec.model] if x) or r.key for r in recs] + ["差異"]
+        _header(ws, 3, names)
+        best_fill, diff_fill = PatternFill("solid", fgColor=CMP_BEST), PatternFill("solid", fgColor=CMP_DIFF)
+        for i, row in enumerate(rows, 4):
+            lab = ws.cell(row=i, column=1, value=_excel_safe(row["label"]))
+            lab.font, lab.alignment = Font(bold=True), WRAP
+            for j, v in enumerate(row["vals"]):
+                c = ws.cell(row=i, column=j + 2, value=_cmp_cell(v))
+                c.alignment = WRAP
+                c.border = Border(bottom=THIN)
+                if j in row["best"]:
+                    c.fill, c.font = best_fill, Font(bold=True)
+            d = ws.cell(row=i, column=n + 2, value=_excel_safe("不同" if row["diff"] else ""))
+            d.alignment = CENTER
+            if row["diff"]:
+                lab.fill = diff_fill
+                d.font = Font(bold=True, color=CMP_DIFF_FONT)
+        ws.column_dimensions["A"].width = 18
+        for j in range(n):
+            ws.column_dimensions[get_column_letter(j + 2)].width = 26
+        ws.column_dimensions[get_column_letter(n + 2)].width = 8
+        ws.freeze_panes = "B4"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
