@@ -22,6 +22,7 @@ import re
 import secrets
 import shutil
 import threading
+import unicodedata
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -264,7 +265,8 @@ def dup_key(rec: dict, schema: dict) -> tuple:
         v = (rec.get("core") or {}).get(k)
         if k == "panel_maker" and v == "Other":
             v = "Other:" + str((rec.get("core") or {}).get("panel_maker_other") or "")
-        parts.append(re.sub(r"\s+", " ", str(v or "")).strip().lower())
+        # DI-075：全形半形、相容字（Ａ／A、１／1）視為同一個
+        parts.append(re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(v or ""))).strip().casefold())
     return tuple(parts)
 
 
@@ -391,9 +393,15 @@ class Store:
                 changed = [k for k in PRED_FIELDS if k in clean and clean[k] != cur.get(k)]
                 if has_snap and changed:
                     return None, ["預測快照寫下後不能改；要改預測請「新增一筆快照」"]
+                clean.pop("prediction_snapshot_at", None)  # DI-062：快照時間只由伺服器寫
                 if not has_snap and any(clean.get(k) for k in PRED_FIELDS[1:]):
                     clean["prediction_snapshot_at"] = now_iso()
-                cur.update({k: v for k, v in clean.items() if k != "prediction_snapshot_at" or not has_snap})
+                if r.get("core", {}).get("status") == "approved":  # DI-062：核准後改實際結果要留紀錄
+                    diff = {k: [cur.get(k), v] for k, v in clean.items() if k not in PRED_FIELDS and cur.get(k) != v}
+                    if diff:
+                        r.setdefault("eval_changes", []).append({"at": now_iso(), "note": "核准後修改", "changed": diff})
+                        r["eval_changes"] = r["eval_changes"][-50:]
+                cur.update(clean)
             r.setdefault("modules", {})[EVAL] = cur
             r["core"]["updated_at"] = now_iso()
             self._write(recs)
@@ -437,9 +445,15 @@ class Store:
 
 
 def _first_snapshot(ev: dict) -> list[str]:
-    """新填報或匯入時帶預測：沒有快照時間就補現在（這是「寫下的當下」，不是推測值）。"""
-    if ev and any(ev.get(k) for k in PRED_FIELDS[1:]) and not ev.get("prediction_snapshot_at"):
+    """新填報或匯入時帶預測：快照時間一律由伺服器寫「寫下的當下」（DI-062）。
+    請求或匯入檔自己帶的時間不採用，另存成 claimed_snapshot_at（來源宣稱的時間），畫面上標示、不當成快照時間。"""
+    if not ev:
+        return []
+    claimed = ev.pop("prediction_snapshot_at", None)
+    if any(ev.get(k) for k in PRED_FIELDS[1:]):
         ev["prediction_snapshot_at"] = now_iso()
+        if claimed and str(claimed) != ev["prediction_snapshot_at"]:
+            ev["claimed_snapshot_at"] = str(claimed)[:40]
     return []
 
 
@@ -525,8 +539,11 @@ def _q(s) -> int | None:
 def eval_metrics(recs: list[dict], today: date | None = None) -> dict:
     today = today or datetime.now(timezone.utc).date()
     cur_q = today.year * 4 + (today.month - 1) // 3
-    ev = [r.get("modules", {}).get(EVAL) or {} for r in recs]
-    verified = [e for e in ev if e.get("verified_at")]
+    # DI-062：退件的不算；驗證日期早於快照（事後才補登已知結果的預測）不算進命中率和季別誤差，另外列筆數
+    ev = [r.get("modules", {}).get(EVAL) or {} for r in recs if (r.get("core") or {}).get("status") != "rejected"]
+    late = [e for e in ev if e.get("verified_at") and e.get("prediction_snapshot_at")
+            and str(e["verified_at"])[:10] < str(e["prediction_snapshot_at"])[:10]]
+    verified = [e for e in ev if e.get("verified_at") and not any(e is x for x in late)]
     hits = [e for e in verified if e.get("actual_outcome") == "as_predicted"]
     errs = [abs(_q(e.get("actual_mp_quarter")) - _q(e.get("predicted_mp_quarter"))) for e in verified
             if _q(e.get("actual_mp_quarter")) is not None and _q(e.get("predicted_mp_quarter")) is not None]
@@ -540,4 +557,4 @@ def eval_metrics(recs: list[dict], today: date | None = None) -> dict:
             "hit_rate": (len(hits) / len(verified)) if verified else None,
             "quarter_error": (sum(errs) / len(errs)) if errs else None, "quarter_error_n": len(errs),
             "error_breakdown": dict(sorted(breakdown.items(), key=lambda x: -x[1])),
-            "pending_verification": len(due)}
+            "pending_verification": len(due), "late_entries": len(late)}
