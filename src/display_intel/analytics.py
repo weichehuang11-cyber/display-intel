@@ -83,6 +83,19 @@ def to_fill(records: list[PanelRecord], now: datetime, days: int = 45, top: int 
              "missing": "、".join(missing_fields(r)[:6])} for r in recent[:top]]
 
 
+def field_gap_rates(records: list[PanelRecord]) -> dict:
+    """192：各重點欄位（KEY_FIELDS）的缺漏率，逐筆紀錄計算（不合併同機型選配）。
+    分母為 0 時 pct 為 None（頁面寫「沒有資料，無法計算」，不顯示 0%）。"""
+    recs = list(records)
+    total = len(recs)
+    rows = []
+    for label, known in KEY_FIELDS:
+        miss = sum(1 for r in recs if not known(r))
+        rows.append({"label": label, "missing": miss, "total": total,
+                     "pct": round(miss / total * 100, 1) if total else None})
+    return {"total": total, "rows": rows}
+
+
 def _low(v) -> str:
     if isinstance(v, list):
         return " ".join(map(str, v)).lower()
