@@ -450,3 +450,17 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
             if(w.ok){msg('已寫入 '+w.added+' 筆，都在待審核');location.href='/submit?view=pending'}else msg(w.error||'匯入失敗')}).catch(function(){msg('連不到 NAS，沒有匯入')})})}})
         .catch(function(){msg('連不到 NAS')})})});
 })();
+
+// DI-UI-11：分析頁手機（≤640px）載入時只留圖表兩區展開，其他 details.ansec 收合；桌機維持 HTML 的全部展開。
+// 網址帶 #wow 這類錨點、或點上方目錄時，把那一區打開；列印前全部展開。
+(function(){var secs=document.querySelectorAll('details.ansec');if(!secs.length)return;
+  var each=function(f){Array.prototype.forEach.call(secs,f)};
+  var mq=window.matchMedia&&window.matchMedia('(max-width:640px)');
+  if(mq&&mq.matches)each(function(d){d.open=false});
+  var openId=function(id){var t=id&&document.getElementById(id),d=t&&t.closest&&t.closest('details.ansec');if(d)d.open=true};
+  openId(decodeURIComponent(location.hash.slice(1)));
+  window.addEventListener('hashchange',function(){openId(decodeURIComponent(location.hash.slice(1)))});
+  Array.prototype.forEach.call(document.querySelectorAll('nav.toc a[href^="#"]'),function(a){
+    a.addEventListener('click',function(){openId(a.getAttribute('href').slice(1))})});
+  window.addEventListener('beforeprint',function(){each(function(d){d.open=true})});
+})();

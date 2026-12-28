@@ -249,3 +249,18 @@ svg.chart.mchart{display:none}svg.chart.mchart .ax{font-size:14px}
 /* Wave 2A（124／152／I58／158／159）：螢幕選配對照、料號頁、同系列升級幅度 */
 table.popts tr.diff td{background:rgba(180,83,9,.06)}table.gdelta td.gd-up{color:var(--ok,#15803d);font-weight:600}
 table.gdelta td.gd-down{color:var(--warn,#b45309);font-weight:600}table.gdelta td.gd-na{color:var(--muted)}
+/* Wave 3A（DI-UI-09／10／11） */
+/* DI-UI-11：分析頁其他區塊包成 details.ansec；標題放在 summary 裡，桌機預設展開、外觀和原本的 h2 一樣；手機由 app.js 收合 */
+details.ansec>summary{list-style:none;cursor:pointer;display:flex;align-items:center;min-height:44px}
+details.ansec>summary::-webkit-details-marker{display:none}
+details.ansec>summary>h2{flex:1}details.ansec>summary>h2:after{content:" ▾";color:var(--muted);font-size:.8em;font-weight:normal}
+details.ansec:not([open])>summary>h2:after{content:" ▸"}
+@media (pointer:coarse),(max-width:640px){
+ /* DI-UI-09：「看成表格」整列可點、至少 44px 高 */
+ .charttable>summary{min-height:44px;padding:10px 0;box-sizing:border-box}
+}
+@media (max-width:640px){
+ /* DI-UI-10：手機底部分頁列與統計卡標籤 ≥ 13px（原本 .72rem ≈ 11.5px）；字級選「大」時跟著放大 */
+ .tabbar>a,.tabbar>details>summary{font-size:max(13px,.8125rem)}
+ .stat span{font-size:max(13px,.8125rem)}
+}
