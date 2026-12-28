@@ -447,9 +447,9 @@ class Auth:
         return hashlib.sha256(b"di-session|" + self._pw).hexdigest()[:16]
 
     def _sessions(self) -> dict:
-        """有效的登入：{token 雜湊: {"exp", "at", "ext", "pv"}}。舊格式（只有到期時間、不知道是哪個密碼登入的）視為失效。"""
         data = _read_json(self.path, {})
         now = now_utc().isoformat()
+        # 有效的登入：{token 雜湊: {"exp", "at", "ext", "pv"}}。舊格式（只有到期時間、不知道是哪個密碼登入的）視為失效
         pv = self.pw_ver
         return {k: v for k, v in (data.items() if isinstance(data, dict) else [])
                 if isinstance(v, dict) and str(v.get("exp", "")) > now and v.get("pv") == pv}
