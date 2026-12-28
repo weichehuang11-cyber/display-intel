@@ -630,6 +630,72 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
     post({type:e.type,val:e.val,label:e.label,op:'flag',flag:'report',on:c.checked}).then(function(j){if(!j.ok)c.checked=!c.checked;else load()})});
 })();
 
+// ---------- Wave 7B（I38／I39／I41）：我的儀表板、點圖表看機型清單 ----------
+// 儀表板只存在這台裝置（localStorage di-dash＝圖的代號陣列，最多 12 張）；手機用 ↑ ↓ 調順序，桌機可拖曳（也保留 ↑ ↓ 給鍵盤）。
+// 對答案掛勾（資料→猜→對答案）：di-dash-log 記每張圖被點來看機型的次數 c；點到 3 次以上又還沒加的圖，猜你常看、提示加入；
+// 按「加入」算猜對 hit、按「不用」算猜錯 miss 並不再提這張（no）。只記在這台裝置，不改任何規則或權重。
+var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
+  clean:function(a,known){var out=[];(Array.isArray(a)?a:[]).forEach(function(x){if(typeof x==='string'&&known.indexOf(x)>=0&&out.indexOf(x)<0&&out.length<DASH7B.MAX)out.push(x)});return out},
+  move:function(a,id,d){var i=a.indexOf(id),j=i+d,b=a.slice();if(i<0||j<0||j>=a.length)return b;b.splice(i,1);b.splice(j,0,id);return b},
+  dropBefore:function(a,id,before){var b=a.filter(function(x){return x!==id}),j=before?b.indexOf(before):-1;if(j<0)b.push(id);else b.splice(j,0,id);return b},
+  logClean:function(v){var o={c:{},hit:0,miss:0,no:[]};if(!v||typeof v!=='object')return o;
+    Object.keys(v.c||{}).forEach(function(k){var n=parseInt(v.c[k],10);if(/^[a-z0-9-]{1,20}$/.test(k)&&n>0)o.c[k]=Math.min(n,9999)});
+    o.hit=Math.max(parseInt(v.hit,10)||0,0);o.miss=Math.max(parseInt(v.miss,10)||0,0);o.no=(Array.isArray(v.no)?v.no:[]).filter(function(x){return typeof x==='string'}).slice(0,20);return o},
+  guess:function(log,dash,known){var best=null;Object.keys(log.c).forEach(function(k){
+    if(known.indexOf(k)>=0&&dash.indexOf(k)<0&&log.no.indexOf(k)<0&&log.c[k]>=DASH7B.MIN_CLICKS&&(!best||log.c[k]>log.c[best]))best=k});return best}};
+(function(){
+  function ld(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}}
+  function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+  function clear(n){while(n.firstChild)n.removeChild(n.firstChild)}
+  var log=DASH7B.logClean(ld(DASH7B.LOG));
+  // I41：點圖上的組別或長條 → 打開對應的機型清單（儀表板裡複製出來的圖也適用）
+  document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a.drillink');if(!a)return;
+    var d=document.getElementById(a.getAttribute('data-drill')||'');if(!d)return;e.preventDefault();d.open=true;
+    var f=a.closest('figure[data-dash]'),id=f&&f.getAttribute('data-dash');if(id){log.c[id]=(log.c[id]||0)+1;sv(DASH7B.LOG,log)}
+    d.scrollIntoView({block:'nearest'});var s=d.querySelector('summary');if(s)s.focus({preventScroll:true})});
+  var box=document.getElementById('mydash');if(!box)return;
+  var figs={};$$('figure.dashable[data-dash]').forEach(function(f){figs[f.getAttribute('data-dash')]=f});var known=Object.keys(figs);
+  var dash=DASH7B.clean(ld(DASH7B.KEY),known),list=$('#mydash-list'),empty=$('#mydash-empty'),gbox=$('#mydash-guess'),drag=null;
+  var wide=window.matchMedia?window.matchMedia('(min-width: 641px)'):{matches:true};
+  function name(id){return figs[id].getAttribute('data-dash-name')||id}
+  function btn(t,lab,fn,cls){var b=el('button',t,{type:'button','class':'small'+(cls?' '+cls:''),'aria-label':lab});b.addEventListener('click',fn);return b}
+  function save(){sv(DASH7B.KEY,dash);draw()}
+  function copyOf(id){var c=figs[id].cloneNode(true);c.classList.remove('dashable');c.classList.add('dashcopy');
+    $$('.dashbar,.chartdl',c).forEach(function(x){x.parentNode.removeChild(x)});
+    // 複製品不能和原圖同 id：圖與標題的 id 拿掉，機型清單改成 copy- 開頭，連過去的點也一起改
+    $$('[id]',c).forEach(function(x){if(x.classList.contains('drill'))x.id='copy-'+x.id;else x.removeAttribute('id')});
+    $$('a.drillink',c).forEach(function(a){var v='copy-'+a.getAttribute('data-drill');a.setAttribute('data-drill',v);a.setAttribute('href','#'+v)});
+    $$('details.drill',c).forEach(function(d){d.open=false});return c}
+  function item(id,i){var li=el('li',null,{'class':'dashitem','data-dash':id}),bar=el('div',null,{'class':'dashctl'});
+    bar.appendChild(el('span','⋮⋮',{'class':'draghandle','aria-hidden':'true',title:'拖曳調整順序'}));
+    bar.appendChild(el('b',name(id)));
+    var up=btn('↑','把「'+name(id)+'」往上移',function(){dash=DASH7B.move(dash,id,-1);save();focusOn(id,'up')},'dashup'),
+      dn=btn('↓','把「'+name(id)+'」往下移',function(){dash=DASH7B.move(dash,id,1);save();focusOn(id,'dn')},'dashdn');
+    up.disabled=i===0;dn.disabled=i===dash.length-1;bar.appendChild(up);bar.appendChild(dn);
+    bar.appendChild(btn('移除','從我的儀表板移除「'+name(id)+'」',function(){dash=dash.filter(function(x){return x!==id});save();toast('已從我的儀表板移除「'+name(id)+'」')},'dashrm'));
+    li.appendChild(bar);li.appendChild(copyOf(id));
+    if(wide.matches){li.setAttribute('draggable','true');
+      li.addEventListener('dragstart',function(e){drag=id;li.classList.add('dragging');try{e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',id)}catch(x){}});
+      li.addEventListener('dragend',function(){drag=null;li.classList.remove('dragging');$$('.dashitem.dropto',list).forEach(function(x){x.classList.remove('dropto')})});
+      li.addEventListener('dragover',function(e){if(drag&&drag!==id){e.preventDefault();li.classList.add('dropto')}});
+      li.addEventListener('dragleave',function(){li.classList.remove('dropto')});
+      li.addEventListener('drop',function(e){e.preventDefault();if(drag&&drag!==id){dash=DASH7B.dropBefore(dash,drag,id);drag=null;save()}})}
+    return li}
+  function focusOn(id,which){var b=$('.dashitem[data-dash="'+id+'"] .dash'+which,list);if(!b||b.disabled)b=$('.dashitem[data-dash="'+id+'"] .dashrm',list);if(b)b.focus()}
+  function guessBox(){clear(gbox);var g=DASH7B.guess(log,dash,known);gbox.hidden=!g;if(!g)return;
+    gbox.appendChild(document.createTextNode('猜你常看「'+name(g)+'」（點來看機型 '+log.c[g]+' 次），要加到儀表板嗎？ '));
+    gbox.appendChild(btn('加入','把「'+name(g)+'」加到我的儀表板',function(){log.hit++;sv(DASH7B.LOG,log);add(g)}));
+    gbox.appendChild(btn('不用','不要再提「'+name(g)+'」',function(){log.miss++;log.no.push(g);sv(DASH7B.LOG,log);guessBox()}))}
+  function draw(){clear(list);dash.forEach(function(id,i){list.appendChild(item(id,i))});empty.hidden=dash.length>0;
+    $$('button.dashadd').forEach(function(b){var on=dash.indexOf(b.getAttribute('data-dash'))>=0;b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'✓ 已在我的儀表板（按一下移除）':'＋ 加到我的儀表板'});
+    guessBox()}
+  function add(id){if(dash.indexOf(id)>=0)return;if(dash.length>=DASH7B.MAX){toast('我的儀表板最多 '+DASH7B.MAX+' 張圖');return}
+    dash=dash.concat([id]);save();toast('已加到我的儀表板「'+name(id)+'」')}
+  $$('button.dashadd').forEach(function(b){b.addEventListener('click',function(){var id=b.getAttribute('data-dash');
+    if(dash.indexOf(id)>=0){dash=dash.filter(function(x){return x!==id});save();toast('已從我的儀表板移除「'+name(id)+'」')}else add(id)})});
+  if(wide.addEventListener)wide.addEventListener('change',draw);
+  draw()})();
+
 // 發想室：存卡片、封存／還原、匯入（資料只送到這台 NAS）
 // 這個區塊在上面那個大區塊外面，看不到那裡的 post，所以自己定義一個；回來的已經是 JSON，不要再 .json()
 (function(){var f=document.getElementById('innoform');

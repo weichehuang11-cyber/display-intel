@@ -1681,6 +1681,135 @@ def chart_makers(rows: list[dict], top: int = 10, w: int = CH_W, mobile: bool = 
     return {"bars": bars, "total": total, "h": 16 + len(bars) * step, "bh": bh, "w": w, "note": note, "table": rows_t}
 
 
+# ── Wave 7B（12／33／I41）：CIE 色域圖、分布長條圖、點圖看機型清單 ─────────────
+# CIE 1931 2° 光譜軌跡（x, y），380～700 nm；畫成馬蹄形外框，最後一段直線是紫線。
+CIE_LOCUS = [(0.1741, 0.0050), (0.1733, 0.0048), (0.1714, 0.0051), (0.1644, 0.0109), (0.1566, 0.0177), (0.1440, 0.0297),
+             (0.1241, 0.0578), (0.1096, 0.0868), (0.0913, 0.1327), (0.0687, 0.2007), (0.0454, 0.2950), (0.0235, 0.4127),
+             (0.0082, 0.5384), (0.0039, 0.6548), (0.0139, 0.7502), (0.0389, 0.8120), (0.0743, 0.8338), (0.1142, 0.8262),
+             (0.1547, 0.8059), (0.2296, 0.7543), (0.3016, 0.6923), (0.3731, 0.6245), (0.4441, 0.5547), (0.5125, 0.4866),
+             (0.5752, 0.4242), (0.6270, 0.3725), (0.6658, 0.3340), (0.6915, 0.3083), (0.7190, 0.2809), (0.7300, 0.2700),
+             (0.7347, 0.2653)]
+# 三個常用色域的紅綠藍原色（x, y）與 D65 白點
+CIE_GAMUTS = [("srgb", "sRGB", ((0.64, 0.33), (0.30, 0.60), (0.15, 0.06))),
+              ("p3", "DCI-P3", ((0.680, 0.320), (0.265, 0.690), (0.150, 0.060))),
+              ("bt2020", "Rec.2020", ((0.708, 0.292), (0.170, 0.797), (0.131, 0.046)))]
+CIE_D65 = (0.3127, 0.3290)
+# 依文章寫的 DCI-P3 覆蓋率分三組（沒有色座標，只是估計所在範圍）；sRGB 約等於 DCI-P3 的 74%
+CIE_GROUPS = [("hi", "DCI-P3 約滿（≥95%）", 95, 999), ("mid", "介於 sRGB 與 DCI-P3（75～94%）", 75, 95),
+              ("lo", "約 sRGB 或更窄（<75%）", 0, 75)]
+DRILL_MAX = 40  # 點圖後列出的機型最多幾款，其餘到查找頁看
+CIE_W, CIE_H, CIE_PAD = 440, 460, 40
+CIEM_W, CIEM_H, CIEM_PAD = 340, 360, 34
+
+
+def _drill(rows: list[dict], val=None) -> dict:
+    """點圖後看到的機型清單：依 val（預設 SDR 亮度）由高到低，最多 DRILL_MAX 款。"""
+    key = val or (lambda r: -(r.get("sdr") or 0))
+    items = [{"k": r["k"], "name": f"{r.get('b', '')} {r.get('m', '')}".strip() or "（無機型名）",
+              "t": r.get("t") or "", "sz": r.get("sz"), "p3": r.get("p3"), "hz": r.get("hz")} for r in sorted(rows, key=key)]
+    return {"n": len(items), "list": items[:DRILL_MAX], "more": max(len(items) - DRILL_MAX, 0)}
+
+
+def chart_cie(rows: list[dict], w: int = CIE_W, h: int = CIE_H, pad: int = CIE_PAD) -> dict:
+    """CIE 1931 色度圖（12）：光譜軌跡＋sRGB／DCI-P3／Rec.2020 三角形，旁邊依 DCI-P3 覆蓋率分組計數；點組別看機型（I41）。"""
+    sx = lambda x: pad + x / 0.8 * (w - pad * 1.5)
+    sy = lambda y: h - pad - y / 0.9 * (h - pad * 1.5)
+    pts = lambda seq: " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in seq)
+    have = [r for r in rows if r.get("p3") and 30 <= r["p3"] <= 110]
+    groups = []
+    for gid, label, lo, hi in CIE_GROUPS:
+        rs = [r for r in have if lo <= r["p3"] < hi]
+        d = _drill(rs, lambda r: (-(r.get("p3") or 0), -(r.get("sdr") or 0)))
+        groups.append({"id": gid, "label": label, "n": len(rs), "pct": f"{len(rs) / len(have):.0%}" if have else "0%", "drill": d})
+    ticks_x = [{"v": f"{v / 10:.1f}", "x": f"{sx(v / 10):.1f}"} for v in range(0, 9, 2)]
+    ticks_y = [{"v": f"{v / 10:.1f}", "y": f"{sy(v / 10):.1f}"} for v in range(0, 10, 2)]
+    tri = [{"id": gid, "name": name, "pts": pts(p), "lx": f"{sx(p[1][0]):.1f}", "ly": f"{sy(p[1][1]) - 6:.1f}"} for gid, name, p in CIE_GAMUTS]
+    lead = max(groups, key=lambda g: g["n"]) if have else None
+    note = (f"{len(have)} 款有 DCI-P3 覆蓋率；最多的是「{lead['label']}」{lead['n']} 款（{lead['pct']}）。" if lead and lead["n"] else "")
+    return {"w": w, "h": h, "locus": pts(CIE_LOCUS + CIE_LOCUS[:1]), "tri": tri, "groups": groups, "n": len(have),
+            "wx": f"{sx(CIE_D65[0]):.1f}", "wy": f"{sy(CIE_D65[1]):.1f}", "xt": ticks_x, "yt": ticks_y,
+            "x0": f"{sx(0):.1f}", "x1": f"{sx(0.8):.1f}", "y0": f"{sy(0):.1f}", "y1": f"{sy(0.9):.1f}", "note": note}
+
+
+def chart_bars(items: list[dict], w: int = CH_W, mobile: bool = False) -> dict:
+    """通用橫條圖（33）：items 每項 label、n、href（到查找頁，條件和查找頁完全一樣）或 drill（頁內機型清單）。
+    mobile＝手機版：條較粗、列距大、名稱太長截短（完整名在 title）。"""
+    items = [i for i in items if i.get("n")]
+    if not items:
+        return {"bars": [], "total": 0}
+    total = sum(i["n"] for i in items)
+    mx = max(i["n"] for i in items)
+    lw = 110 if mobile else 130
+    width = w - lw - (80 if mobile else 90)
+    step, bh = (32, 20) if mobile else (26, 16)
+    bars = []
+    for n_, i in enumerate(items):
+        y = 8 + n_ * step
+        bw = i["n"] / mx * width
+        lab = i["label"]
+        bars.append({"label": lab, "ml": (lab[:9] + "…") if mobile and len(lab) > 10 else lab, "n": i["n"],
+                     "pct": f"{i['n'] / total:.0%}", "y": y, "w": f"{max(bw, 1):.1f}", "x": lw, "lx": lw - 6,
+                     "xt": f"{lw + bw + 6:.1f}", "ty": y + (15 if mobile else 12), "href": i.get("href") or "",
+                     "did": i.get("did") or "", "drill": i.get("drill")})
+    return {"bars": bars, "total": total, "h": 16 + len(bars) * step, "bh": bh, "w": w}
+
+
+SIZE_BUCKETS = [("13.9 吋以下", None, 13.9), ("14～14.9 吋", 14, 14.9), ("15～15.9 吋", 15, 15.9),
+                ("16～16.9 吋", 16, 16.9), ("17 吋以上", 17, None)]
+
+
+def _q(**kw) -> str:
+    return "/search?" + "&".join(f"{k}={quote(str(v))}" for k, v in kw.items() if v not in (None, ""))
+
+
+def dist_items(rows: list[dict], dim: str) -> list[dict]:
+    """分布圖的資料（33、I41）。tech／brand／size 的 href 用查找頁的 ft／fb／fs1+fs2 條件，結果和長條上的款數一樣；
+    refresh 查找頁只有「以上」條件，所以改成頁內機型清單（drill）。"""
+    if dim in ("tech", "brand"):
+        key, param = ("t", "ft") if dim == "tech" else ("b", "fb")
+        cnt: dict[str, int] = {}
+        for r in rows:
+            if r.get(key):
+                cnt[r[key]] = cnt.get(r[key], 0) + 1
+        top = sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:8 if dim == "tech" else 10]
+        return [{"label": v, "n": n, "href": _q(**{param: v})} for v, n in top]
+    if dim == "size":
+        out = []
+        for label, lo, hi in SIZE_BUCKETS:
+            n = sum(1 for r in rows if r.get("sz") and (lo is None or r["sz"] >= lo) and (hi is None or r["sz"] <= hi))
+            out.append({"label": label, "n": n, "href": _q(fs1=lo, fs2=hi)})
+        return out
+    if dim == "refresh":
+        by: dict[int, list[dict]] = {}
+        for r in rows:
+            if r.get("hz"):
+                by.setdefault(int(r["hz"]), []).append(r)
+        top = sorted(sorted(by.items(), key=lambda kv: -len(kv[1]))[:8])
+        return [{"label": f"{hz} Hz", "n": len(rs), "did": f"hz-{hz}", "drill": _drill(rs)} for hz, rs in top]
+    raise ValueError(dim)
+
+
+def maker_links(mkc: dict) -> dict:
+    """面板廠占比圖每條加上查找頁連結（fm＝面板廠，完全相同）。"""
+    for b in mkc.get("bars") or []:
+        b["href"] = _q(fm=b["mk"])
+    return mkc
+
+
+DASH_CHARTS = [("scatter", "亮度 × 色域"), ("makers", "面板廠占比"), ("cie", "CIE 色域圖"), ("tech", "面板技術分布"),
+               ("size", "尺寸分布"), ("refresh", "刷新率分布"), ("brand", "品牌分布"), ("oled", "OLED 滲透率")]
+
+
+def analysis_charts(rows: list[dict]) -> dict:
+    """分析頁 Wave 7B 新圖：桌機一張、手機另一張（DI-UI-01／02 同樣分開畫）。"""
+    out = {"cie": chart_cie(rows), "ciem": chart_cie(rows, CIEM_W, CIEM_H, CIEM_PAD), "dash": DASH_CHARTS}
+    for dim in ("tech", "size", "refresh", "brand"):
+        it = dist_items(rows, dim)
+        out[dim] = chart_bars(it)
+        out[dim + "m"] = chart_bars(it, CHM_W, mobile=True)
+    return out
+
+
 def _median(vals: list[float]):
     v = sorted(vals)
     if not v:
@@ -3466,9 +3595,10 @@ def make_handler(app: App):
             if path == "/analysis":
                 return self._send(200, app.render("analysis.html", an=snap.analysis, sc=chart_scatter(snap.rows),
                                                   cu=analysis_custom(snap, q),
-                                                  mkc=chart_makers(snap.rows), ch_w=CH_W, ch_h=CH_H, ch_pad=CH_PAD,
+                                                  mkc=maker_links(chart_makers(snap.rows)), ch_w=CH_W, ch_h=CH_H, ch_pad=CH_PAD,
                                                   scm=chart_scatter(snap.rows, CHM_W, CHM_H, CHM_PAD, sparse=True),
-                                                  mkcm=chart_makers(snap.rows, w=CHM_W, mobile=True),
+                                                  mkcm=maker_links(chart_makers(snap.rows, w=CHM_W, mobile=True)),
+                                                  w7=analysis_charts(snap.rows),
                                                   chm_w=CHM_W, chm_h=CHM_H, chm_pad=CHM_PAD))
             if path == "/analysis/cross":
                 t = next((t for t in snap.analysis.get("cross_tables") or [] if t["title"] == q.get("t")), None)
