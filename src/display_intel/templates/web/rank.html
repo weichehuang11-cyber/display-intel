@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block title %}排行榜・顯示器情報{% endblock %}{% block body %}
 <h1>排行榜</h1>
+<p class="muted"><a href="/timeline">發表與上市時程、面板量產時程、週摘要草稿與簡報大綱 →</a></p>
 <form method="get" action="/rank" class="filters" id="rankform">
 <select name="f" aria-label="項目">{% for m in metrics %}<option value="{{ m[0] }}"{% if m[0] == f %} selected{% endif %}>{{ m[1] }}</option>{% endfor %}</select>
 <select name="sz" aria-label="尺寸">{% for k, v in sizes.items() %}<option value="{{ k }}"{% if k == sz %} selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select>
