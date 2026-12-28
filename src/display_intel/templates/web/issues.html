@@ -1,11 +1,12 @@
 {% extends "base.html" %}{% block title %}歷期週報・顯示器情報{% endblock %}{% block body %}
+{% macro issues_chart(ic, w, h, pad, id, cls) %}<svg class="chart{% if cls %} {{ cls }}{% endif %}" id="{{ id }}" width="{{ w }}" height="{{ h }}" viewBox="0 0 {{ w }} {{ h }}" role="img" aria-label="每期新機款數長條圖，最近 {{ ic.rows|length }} 期">
+{% for t in ic.yt %}<line class="grid" x1="{{ pad }}" x2="{{ w - pad / 2 }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="ax" x="{{ pad - 6 }}" y="{{ t.y }}" text-anchor="end" dominant-baseline="middle">{{ t.v }}</text>{% endfor %}
+{% for b in ic.bars %}<a href="/issue/{{ b.date }}"><rect class="lcd" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.date }}：新機 {{ b.n }} 款</title></rect></a>{% if b.label %}<text class="ax" x="{{ b.lx }}" y="{{ h - pad + 16 }}" text-anchor="middle">{{ b.date[5:] }}</text>{% endif %}{% endfor %}
+</svg>{% endmacro %}
 <h1>歷期週報</h1><p class="muted"><a href="/feed.xml">訂閱（Atom／RSS）</a>：要先登入才看得到，適合放在已登入這個網站的瀏覽器或閱讀器；網址只在這台 NAS。</p><input type="search" id="iq" value="{{ q }}" placeholder="搜尋全部期數：品牌、機型、面板廠、技術、廠區" aria-label="搜尋全部期數">
 <p id="in" class="muted"></p><ul id="ihits" class="list"></ul>
 {% if ic.bars %}<h2 id="ic">每期新機數（最近 {{ ic.rows|length }} 期）</h2>
-<div class="scroll"><svg class="chart" id="ch-issues" width="{{ ch_w }}" height="{{ ch_h }}" viewBox="0 0 {{ ch_w }} {{ ch_h }}" role="img" aria-label="每期新機款數長條圖，最近 {{ ic.rows|length }} 期">
-{% for t in ic.yt %}<line class="grid" x1="{{ ch_pad }}" x2="{{ ch_w - ch_pad / 2 }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="ax" x="{{ ch_pad - 6 }}" y="{{ t.y }}" text-anchor="end" dominant-baseline="middle">{{ t.v }}</text>{% endfor %}
-{% for b in ic.bars %}<a href="/issue/{{ b.date }}"><rect class="lcd" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.date }}：新機 {{ b.n }} 款</title></rect></a>{% if b.label %}<text class="ax" x="{{ b.lx }}" y="{{ ch_h - ch_pad + 16 }}" text-anchor="middle">{{ b.date[5:] }}</text>{% endif %}{% endfor %}
-</svg></div><p class="chartdl"><button type="button" class="small svgdl" data-for="ch-issues" data-name="new-models-per-issue">下載 SVG</button></p>
+<div class="scroll">{{ issues_chart(ic, ch_w, ch_h, ch_pad, "ch-issues", "dchart" if icm and icm.bars else "") }}{% if icm and icm.bars %}{{ issues_chart(icm, chm_w, chm_h, chm_pad, "ch-issues-m", "mchart") }}{% endif %}</div><p class="chartdl"><button type="button" class="small svgdl" data-for="ch-issues" data-name="new-models-per-issue">下載 SVG</button></p>
 <p class="chartnote">{{ ic.note }}</p>
 <details class="charttable"><summary>看成表格</summary><table class="data"><tr><th>期數</th><th>新機</th><th>更新</th></tr>{% for r in ic.rows %}<tr><td><a href="/issue/{{ r.date }}">{{ r.date }}</a></td><td>{{ r.n }}</td><td>{{ r.u }}</td></tr>{% endfor %}</table></details>{% endif %}
 <h2>每一期</h2><ul class="list">{% for i in issues %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>{% if ("issue:" ~ i.date) not in seen %} <span class="tag new">沒看過</span>{% endif %}

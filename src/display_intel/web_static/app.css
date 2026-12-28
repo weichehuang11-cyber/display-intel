@@ -199,3 +199,50 @@ details.term p{margin:.3rem 0}
  .subcards li{padding:10px 0;border-bottom:1px solid var(--line)}.subcards li .muted{display:block}
 }
 .scrollx{overflow-x:auto}
+/* 1.18.0 Wave 1（DI-UI-01～08）：手機與桌機分開排，資料一樣、只換呈現。手機斷點沿用外殼的 640px */
+/* 圖表：桌機 640 寬原圖；手機另一張 360 寬、刻度減半、座標字 14px（390 寬手機上實際約 14px） */
+svg.chart.mchart{display:none}svg.chart.mchart .ax{font-size:14px}
+/* 查找：桌機寬螢幕左篩選＋右完整表格；手機的篩選按鈕、抽屜標題、卡片只在手機出現 */
+.fqrow{display:flex;gap:8px;align-items:center;flex:1 1 100%}.fqrow #fq{flex:1;min-width:0}
+.fopen,.fdhead,.fdfoot,.fcards,.fback{display:none}.fdrawer{display:contents}
+.fopen .badge{background:#fff;color:var(--accent)}
+@media (min-width:1024px){
+ .srch{display:grid;grid-template-columns:270px minmax(0,1fr);gap:14px;align-items:start}
+ .srch .filters{flex-direction:column;align-items:stretch;flex-wrap:nowrap;position:sticky;top:64px;max-height:calc(100vh - 80px);overflow-y:auto;margin-bottom:0}
+ .srch .filters select,.srch .filters>button,.srch .fdrawer>button{width:100%}
+ .srch .filters label{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.srch .filters input[type=date]{width:100%}
+}
+/* 比較：手機的兩張規格卡平常不出現 */
+.mcmp{display:none}.dmark{display:inline-block;font-size:.72rem;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:4px;padding:0 4px;line-height:1.4;vertical-align:1px}
+@media (max-width:640px){
+ svg.chart.dchart{display:none}svg.chart.mchart{display:block;width:100%;max-width:360px}
+ /* 查找：全文框＋「篩選」按鈕；其他條件在底部抽屜 */
+ .filters{padding:8px}.fopen{display:inline-flex;align-items:center;gap:4px;min-height:44px;flex:none}
+ .filters input,.filters select{font-size:16px;min-height:44px}
+ .fdrawer{display:none}
+ .fdrawer.open{display:flex;flex-direction:column;align-items:stretch;gap:10px;position:fixed;left:0;right:0;bottom:0;z-index:45;max-height:82vh;overflow-y:auto;
+  background:var(--card);border-top:1px solid var(--line);border-radius:14px 14px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.25);
+  padding:0 14px calc(14px + env(safe-area-inset-bottom))}
+ .fdrawer.open .fdhead{display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;background:var(--card);padding:8px 0;border-bottom:1px solid var(--line);z-index:1}
+ .fdrawer.open .fdhead button.small{min-height:44px;min-width:64px}
+ .fdrawer.open .fdfoot{display:block;position:sticky;bottom:0;background:var(--card);padding-top:6px}.fdrawer.open .fdfoot button{width:100%;min-height:48px}
+ .fdrawer label{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:44px}.fdrawer select,.fdrawer>button{width:100%;min-height:44px}
+ .fdrawer input[type=number]{flex:1;min-width:0;width:auto}.fdrawer input[type=date]{flex:1 1 40%;min-width:0}.fdrawer input[type=checkbox]{width:22px;height:22px;min-height:0}
+ #fcols,#colpick{display:none}
+ .fback:not([hidden]){display:block;position:fixed;inset:0;z-index:44;background:rgba(0,0,0,.4)}
+ body.sheet-open{overflow:hidden}
+ .fwrap{display:none}.fcards{display:block}
+ .fcard{display:flex;flex-direction:column;gap:6px}.fchead a{font-weight:600;font-size:1rem}
+ dl.fspec{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;margin:0}dl.fspec div{display:flex;gap:6px;min-width:0}
+ dl.fspec dt{color:var(--muted);flex:none;font-size:.82rem;padding-top:1px}dl.fspec dd{margin:0;overflow-wrap:anywhere}
+ .fcard button.cmpadd{align-self:flex-start;margin-left:0;min-height:44px;min-width:44px;padding:6px 14px}
+ /* 比較：兩張規格卡上下排，不同的項目標出來 */
+ .dcmp{display:none}.mcmp{display:block}
+ .mcard{padding:10px 12px}.mchead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 6px;font-size:1.02rem;border-bottom:1px solid var(--line)}
+ .mchead button.small{min-height:44px;flex:none}
+ dl.mspec{margin:0}dl.mspec .mrow{display:flex;gap:10px;padding:5px 0;border-bottom:1px solid var(--line)}dl.mspec .mrow:last-child{border-bottom:0}
+ dl.mspec dt{flex:0 0 42%;color:var(--muted);font-size:.85rem}dl.mspec dd{margin:0;flex:1;min-width:0;overflow-wrap:anywhere}
+ dl.mspec .mrow.diff{background:rgba(180,83,9,.08);box-shadow:inset 3px 0 0 var(--warn);padding-left:6px}dl.mspec dd.best{background:rgba(21,128,61,.14);font-weight:700}
+ .mcmp.onlydiff .mrow.same{display:none}
+ #cmpclear{min-height:44px}
+}
