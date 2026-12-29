@@ -221,9 +221,10 @@ def _period_stats(recs: list[PanelRecord]) -> dict:
     }
 
 
-def week_over_week(records: list[PanelRecord], period_start: datetime, days: int = 7) -> list[dict] | None:
-    """本期與前一期比較。前一期沒有資料時回傳 None（資料累積中）。"""
-    prev_start = period_start - timedelta(days=days)
+def week_over_week(records: list[PanelRecord], period_start: datetime, days: int = 7,
+                   prev_start: datetime | None = None) -> list[dict] | None:
+    """本期與前一期比較。前一期沒有資料時回傳 None（資料累積中）。prev_start：上一期起點（DI-089：上上次寄出時間）。"""
+    prev_start = prev_start or period_start - timedelta(days=days)
     cur = [r for r in records if r.first_seen >= period_start and r.confidence.rank >= Confidence.C.rank]
     prev = [r for r in records if prev_start <= r.first_seen < period_start and r.confidence.rank >= Confidence.C.rank]
     if not prev:
@@ -343,7 +344,8 @@ def quarter_of(rec: PanelRecord) -> Optional[str]:
     if m and 1 <= int(m.group(2)) <= 12:
         return f"{m.group(1)} Q{(int(m.group(2)) - 1) // 3 + 1}"
     if rec.announced:
-        return f"{rec.announced.year} Q{(rec.announced.month - 1) // 3 + 1}"
+        d = _tw_date(rec.announced)  # DI-094：台灣時間 1/1 凌晨發表的算新的一季
+        return f"{d.year} Q{(d.month - 1) // 3 + 1}"
     return None
 
 
@@ -804,10 +806,20 @@ PERIOD_CHOICES = [("", "全部期間"), ("7", "最近 7 天"), ("30", "最近 30
                   ("180", "最近 180 天"), ("365", "最近一年")]
 
 
+def _tw_date(d):
+    """DI-094（12-29）：先換成台灣時間再取日期（沒寫時區的當 UTC）；UTC 晚上 4 點以後在台灣已經是隔天。"""
+    if d is None:
+        return None
+    if not isinstance(d, datetime):
+        return d
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo("Asia/Taipei")).date()
+
+
 def record_date(r: PanelRecord):
-    """自訂期間用的日期：有發表日用發表日，否則用第一次看到的日期（只取日期，不管時區）。"""
-    d = r.announced or r.first_seen
-    return d.date() if d else None
+    """自訂期間用的日期：有發表日用發表日，否則用第一次看到的日期（台灣時間的日期，DI-094）。"""
+    return _tw_date(r.announced or r.first_seen)
 
 
 def parse_period(p: str = "", start: str = "", end: str = "", today=None) -> dict:
