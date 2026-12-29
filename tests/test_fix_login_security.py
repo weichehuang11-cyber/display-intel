@@ -63,8 +63,9 @@ def test_known_device_not_blocked_by_global_external_pause(tmp_path):
     dev = a.device_token()
     for i in range(web.EXT_LOCK_FAILS):
         a.login("wrong", f"203.0.113.{i}", external=True)
+    a.login("wrong", "198.51.100.9", external=True)  # 暫停中：這 10 秒的名額被亂試的用掉
     tok, err = a.login(PW, "198.51.100.7", external=True)
-    assert tok is None and "暫停" in err  # 沒有記號的照舊暫停
+    assert tok is None and "限速" in err  # 沒有記號的要等一下（DI-063：限速，不是整個擋住）
     assert a.device_ok("di_d=" + dev)
     tok, err = a.login(PW, "198.51.100.7", external=True, known_device=a.device_ok("di_d=" + dev))
     assert tok and not err
@@ -138,3 +139,75 @@ def test_status_page_has_logout_all(site):
     app, port = site
     tok, _ = app.auth.login(PW, "127.0.0.1")
     assert 'action="/logout-all"' in _req(port, "GET", "/status", headers={"Cookie": "di_s=" + tok})[2]
+
+
+# ---------------------------------------------------------------- 12-29 交互攻擊後補修（DI-063、072、073、098、101）
+
+
+def test_di063_pause_is_slow_lane_not_block(tmp_path, monkeypatch):
+    """外網全體暫停時，沒登入過的瀏覽器不是整個被擋：全部外網合計每 10 秒收一次密碼，對的照樣進得去。"""
+    a = web.Auth(PW, web.State(tmp_path), secure=True)
+    clock = [1000.0]
+    monkeypatch.setattr(web.time, "time", lambda: clock[0])
+    for i in range(web.EXT_LOCK_FAILS):
+        a.login("wrong", f"203.0.113.{i}", external=True)
+    tok, err = a.login(PW, "198.51.100.7", external=True)
+    assert tok and not err  # 名額空著：新裝置對的密碼可以登入
+    a.login("wrong", "198.51.100.8", external=True)
+    tok, err = a.login(PW, "198.51.100.7", external=True)
+    assert tok is None and "限速" in err
+    clock[0] += web.EXT_SLOW_SECONDS + 1
+    tok, err = a.login(PW, "198.51.100.7", external=True)
+    assert tok and not err
+
+
+FUNNEL = {"X-Forwarded-For": "198.51.100.7", "Tailscale-Funnel-Request": "?1"}
+
+
+def test_di072_external_unauth_version_only_ok(site):
+    app, port = site
+    code, _, body = _req(port, "GET", "/version.json", headers=FUNNEL)
+    assert code == 200 and json.loads(body) == {"ok": True}
+    page = _req(port, "GET", "/login", headers=FUNNEL)[2]
+    assert web.WEB_VERSION not in page
+    assert web.WEB_VERSION in _req(port, "GET", "/login")[2]  # 家裡照舊看得到版本
+
+
+@pytest.mark.parametrize("path", ["/logout-all", "/watch/mute", "/signals/review", "/login"])
+def test_di073_proxied_post_without_origin_and_sec_fetch_site_rejected(site, path):
+    app, port = site
+    tok, _ = app.auth.login(PW, "127.0.0.1")
+    code, _, _ = _req(port, "POST", path, body="v=x", headers={"Cookie": "di_s=" + tok, "X-Forwarded-For": "100.64.0.9",
+                                                               "Content-Type": "application/x-www-form-urlencoded"})
+    assert code == 403
+    assert app.auth.check("di_s=" + tok)  # /logout-all 沒有生效
+
+
+def test_di098_same_site_other_port_rejected_even_with_matching_host(site):
+    """同一台 NAS 別的埠的服務（same-site）送表單：代理把埠拿掉時 Origin 和 Host 比得過，以前會放行。"""
+    app, port = site
+    tok, _ = app.auth.login(PW, "127.0.0.1")
+    h = {"Cookie": "di_s=" + tok, "Origin": "https://nas.example.ts.net:8443", "X-Forwarded-Host": "nas.example.ts.net",
+         "Sec-Fetch-Site": "same-site", "X-Forwarded-For": "100.64.0.9", "Content-Type": "application/x-www-form-urlencoded"}
+    assert _req(port, "POST", "/logout-all", body="", headers=h)[0] == 403
+    assert app.auth.check("di_s=" + tok)
+
+
+def test_di098_get_logout_does_not_log_out(site):
+    app, port = site
+    tok, _ = app.auth.login(PW, "127.0.0.1")
+    code, _, body = _req(port, "GET", "/logout", headers={"Cookie": "di_s=" + tok})
+    assert code == 200 and 'method="post"' in body and app.auth.check("di_s=" + tok)
+    code, hdrs, _ = _req(port, "POST", "/logout", body="", headers={"Cookie": "di_s=" + tok, "Sec-Fetch-Site": "same-origin"})
+    assert code == 303 and not app.auth.check("di_s=" + tok)
+
+
+def test_di101_login_page_ignores_free_text(site):
+    app, port = site
+    from urllib.parse import quote
+    page = _req(port, "GET", "/login?e=" + quote("系統公告：請改到別的網址登入"))[2]
+    assert "系統公告" not in page
+    assert "已全部登出" in _req(port, "GET", "/login?e=all-out")[2]
+    code, hdrs, page = _req(port, "POST", "/login", body="password=nope", headers={"Sec-Fetch-Site": "same-origin",
+                                                                                   "Content-Type": "application/x-www-form-urlencoded"})
+    assert code == 401 and "密碼不對" in page and not any(k.lower() == "location" for k, _ in hdrs)

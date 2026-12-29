@@ -61,7 +61,10 @@ opener = urllib.request.build_opener(NoRedirect)
 
 
 def req(url, data=None, headers=None, method=None):
-    r = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    headers = dict(headers or {})
+    if data is not None and "Origin" not in headers and "Sec-Fetch-Site" not in headers:
+        headers["Sec-Fetch-Site"] = "same-origin"  # 像瀏覽器一樣（DI-073：經過代理又兩個都沒有的會被擋）
+    r = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         resp = opener.open(r, timeout=20)
         return resp.status, dict(resp.headers), resp.read().decode("utf-8", "replace")
@@ -93,17 +96,25 @@ def test_login_required_and_lockout(site):
     for _ in range(5):
         _, h, _ = req(base + "/login", data=b"password=nope")
         assert "Set-Cookie" not in h
-    _, h, _ = req(base + "/login", data=b"password=correct%20horse")
-    assert "太多次" in urllib.request.unquote(h["Location"])  # 連錯 5 次後，對的密碼也要等
+    code, h, body = req(base + "/login", data=b"password=correct%20horse")
+    assert code == 401 and "太多次" in body and "Set-Cookie" not in h  # 連錯 5 次後，對的密碼也要等
     app.auth.unlock_all()
     cookie = login(base, "correct%20horse")
     assert cookie.startswith("di_s=")
     code, h, body = req(base + "/", headers={"Cookie": cookie})
     assert code == 200 and "顯示器情報" in body
     assert "script-src 'self'" in h["Content-Security-Policy"] and h["X-Robots-Tag"].startswith("noindex")
-    # 登出後 cookie 失效
-    req(base + "/logout", headers={"Cookie": cookie})
+    # GET /logout 不會登出（DI-098：同主機別的服務放一張圖片就能讓你登出），只給一個登出按鈕
+    code, _, body = req(base + "/logout", headers={"Cookie": cookie})
+    assert code == 200 and 'action="/logout"' in body
+    assert req(base + "/", headers={"Cookie": cookie})[0] == 200
+    # POST /logout 才登出，cookie 失效
+    code, h, _ = req(base + "/logout", data=b"", headers={"Cookie": cookie})
+    assert code == 303 and h["Location"] == "/login?e=out"
     assert req(base + "/", headers={"Cookie": cookie})[0] == 303
+    # 登入頁只顯示固定訊息（DI-101）
+    assert "已登出" in req(base + "/login?e=out")[2]
+    assert "假的系統公告" not in req(base + "/login?e=" + urllib.request.quote("假的系統公告"))[2]
 
 
 def test_pages_escape_and_static(site):
@@ -301,8 +312,8 @@ def test_lockout_is_per_client_so_attacker_cannot_lock_owner(site):
     bad = {"X-Forwarded-For": "203.0.113.9", "Tailscale-Funnel-Request": "?1"}
     for _ in range(5):
         req(base + "/login", data=b"password=nope", headers=bad)
-    _, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=bad)
-    assert "太多次" in urllib.request.unquote(h["Location"])
+    _, h, body = req(base + "/login", data=b"password=correct%20horse", headers=bad)
+    assert "太多次" in body
     # 家裡（tailnet）的 Freddy 照樣登得進去
     code, h, _ = req(base + "/login", data=b"password=correct%20horse", headers={"X-Forwarded-For": "100.64.0.2"})
     assert code == 303 and h["Location"] == "/" and "di_s=" in h.get("Set-Cookie", "")
@@ -311,8 +322,8 @@ def test_lockout_is_per_client_so_attacker_cannot_lock_owner(site):
 def test_external_login_needs_long_password_and_short_session(site):
     app, base, _ = site
     ext = {"X-Forwarded-For": "198.51.100.7", "Tailscale-Funnel-Request": "?1"}
-    _, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=ext)  # 13 字
-    assert "16" in urllib.request.unquote(h["Location"]) and "Set-Cookie" not in h
+    _, h, body = req(base + "/login", data=b"password=correct%20horse", headers=ext)  # 13 字
+    assert "16" in body and "Set-Cookie" not in h
     app.auth.pw_len = 20  # 假裝密碼夠長
     code, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=ext)
     assert code == 303 and "Max-Age=604800" in h["Set-Cookie"]
@@ -336,9 +347,11 @@ def test_external_global_pause_after_many_fails(site):
     app.auth.pw_len = 20
     for i in range(30):
         req(base + "/login", data=b"password=nope", headers={"X-Forwarded-For": f"192.0.2.{i}", "Tailscale-Funnel-Request": "?1"})
-    _, h, _ = req(base + "/login", data=b"password=correct%20horse",
-                  headers={"X-Forwarded-For": "192.0.2.200", "Tailscale-Funnel-Request": "?1"})
-    assert "外網登入暫停" in urllib.request.unquote(h["Location"])
+    _, h, body = req(base + "/login", data=b"password=nope",
+                     headers={"X-Forwarded-For": "192.0.2.200", "Tailscale-Funnel-Request": "?1"})
+    _, h, body = req(base + "/login", data=b"password=correct%20horse",
+                     headers={"X-Forwarded-For": "192.0.2.201", "Tailscale-Funnel-Request": "?1"})
+    assert "外網登入限速" in body and "Set-Cookie" not in h  # DI-063：暫停時改成限速，剛剛那次用掉了這 10 秒的名額
     code, h, _ = req(base + "/login", data=b"password=correct%20horse", headers={"X-Forwarded-For": "100.64.0.2"})
     assert code == 303 and h["Location"] == "/"
 
