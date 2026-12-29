@@ -1060,6 +1060,7 @@ class Snapshot:
     overlay: dict = field(default_factory=dict)
     market: list = field(default_factory=list)
     moves: dict = field(default_factory=dict)  # DI-066：合併重複紀錄時的舊 key → 新 key（db.key_moves）
+    checks: dict = field(default_factory=dict)  # DI-108：和週報信、Excel「資料查核」同一份 health.build 結果
 
 
 def pending_items(state: State, repo_corrections: Path) -> tuple[list[dict], set[str]]:
@@ -1163,6 +1164,7 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
         run = db.conn.execute("SELECT stage, finished, stats FROM runs ORDER BY id DESC LIMIT 1").fetchone()
         last_run = {"stage": run["stage"], "finished": tw(run["finished"]), "iso": run["finished"] or "",
                     "stats": _run_stats(run["stats"])} if run else {}
+        checks = site_checks(db, cfg2, now, recs)
     finally:
         db.close()
     code, data_at = _git(settings.repo_dir, "log", "-1", "--format=%cI", "--", "data/intel.sqlite", timeout=20) \
@@ -1170,7 +1172,7 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
     return Snapshot(built=now, records=by_key, rows=rows, base_updated=base, events=events, issues=issues,
                     issue_by_date=issue_by_date, issue_alias=issue_alias, issue_search=search, analysis=an, signals=sig, market=market,
                     commit=git_head(settings.repo_dir) if (settings.repo_dir / ".git").exists() else "",
-                    data_at=tw(data_at) if code == 0 else "", last_run=last_run, moves=moves,
+                    data_at=tw(data_at) if code == 0 else "", last_run=last_run, moves=moves, checks=checks,
                     overlay={"changed": stats.get("changed", 0), "pending": len(extra), "errors": stats.get("errors", []),
                              "unmatched": stats.get("unmatched", []), "in_repo": sorted(in_repo)})
 
@@ -2173,9 +2175,25 @@ def issues_feed(snap: "Snapshot") -> str:
 HEALTH_WARN_DAYS, HEALTH_BAD_DAYS = 3, 7  # 蒐集一週跑 5 次，最長間隔 2 天
 
 
-def health_line(last_run: dict, sync: dict, now: datetime | None = None) -> dict:
+def site_checks(db: DB, cfg: dict, now: datetime, records: list[PanelRecord]) -> dict:
+    """DI-108（12-29）：網頁版也跑週報信、Excel 用的同一套系統健康與資料查核（health.build，本期＝最近 7 天）。
+    每一項加 anchor，首頁的標題連到狀態頁那一項。失敗不影響網頁。"""
+    from . import health
+    try:
+        h = health.build(db, cfg, now, records, 7)
+    except Exception as exc:
+        log.warning("資料查核失敗：%s", exc)
+        return {}
+    for i, c in enumerate((h.get("ops") or []) + (h.get("quality") or [])):
+        c["anchor"] = f"check-{i + 1}"
+    return h
+
+
+def health_line(last_run: dict, sync: dict, now: datetime | None = None, checks: dict | None = None) -> dict:
     """I85：首頁一句白話的系統健康（level ok／warn／bad、text、tips）。
-    只看已經有的資料：最近一次蒐集多久以前、來源有幾個出錯、AI 檢查、NAS 同步有沒有失敗。不另外連網。"""
+    只看已經有的資料：最近一次蒐集多久以前、來源有幾個出錯、AI 檢查、NAS 同步有沒有失敗。不另外連網。
+    DI-108：給了 checks（health.build）就併進去：等級取最嚴重的、items 列出每一項要注意的標題（連到狀態頁），
+    和信、Excel 同一個結論；來源抓不到改用 checks 的「新聞來源」那項（數字才和信一樣）。"""
     now = now or now_utc()
     tips: list[str] = []
     level = "ok"
@@ -2187,7 +2205,7 @@ def health_line(last_run: dict, sync: dict, now: datetime | None = None) -> dict
     except (TypeError, ValueError):
         fin = None
     if fin is None:
-        return {"level": "warn", "text": "還看不到蒐集紀錄，第一次蒐集完成後這裡會顯示系統狀態。", "tips": []}
+        return {"level": "warn", "text": "還看不到蒐集紀錄，第一次蒐集完成後這裡會顯示系統狀態。", "tips": [], "items": []}
     days = max(0.0, (now - fin).total_seconds() / 86400)
     ago = "不到 1 天前" if days < 1 else f"{int(days)} 天前"
     if days > HEALTH_BAD_DAYS:
@@ -2213,9 +2231,21 @@ def health_line(last_run: dict, sync: dict, now: datetime | None = None) -> dict
     if (sync or {}).get("error"):
         level = "bad" if level == "bad" else "warn"
         tips.append("NAS 最近一次同步失敗，網頁可能不是最新資料（看「狀態與更新」）")
+    items: list[dict] = []
+    if checks:
+        rank = {"ok": 0, "warn": 1, "bad": 2}
+        items = [{"name": c["name"], "level": c["level"], "label": c.get("label", ""), "detail": c.get("detail", ""),
+                  "anchor": c.get("anchor", "")}
+                 for c in (checks.get("ops") or []) + (checks.get("quality") or []) if c.get("level") != "ok"]
+        tips = [t for t in tips if "個來源" not in t]  # 來源那句以 checks 為準，數字和信一樣
+        worst = checks.get("level") or "ok"
+        if rank.get(worst, 0) > rank[level]:
+            level = worst
     head = {"ok": "系統正常", "warn": "要留意", "bad": "有問題"}[level]
+    if items:
+        head += f"（{len(items)} 項，和週報信同一份檢查）"
     text = f"{head}：最近一次蒐集是 {ago}（{tw(fin, '%m-%d %H:%M')}）"
-    return {"level": level, "text": text + ("。" if not tips else "，" + "；".join(tips) + "。"), "tips": tips}
+    return {"level": level, "text": text + ("。" if not tips else "，" + "；".join(tips) + "。"), "tips": tips, "items": items}
 
 
 PEER_PCT, PEER_MAX = 15, 8
@@ -3538,7 +3568,7 @@ def make_handler(app: App):
                                                   group_names=WATCH_GROUPS + sorted({w["group"] for w in wall if w["group"]} - set(WATCH_GROUPS)),
                                                   muted=muted, mute_brands=sorted({r["b"] for r in snap.rows if r["b"]}, key=str.casefold),
                                                   newmodels=_json_script(new_model_rows(snap)), reswords=_json_script(RES_WORDS),
-                                                  health=health_line(snap.last_run, app.state.sync_info()),
+                                                  health=health_line(snap.last_run, app.state.sync_info(), checks=snap.checks),
                                                   top3=issue_top3(snap, latest["date"], app.state.watches()) if latest else [],
                                                   latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"],
                                                   new_signals=signals.recent_count(market, 7),

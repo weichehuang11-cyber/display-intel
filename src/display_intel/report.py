@@ -150,6 +150,32 @@ def _fmt(v) -> str:
     return str(v)
 
 
+# DI-115（12-29）：Excel 規格欄的單位，表頭寫成「SDR 亮度（nits）」，和「人工更正」頁「刷新率（Hz）」同一種寫法
+FIELD_UNITS = {"size_inch": "吋", "res_w": "px", "res_h": "px", "sdr_nits": "nits", "hdr_peak_nits": "nits",
+               "srgb_pct": "%", "dci_p3_pct": "%", "adobe_rgb_pct": "%", "ntsc_pct": "%", "color_depth_bit": "bit",
+               "refresh_hz": "Hz", "response_ms": "ms", "pwm_hz": "Hz", "mini_led_zones": "區", "screen_to_body_pct": "%"}
+
+
+def xl_head(f: str) -> str:
+    label = FIELD_LABELS.get(f, f)
+    u = FIELD_UNITS.get(f)
+    return f"{label}（{u}）" if u and u not in label else label
+
+
+def _xl(v):
+    """DI-115：寫進 Excel 的值。數字照數字寫（篩選「大於 600」、由大到小排序才對），其他和 _fmt 一樣轉成文字。
+    _fmt 只給信和網頁用。"""
+    if v is None or v == [] or v == "":
+        return None
+    if isinstance(v, bool):
+        return "是" if v else "否"
+    if isinstance(v, (int, float)):
+        return v
+    if isinstance(v, list):
+        return "、".join(map(str, v))
+    return str(v)
+
+
 def _current_record(db: DB, ev: dict) -> PanelRecord:
     """事件裡存的是當時的快照；報告改用資料庫中最新、已合併的紀錄。"""
     snap = ev["payload"]["record"]
@@ -699,9 +725,9 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
                         ("傳聞證實", ctx.get("confirmed_flat", ctx["confirmed"])), ("傳聞", ctx.get("rumor_panels_flat", ctx["rumor_panels"]))]:
         for r in items:
             s, rec = r["spec"], r["record"]
-            rows.append([kind, r["confidence"]] + [_fmt(s.get(f)) for f in fields]
+            rows.append([kind, r["confidence"]] + [_xl(s.get(f)) for f in fields]
                         + [rec.get("ppi"), rec.get("aspect_ratio"), rec.get("density_class"), r["changes"], r["source_name"], r["source_url"]])
-    heads = ["類型", "可信度", "變更"] + [FIELD_LABELS[f] for f in fields] + ["PPI", "長寬比", "像素密度", "來源", "網址"]
+    heads = ["類型", "可信度", "變更"] + [xl_head(f) for f in fields] + ["PPI", "長寬比", "像素密度", "來源", "網址"]
     rows = [r[:2] + [r[-3]] + r[2:-3] + r[-2:] for r in rows]  # 「變更」移到第三欄
     keep = [j for j in range(len(heads)) if j < 3 or heads[j] in ("品牌", "機型", "來源", "網址") or any(r[j] not in (None, "") for r in rows)]
     sheet(ws, [heads[j] for j in keep], [[r[j] for j in keep] for r in rows])  # 本期全部空白的欄位不列
@@ -714,9 +740,9 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
     ws.freeze_panes = "E2"
 
     ws2 = wb.create_sheet("全部面板紀錄")
-    sheet(ws2, ["可信度"] + [FIELD_LABELS[f] for f in fields]
+    sheet(ws2, ["可信度"] + [xl_head(f) for f in fields]
           + ["表面代碼", "面板廠（含推算）", "PPI", "長寬比", "像素密度", "首次出現", "最後更新", "來源", "網址", "查核標記"],
-          [[rec.confidence.label] + [_fmt(getattr(rec.spec, f)) for f in fields]
+          [[rec.confidence.label] + [_xl(getattr(rec.spec, f)) for f in fields]
            + [derive.surface_code(rec.spec.surface) or "", (f"{rec.maker}（推算）" if rec.panel_maker_inferred else rec.maker) or "",
               rec.ppi, rec.aspect_ratio, rec.density_class, rec.first_seen.strftime("%Y-%m-%d"),
               rec.last_updated.strftime("%Y-%m-%d"), rec.source_name, rec.source_url, "；".join(rec.flags)]
@@ -736,9 +762,9 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
             item = next((i for i in items if watch_matches(i, rec.spec)), None)
             if item and rec.confidence.rank >= Confidence.C.rank:
                 rows7.append([item["name"], rec.confidence.label, "%d/%d" % analytics.completeness(rec)]
-                             + [_fmt(getattr(rec.spec, f)) for f in fields]
+                             + [_xl(getattr(rec.spec, f)) for f in fields]
                              + [rec.ppi, rec.last_updated.strftime("%Y-%m-%d"), rec.source_name, rec.source_url])
-        sheet(ws7, ["關注項目", "可信度", "完整度"] + [FIELD_LABELS[f] for f in fields] + ["PPI", "最後更新", "來源", "網址"],
+        sheet(ws7, ["關注項目", "可信度", "完整度"] + [xl_head(f) for f in fields] + ["PPI", "最後更新", "來源", "網址"],
               sorted(rows7, key=lambda r: (r[0], r[4] or "")))
         ws7.auto_filter.ref = ws7.dimensions
     qt = ctx.get("quarterly")
@@ -797,8 +823,8 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
             if f in PROV_SKIP or v in (None, [], ""):
                 continue
             fs = rec.source_of(f)
-            val = f"{rec.spec.res_w}×{rec.spec.res_h}" if f == "res_w" else _fmt(v)
-            rows_f.append([rec.spec.brand, rec.spec.model, rec.key, FIELD_LABELS.get(f, f).replace("水平解析度", "解析度"), val,
+            val = f"{rec.spec.res_w}×{rec.spec.res_h}" if f == "res_w" else _xl(v)
+            rows_f.append([rec.spec.brand, rec.spec.model, rec.key, xl_head(f).replace("水平解析度", "解析度"), val,
                            fs.label.split("・")[0], fs.domain or fs.source, str(rec.spec.evidence.get(f) or "")[:200],
                            "、".join(rec.corroborated.get(f, [])), fs.at.strftime("%Y-%m-%d") if fs.at else "", fs.url])
     sheet(wsf, ["品牌", "機型", "紀錄代碼", "欄位", "數值", "可信度／類型", "來源網站", "原文", "佐證網站", "取得日期", "網址"], rows_f)

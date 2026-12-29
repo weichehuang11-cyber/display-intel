@@ -145,7 +145,10 @@ mark{background:rgba(250,204,21,.45);color:inherit;border-radius:2px;padding:0 1
 .chartdl{margin:4px 0 0;text-align:right}.chartdl button.small{margin-left:0}
 dl.gloss{margin:0 0 12px}dl.gloss dt{font-weight:600;margin-top:10px}dl.gloss dd{margin:2px 0 0 0;line-height:1.6}table.abbrev td:first-child{white-space:nowrap}
 /* 1.13.0：首頁健康一句話（I85） */
-.health{margin:10px 0;font-size:.9rem}.health.warn{color:var(--warn)}.health.bad{color:#dc2626}
+.health{margin:10px 0;font-size:.9rem}.health p{margin:4px 0}.health.warn>p:first-child{color:var(--warn)}.health.bad>p:first-child{color:#dc2626}
+/* DI-108：首頁第一屏的資料查核標題、狀態頁的查核表 */
+.health-items{margin:4px 0 6px}.health-items li{padding:2px 0}
+table.checks th{white-space:nowrap;text-align:left}table.checks details{margin-top:2px}
 /* 1.14.0：字級與密度（I79）、複製表格（I70） */
 html.fs-s{font-size:93.75%}html.fs-l{font-size:112.5%}
 @media (max-width:640px){html.fs-s body{font-size:14px}html.fs-l body{font-size:17px}}
