@@ -21,6 +21,9 @@ COMPANY_SUFFIXES = {"inc", "inc.", "corp", "corp.", "corporation", "co.", "co", 
 _SUFFIX_RE = re.compile(r"^(?:[\s,]*(?:" + "|".join(sorted((re.escape(x) for x in COMPANY_SUFFIXES), key=len, reverse=True))
                         + r"))+[\s,.]*$", re.I)
 SUB_BRANDS = {"rog": "ASUS", "alienware": "Dell"}
+# DI-091 補修（12-29 UX 攻擊）：這些是整個公司名，不是「品牌＋系列」，品牌欄寫這樣就原樣留著。
+# LG Philips（LG.Philips LCD）是 LG Display 的舊名、面板廠，拆成 LG＋「PHILIPS 料號」會讓舊更正對不到。
+NO_SPLIT = {"lg philips", "lg.philips", "lg philips lcd", "lg.philips lcd", "lg display"}
 COMPANY_ALIASES = {"asustek": "ASUS", "asustek computer": "ASUS", "micro-star": "MSI", "micro-star international": "MSI",
                    "hewlett-packard": "HP", "hewlett packard": "HP"}
 

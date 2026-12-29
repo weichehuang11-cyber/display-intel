@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import logging
 
 from .db import DB, utcnow
@@ -203,12 +205,28 @@ def write_template(ws, rows: list[dict] | None = None):
     return ws
 
 
-def matches(c: dict, rec: PanelRecord) -> bool:
+@lru_cache(maxsize=4096)
+def _norm_identity(brand: str, model: str) -> tuple[str, str]:
+    """DI-091 補修：更正寫的品牌／機型，用和紀錄一樣的規則整理（Lenovo ThinkPad＋X1 Carbon → Lenovo＋ThinkPad X1 Carbon）。"""
+    try:
+        from .extract import normalize_identity
+        n = normalize_identity(PanelSpec(brand=brand or None, model=model or None))
+        return (n.brand or "").strip(), (n.model or "").strip()
+    except Exception:  # 整理失敗就照原字串比
+        return brand.strip(), model.strip()
+
+
+def _same_identity(s: PanelSpec, brand: str, model: str) -> bool:
     from .verify import model_norm
+    return ((s.brand or "").strip().lower() == brand.strip().lower()
+            and model_norm(s) == model_norm(PanelSpec(brand=brand, model=model)))
+
+
+def matches(c: dict, rec: PanelRecord) -> bool:
     s = rec.spec
-    if (s.brand or "").strip().lower() != str(c["brand"]).strip().lower():
-        return False
-    if model_norm(s) != model_norm(PanelSpec(brand=str(c["brand"]), model=str(c["model"]))):
+    cb, cm = str(c["brand"]), str(c["model"])
+    # 先照原字串比（舊行為）；對不到再把更正的品牌／機型用同一套規則整理後比，品牌欄寫系列名的舊更正拆分後仍對得到
+    if not _same_identity(s, cb, cm) and not _same_identity(s, *_norm_identity(cb, cm)):
         return False
     note = str(c.get("note") or "").strip()
     sets = c.get("set") or {}

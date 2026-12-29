@@ -52,7 +52,7 @@ from .web_charts import (  # noqa: F401
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.18.1"
+WEB_VERSION = "1.19.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -966,12 +966,12 @@ def build_signals(records: list[PanelRecord], an: dict, now: datetime) -> list[d
             continue
         if t.get("count", 0) >= 3 and abs(cur - base) >= 10:
             sig.append(_signal(f"tech:{t['feature']}:{week}", "技術提及率",
-                               f"{t['feature']} 本週 {cur}%，前 30 天 {base}%", t.get("desc", ""), "/analysis#tech",
+                               f"{t['feature']} 最近 7 天 {cur}%，前 30 天 {base}%", t.get("desc", ""), "/analysis#tech",
                                cur - base, 10))
     for w in an.get("wow") or []:
         if w.get("arrow") in ("▲", "▼"):
             sig.append(_signal(f"wow:{w['metric']}:{week}", "週對週", f"{w['metric']} {w['arrow']} {w['delta']}",
-                               f"本週 {w['now']}、上週 {w['prev']}", "/analysis#wow", None))
+                               f"最近 7 天 {w['now']}、前 7 天 {w['prev']}", "/analysis#wow", None))
     first: dict[tuple, datetime] = {}
     for r in records:
         if r.confidence == Confidence.E or not r.maker or not r.spec.brand:
@@ -1020,7 +1020,7 @@ def compute_analysis(db: DB, records: list[PanelRecord], cfg: dict, now: datetim
     vis = [r for r in records if r.confidence != Confidence.E]
     safe("qt", lambda: analytics.quarterly_trends(records, eligible_keys=report.backfill_keys(db)))
     safe("tech", lambda: analytics.tech_mentions(vis, period))
-    safe("wow", lambda: analytics.week_over_week(vis, period))
+    safe("wow", lambda: analytics.week_over_week(vis, period, min_n=report.WOW_MIN_N))  # DI-107：樣本太少不畫箭頭
     safe("bm", lambda: analytics.brand_maker_matrix(vis))
     safe("rumor", lambda: analytics.rumor_tracker(records, now))
     cm = analytics.cross_models(records)

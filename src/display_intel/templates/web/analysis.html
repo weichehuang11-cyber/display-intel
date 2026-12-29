@@ -129,12 +129,12 @@
 <p class="muted">{{ bs.n }} 款{% if bs.unknown %}，其中 {{ bs.unknown }} 款看不出系列沒列{% endif %}。系列＝型號第一個字（品牌欄位多寫的字接在前面），空格不算；括號是有這項資料的款數。</p>{% endif %}
 
 <details class="ansec" open><summary><h2 id="wow">週對週（最近 7 天 vs 前 7 天）</h2></summary>
-{% if an.wow %}<table class="data"><tr><th>指標</th><th>本週</th><th>上週</th><th>變化</th></tr>{% for w in an.wow %}
+{% if an.wow %}<table class="data"><tr><th>指標</th><th>最近 7 天</th><th>前 7 天</th><th>變化</th></tr>{% for w in an.wow %}
 <tr><td>{{ w.metric }}</td><td>{{ w.now }}</td><td>{{ w.prev }}</td><td>{{ w.arrow }} {{ w.delta }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">資料不足。</p>{% endif %}
 </details>
 
 <details class="ansec" open><summary><h2 id="tech">技術提及率（最近 7 天 vs 前 30 天）</h2></summary>
-{% if an.tech %}<table class="data"><tr><th>技術</th><th>說明</th><th>本週款數</th><th>本週占比</th><th>前 30 天</th></tr>{% for t in an.tech %}
+{% if an.tech %}<table class="data"><tr><th>技術</th><th>說明</th><th>最近 7 天款數</th><th>最近 7 天占比</th><th>前 30 天</th></tr>{% for t in an.tech %}
 <tr><td>{{ t.feature }}</td><td class="muted">{{ t.desc }}</td><td>{{ t.count }}</td><td>{{ t.share }}</td><td>{{ t.base_share }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">資料不足。</p>{% endif %}
 </details>
 

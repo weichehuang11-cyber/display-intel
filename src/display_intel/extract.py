@@ -157,13 +157,13 @@ def is_identifiable(spec: PanelSpec) -> bool:
     return bool(spec.brand and spec.brand.strip() and model and model not in GENERIC_MODELS and len(model) >= 2)
 
 
-from .brands import BRAND_ALIASES, BRAND_CANON, COMPANY_ALIASES, _SUFFIX_RE
+from .brands import BRAND_ALIASES, BRAND_CANON, COMPANY_ALIASES, NO_SPLIT, _SUFFIX_RE
 
 
 def _split_brand_field(brand: str, model: str) -> tuple[str, str]:
     """品牌欄＝標準品牌＋其他字：公司字尾丟掉；系列名搬回機型（機型已經含有就不重複）。Dell Alienware 交給下面原本的規則。"""
     parts = brand.split()
-    if len(parts) < 2:
+    if len(parts) < 2 or brand.lower() in NO_SPLIT:
         return brand, model
     first, rest = parts[0], brand[len(parts[0]):].strip()
     canon = BRAND_CANON.get(first.lower())

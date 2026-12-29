@@ -229,50 +229,69 @@ def standouts(rows: list[dict], db_records: Iterable[PanelRecord], period_start:
     return lines, tags
 
 
+def _model_count(recs: list[PanelRecord]) -> int:
+    """DI-107：「新機型數」數機型（同一款的不同螢幕選配算一款），和週報信頭卡片、group_by_model 同一套比對。"""
+    from .verify import _norm, model_norm
+    return len({(_norm(r.spec.brand), model_norm(r.spec)) for r in recs})
+
+
 def _period_stats(recs: list[PanelRecord]) -> dict:
     known = [r for r in recs if r.spec.panel_tech]
     refresh = [r.spec.refresh_hz for r in recs if r.spec.refresh_hz]
     sdr = [r.spec.sdr_nits for r in recs if r.spec.sdr_nits]
+    n_models = _model_count(recs)
     return {
-        "新機型數": len(recs),
-        "OLED 占比": (sum(1 for r in known if "OLED" in features(r.spec)) / len(known)) if known else None,
-        "刷新率中位數": median(refresh) if refresh else None,
-        "SDR 亮度中位數": median(sdr) if sdr else None,
+        "新機型數": (n_models, n_models),
+        "OLED 占比": ((sum(1 for r in known if "OLED" in features(r.spec)) / len(known)) if known else None, len(known)),
+        "刷新率中位數": (median(refresh) if refresh else None, len(refresh)),
+        "SDR 亮度中位數": (median(sdr) if sdr else None, len(sdr)),
     }
 
 
 def week_over_week(records: list[PanelRecord], period_start: datetime, days: int = 7,
-                   prev_start: datetime | None = None) -> list[dict] | None:
-    """本期與前一期比較。前一期沒有資料時回傳 None（資料累積中）。prev_start：上一期起點（DI-089：上上次寄出時間）。"""
+                   prev_start: datetime | None = None, cur: list[PanelRecord] | None = None,
+                   prev: list[PanelRecord] | None = None, min_n: int = 0) -> list[dict] | None:
+    """本期與前一期比較。前一期沒有資料時回傳 None（資料累積中）。prev_start：上一期起點（DI-089：上上次寄出時間）。
+    DI-107（12-29）：cur／prev 直接給「本期新機」「上一期新機」的紀錄（週報用，和信頭同一套排除規則）；
+    沒給才照舊用 first_seen 篩（網頁版的最近 7 天）。min_n：任一邊樣本少於這個數就不畫箭頭，只寫樣本太少。"""
     prev_start = prev_start or period_start - timedelta(days=days)
-    cur = [r for r in records if r.first_seen >= period_start and r.confidence.rank >= Confidence.C.rank]
-    prev = [r for r in records if prev_start <= r.first_seen < period_start and r.confidence.rank >= Confidence.C.rank]
+    if cur is None:
+        cur = [r for r in records if r.first_seen >= period_start and r.confidence.rank >= Confidence.C.rank]
+    if prev is None:
+        prev = [r for r in records if prev_start <= r.first_seen < period_start and r.confidence.rank >= Confidence.C.rank]
     if not prev:
         return None
     a, b = _period_stats(cur), _period_stats(prev)
     out = []
     for k in a:
-        now_v, old_v = a[k], b[k]
+        (now_v, n_now), (old_v, n_old) = a[k], b[k]
         fmt = (lambda v: f"{v:.0%}") if "占比" in k else (lambda v: f"{v:g}" + ("Hz" if "刷新" in k else " nits" if "亮度" in k else ""))
         if now_v is None or old_v is None:
             arrow, delta = "", ""
+        elif min(n_now, n_old) < min_n:
+            arrow, delta = "", f"樣本太少（{min(n_now, n_old)} 款），不比較"
         else:
             diff = now_v - old_v
             arrow = "▲" if diff > 0 else "▼" if diff < 0 else "＝"
             delta = (f"{diff * 100:+.0f} 個百分點" if "占比" in k else f"{diff:+g}")
         out.append({"metric": k, "now": fmt(now_v) if now_v is not None else "—",
-                    "prev": fmt(old_v) if old_v is not None else "—", "arrow": arrow, "delta": delta})
+                    "prev": fmt(old_v) if old_v is not None else "—", "arrow": arrow, "delta": delta,
+                    "n_now": n_now, "n_prev": n_old})
     return out
 
 
-def tech_mentions(records: list[PanelRecord], period_start: datetime, compare_days: int = 30) -> list[dict]:
+def tech_mentions(records: list[PanelRecord], period_start: datetime, compare_days: int = 30,
+                  cur: list[PanelRecord] | None = None, base: list[PanelRecord] | None = None) -> list[dict]:
     """技術提及率：本期新機型中有多少比例提到該技術，對照前 30 天。
 
     「提及率」而非「採用率」：報導沒提到不代表沒有。
+    DI-107：週報傳 cur（本期新機）與 base（前 30 天寄出過的新機），和信頭的新機同一套規則。
     """
-    cur = [r for r in records if r.first_seen >= period_start and r.confidence.rank >= Confidence.C.rank]
-    base = [r for r in records if period_start - timedelta(days=compare_days) <= r.first_seen < period_start
-            and r.confidence.rank >= Confidence.C.rank]
+    if cur is None:
+        cur = [r for r in records if r.first_seen >= period_start and r.confidence.rank >= Confidence.C.rank]
+    if base is None:
+        base = [r for r in records if period_start - timedelta(days=compare_days) <= r.first_seen < period_start
+                and r.confidence.rank >= Confidence.C.rank]
     out = []
     for f, desc in FEATURES:
         c = sum(1 for r in cur if f in features(r.spec))

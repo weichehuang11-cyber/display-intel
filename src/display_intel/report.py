@@ -22,6 +22,7 @@ from .panel_decode import canonical_maker
 from .schema import Confidence, PanelRecord, PanelSpec
 
 log = logging.getLogger(__name__)
+WOW_MIN_N = 20  # DI-107：與上期比較時，任一邊少於 20 款不畫箭頭（樣本太少，變化只是雜訊）
 
 TEMPLATES = Path(__file__).parent / "templates"
 
@@ -358,12 +359,9 @@ def _issue_day(cfg: dict, today: datetime):
     return slot_date(cfg, today) if today.tzinfo else today.date()
 
 
-def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dict:
-    weekly = (cfg.get("schedule") or {}).get("cadence", "daily") == "weekly"
-    analytics.configure_price(cfg)
-    period_start, prev_start = report_periods(db, today, 7 if weekly else 1)
-
-    # 同一款機型在本期可能有多個事件（新增後又補規格），合併成一張卡片
+def group_panel_events(db: DB, events: list[dict], today) -> tuple[dict, list[dict], int]:
+    """同一款機型在一期裡可能有多個事件（新增後又補規格），合併成一張卡片。回溯、待確認（E）拿掉。
+    回傳（合併後, 不算新機的清單, 回溯筆數）。本期與上一期（DI-107）共用，規則才會一樣。"""
     priority = {"rumor_confirmed": 3, "new": 2, "updated": 1}
     grouped: dict[str, dict] = {}
     for e in (e for e in events if e["category"] == "panel"):
@@ -379,10 +377,58 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
     not_new = mark_not_new(db, grouped, today)
     backfilled = sum(1 for g in grouped.values() if g["backfill"])
     grouped = {k: g for k, g in grouped.items() if not g["backfill"]}
-    all_records = db.all_panels()
     grouped = {k: g for k, g in grouped.items() if g["rec"].confidence != Confidence.E}  # 待確認（例如不是筆電）不列入
-    period_new = [{"rec": g["rec"]} for g in grouped.values()
-                  if g["kind"] == "new" and not g["watch_seed"] and not g.get("not_new") and g["rec"].confidence != Confidence.D]
+    return grouped, not_new, backfilled
+
+
+def period_new_records(grouped: dict) -> list[PanelRecord]:
+    """本期新機（信頭「新機型」卡片那批）：排除關注建檔、看不出是新發表的、傳聞。"""
+    return [g["rec"] for g in grouped.values()
+            if g["kind"] == "new" and not g["watch_seed"] and not g.get("not_new") and g["rec"].confidence != Confidence.D]
+
+
+def reported_events(db: DB, after: datetime, upto: datetime) -> list[dict]:
+    """DI-107：在 (after, upto] 之間寄出過的事件（上一期）。寄出時間存在 events.reported_at（UTC）。"""
+    from datetime import timezone
+    a = after if after.tzinfo else after.replace(tzinfo=timezone.utc)
+    b = upto if upto.tzinfo else upto.replace(tzinfo=timezone.utc)
+    lo = (a - timedelta(days=1)).astimezone(timezone.utc).isoformat()
+    rows = db.conn.execute("SELECT * FROM events WHERE reported_at IS NOT NULL AND reported_at >= ? ORDER BY id", (lo,)).fetchall()
+    out = []
+    for r in rows:
+        try:
+            t = datetime.fromisoformat(r["reported_at"])
+        except (TypeError, ValueError):
+            continue
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        if a < t <= b + timedelta(minutes=30):  # 寄出後才寫 runs.finished，事件的 reported_at 會早一點；留 30 分鐘緩衝
+            out.append(dict(r) | {"payload": json.loads(r["payload"])})
+    return out
+
+
+def _sent_new_records(db: DB, after: datetime, upto: datetime) -> list[PanelRecord] | None:
+    """DI-107：(after, upto] 寄出過的新機，用和本期相同的規則重算。讀不到就回 None（照舊用 first_seen）。"""
+    try:
+        return period_new_records(group_panel_events(db, reported_events(db, after, upto), upto)[0])
+    except Exception as exc:  # 舊事件格式讀不到時不影響寄信
+        log.warning("上一期新機重算失敗，週對週改用舊算法：%s", exc)
+        return None
+
+
+def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dict:
+    weekly = (cfg.get("schedule") or {}).get("cadence", "daily") == "weekly"
+    analytics.configure_price(cfg)
+    period_start, prev_start = report_periods(db, today, 7 if weekly else 1)
+
+    grouped, not_new, backfilled = group_panel_events(db, events, today)
+    all_records = db.all_panels()
+    period_new = [{"rec": r} for r in period_new_records(grouped)]
+    # DI-107（12-29）：週對週、技術提及率的「本期」就是信頭那批新機（同一套排除規則）；
+    # 「上一期」是上一次寄出的那批，用同一套規則重算。從沒寄過時照舊用 first_seen 篩。
+    cur_new = [x["rec"] for x in period_new]
+    has_sent = bool(report_boundaries(db, today))
+    prev_new = _sent_new_records(db, prev_start, period_start) if has_sent else None
+    base_new = _sent_new_records(db, period_start - timedelta(days=30), period_start) if has_sent else None
     standout_lines, tags = analytics.standouts(period_new, all_records, period_start)
 
     def card(g):
@@ -433,8 +479,9 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
         "kpis": analytics.kpis(new_panels),
         "new_options": len(new_panels),
         "standouts": standout_lines,
-        "wow": analytics.week_over_week(all_records, period_start, 7 if weekly else 1, prev_start=prev_start),
-        "mentions": analytics.tech_mentions(all_records, period_start),
+        "wow": analytics.week_over_week(all_records, period_start, 7 if weekly else 1, prev_start=prev_start,
+                                        cur=cur_new, prev=prev_new, min_n=WOW_MIN_N),
+        "mentions": analytics.tech_mentions(all_records, period_start, cur=cur_new, base=base_new),
         "matrix": analytics.brand_maker_matrix(all_records),
         "rumor_tracker": analytics.rumor_tracker(all_records, today),
         "to_fill": analytics.to_fill(all_records, today),
@@ -473,7 +520,10 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
     ctx["title"] = "筆電顯示器情報週報" if weekly else "筆電顯示器情報日報"
     ctx["period_label"] = "本週" if weekly else "今日"
     ctx["prev_label"] = "上週" if weekly else "昨日"
-    if weekly:
+    if weekly and has_sent:  # DI-107：寫真正的起點（上次寄出之後），不是固定往前 7 天
+        st = period_start.astimezone(today.tzinfo) if today.tzinfo and period_start.tzinfo else period_start
+        ctx["period"] = f"資料期間：{st.strftime('%m/%d %H:%M')}（上次寄出）之後到 {today.strftime('%m/%d')}"
+    elif weekly:
         ctx["period"] = f"資料期間：{(today - timedelta(days=6)).strftime('%m/%d')}–{today.strftime('%m/%d')}（過去 7 天）"
     else:
         ctx["period"] = "資料期間：前一日報告後至今"
