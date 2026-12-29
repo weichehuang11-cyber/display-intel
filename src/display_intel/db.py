@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, stage TEXT, started TEXT, finished TEXT, stats TEXT
 );
+CREATE TABLE IF NOT EXISTS key_moves (
+    old TEXT PRIMARY KEY, new TEXT NOT NULL, at TEXT
+);
 """
 
 
@@ -86,6 +89,17 @@ class DB:
     def all_panels(self) -> list[PanelRecord]:
         return [PanelRecord.model_validate_json(r[0]) for r in
                 self.conn.execute("SELECT data FROM panels ORDER BY last_updated DESC")]
+
+    # ---------- 機型 key 搬家紀錄（DI-066）：合併重複紀錄時記下舊 key → 新 key，網頁的筆記、關注、連結才找得到 ----------
+    def record_move(self, old: str, new: str):
+        if not old or not new or old == new:
+            return
+        self.conn.execute("UPDATE key_moves SET new = ? WHERE new = ?", (new, old))  # 之前搬到 old 的，一起改指 new
+        self.conn.execute("INSERT OR REPLACE INTO key_moves VALUES (?,?,?)", (old, new, utcnow().isoformat()))
+        self.conn.execute("DELETE FROM key_moves WHERE old = new")
+
+    def key_moves(self) -> dict[str, str]:
+        return {r[0]: r[1] for r in self.conn.execute("SELECT old, new FROM key_moves")}
 
     # ---------- 事件 ----------
     def has_recent_event(self, dedup_key: str, days: int = 7) -> bool:

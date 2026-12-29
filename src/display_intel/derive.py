@@ -386,6 +386,11 @@ _YEAR_RE = re.compile(r"(?<!\d)(20[12]\d)(?!\d)")
 _GEN_RE = re.compile(r"\bgen(?:eration)?\.?\s*(\d{1,2})\b|第\s*(\d{1,2})\s*代", re.I)
 _LENOVO_CODE_RE = re.compile(r"\b1[3-8][A-Z]{2,4}?(\d{1,2})\b")  # 14IRL8、16IAX10、15ARP9：尾數是 Lenovo 的世代
 _HP_GEN_RE = re.compile(r"\bG(\d{1,2})[ia]?\b")  # HP EliteBook 840 G11、ZBook G1i（只用在 HP）
+# DI-060（12-28）：括號裡常寫的世代，處理器欄空白時也要看得出來
+_ORD_GEN_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\s*(?:gen(?:eration)?|edition)\b", re.I)  # 11th Edition、12th Gen
+_APPLE_CHIP_RE = re.compile(r"(?<![a-z0-9])m([1-9])(?:\s*(?:pro|max|ultra))?(?![a-z0-9])", re.I)  # MacBook Air 13 (M4)
+_DELL_NUM_RE = re.compile(r"(?<!\d)(\d{4,5})(?!\d)")  # XPS 13 (9340)、Latitude 7450、Dell 14 Plus (DB14250)（年份 20xx 不算）
+_RES_TXT_RE = re.compile(r"\d{3,4}\s*[x×*]\s*\d{3,4}", re.I)  # 型號裡的解析度不算型號數字
 
 
 def cpu_generation(cpu: Optional[str]) -> Optional[str]:
@@ -436,16 +441,18 @@ def _cpu_gen_one(cpu: Optional[str]) -> Optional[str]:
 
 
 def generation_marks(spec) -> dict:
-    """機型的世代記號（只放看得出的）：year（型號年份）、gen（Gen 數字、Lenovo 料號尾數、HP G 數字）、
-    cpu（處理器世代）、launch（上市年份）。"""
+    """機型的世代記號（只放看得出的）：year（型號年份）、gen（Gen 數字、Nth Gen／Edition、Lenovo 料號尾數、HP G 數字）、
+    cpu（處理器世代；Apple 處理器欄空白時看機型名稱的 M 晶片）、num（Dell 四位數型號）、launch（上市年份）。"""
     model = spec.model or ""
     out = {}
     years = set(_YEAR_RE.findall(model))
     if len(years) == 1:
         out["year"] = years.pop()
-    m = _GEN_RE.search(model)
+    from .brands import canonical_brand
+    brand = canonical_brand(spec.brand).lower()  # DI-091：Apple Inc.、蘋果也看得出 M 晶片
+    m = _GEN_RE.search(model) or _ORD_GEN_RE.search(model)
     if m:
-        out["gen"] = int(m.group(1) or m.group(2))
+        out["gen"] = int(next(g for g in m.groups() if g))
     else:
         m = _LENOVO_CODE_RE.search(model)
         if m and (spec.brand or "").lower().startswith("lenovo"):
@@ -455,8 +462,15 @@ def generation_marks(spec) -> dict:
             if m:
                 out["gen"] = int(m.group(1))
     cg = cpu_generation(spec.cpu_platform)
+    if not cg and brand == "apple":  # 處理器欄空白時看機型名稱裡的 M 晶片（DI-060）
+        chips = {f"apple-m{c}" for c in _APPLE_CHIP_RE.findall(model)}
+        cg = chips.pop() if len(chips) == 1 else None
     if cg:
         out["cpu"] = cg
+    if brand in ("dell", "alienware"):  # Dell 四位數型號 9340／9350 是不同代（DI-060）
+        nums = {n for n in _DELL_NUM_RE.findall(_RES_TXT_RE.sub(" ", model)) if not re.fullmatch(r"20[12]\d", n)}
+        if len(nums) == 1:
+            out["num"] = nums.pop()
     m = re.match(r"\s*(20\d\d)", spec.launch_period or "")
     if m:
         out["launch"] = int(m.group(1))
@@ -466,7 +480,7 @@ def generation_marks(spec) -> dict:
 def different_generation(a, b) -> Optional[str]:
     """兩筆是不是不同世代：年份、Gen、處理器世代有一項兩邊都有而且不同，或上市年份差 2 年以上。回傳原因或 None。"""
     ga, gb = generation_marks(a), generation_marks(b)
-    for k, label in (("year", "型號年份"), ("gen", "世代"), ("cpu", "處理器世代")):
+    for k, label in (("year", "型號年份"), ("gen", "世代"), ("cpu", "處理器世代"), ("num", "型號數字")):
         if k in ga and k in gb and ga[k] != gb[k]:
             return f"{label}不同（{ga[k]}／{gb[k]}）"
     if "launch" in ga and "launch" in gb and abs(ga["launch"] - gb["launch"]) >= 2:
