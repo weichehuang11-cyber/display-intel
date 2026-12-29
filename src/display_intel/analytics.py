@@ -55,14 +55,38 @@ def completeness(rec: PanelRecord) -> tuple[int, int]:
     return total - len(missing_fields(rec)), total
 
 
+def model_identities(records) -> dict:
+    """分析頁「每款一筆」用的機型身分（DI-092，12-29）：同品牌、同 model_norm 的紀錄再依世代分開
+    （年份、Gen、M 晶片、Dell 型號數字不同就是不同款）；沒寫世代的那筆併進第一個不衝突的世代。
+    回傳 {id(紀錄): (品牌, model_norm, 世代組號)}。"""
+    from .verify import _norm, model_norm
+    from .derive import different_generation
+    from .brands import canonical_brand
+    groups: dict = {}
+    out: dict = {}
+    for r in sorted(records, key=lambda x: (x.key or "", x.first_seen)):
+        base = (_norm(canonical_brand(r.spec.brand)), model_norm(r.spec))
+        clusters = groups.setdefault(base, [])
+        for i, members in enumerate(clusters):
+            if not any(different_generation(m, r.spec) for m in members):
+                members.append(r.spec)
+                out[id(r)] = base + (i,)
+                break
+        else:
+            clusters.append([r.spec])
+            out[id(r)] = base + (len(clusters) - 1,)
+    return out
+
+
 def mature_completeness(records: list[PanelRecord], now: datetime, min_days: int = 30, max_days: int = 120) -> tuple[Optional[float], int]:
     """上市滿 30 天（且 120 天內）機型的平均完整度，以每款資料最完整的選配計算。回傳（比例, 款數）。"""
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     best: dict = {}
     for r in records:
         age = now - r.first_seen
         if r.confidence.rank >= Confidence.C.rank and timedelta(days=min_days) <= age <= timedelta(days=max_days):
-            k = (_norm(r.spec.brand), model_norm(r.spec))
+            k = ids[id(r)]
             best[k] = max(completeness(r)[0], best.get(k, 0))
     if not best:
         return None, 0
@@ -71,11 +95,12 @@ def mature_completeness(records: list[PanelRecord], now: datetime, min_days: int
 
 def to_fill(records: list[PanelRecord], now: datetime, days: int = 45, top: int = 5) -> list[dict]:
     """待補清單：近期機型中，重點欄位缺最多的幾款。"""
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     best: dict = {}
     for r in records:
         if r.first_seen >= now - timedelta(days=days) and r.confidence.rank >= Confidence.C.rank:
-            k = (_norm(r.spec.brand), model_norm(r.spec))
+            k = ids[id(r)]
             if k not in best or completeness(r)[0] > completeness(best[k])[0]:
                 best[k] = r  # 同機型多種選配時，以資料最完整的那筆代表
     recent = sorted(best.values(), key=lambda r: (completeness(r)[0], -r.first_seen.timestamp()))
@@ -445,12 +470,13 @@ def price_spec_matrix(records: list, min_priced: int = 3) -> dict | None:
     以機型為單位：價格取各選配最低起價，規格取資料最完整的選配。有標價的機型不到 min_priced 款時不顯示。
     """
     from statistics import median
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     models: dict = {}
     for r in records:
         if r.confidence.rank < Confidence.C.rank:
             continue
-        k = (_norm(r.spec.brand), model_norm(r.spec))
+        k = ids[id(r)]
         m = models.setdefault(k, {"best": r, "price": None})
         if completeness(r)[0] > completeness(m["best"])[0]:
             m["best"] = r
@@ -510,7 +536,8 @@ def quarterly_trends(records: list[PanelRecord], max_quarters: int = 4, min_mode
     eligible_keys：統一口徑——只計入「回溯搜尋（新機發表新聞）找到的機型」與「文章寫明上市季度／月份」的機型。
     平常新聞會混進評測、討論與舊機型，若直接以蒐集日期計入當季，會讓當季的分布失真。
     """
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     best: dict = {}
     for r in records:
         q = quarter_of(r)
@@ -518,7 +545,7 @@ def quarterly_trends(records: list[PanelRecord], max_quarters: int = 4, min_mode
             continue
         if eligible_keys is not None and r.key not in eligible_keys and not launch_quarter_precise(r):
             continue
-        k = (_norm(r.spec.brand), model_norm(r.spec))
+        k = ids[id(r)]
         if k not in best or completeness(r)[0] > completeness(best[k])[0]:
             best[k] = r
     by_q: dict[str, list] = {}
@@ -556,7 +583,8 @@ def quarterly_trends(records: list[PanelRecord], max_quarters: int = 4, min_mode
 
 def trend_models(records: list[PanelRecord], eligible_keys: set | None = None, max_quarters: int = 4) -> list[PanelRecord]:
     """和季度趨勢同一個口徑的機型清單：最近 max_quarters 季、可信度 C 以上、每款取資料最完整的選配。"""
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     best: dict = {}
     for r in records:
         q = quarter_of(r)
@@ -564,7 +592,7 @@ def trend_models(records: list[PanelRecord], eligible_keys: set | None = None, m
             continue
         if eligible_keys is not None and r.key not in eligible_keys and not launch_quarter_precise(r):
             continue
-        k = (_norm(r.spec.brand), model_norm(r.spec))
+        k = ids[id(r)]
         if k not in best or completeness(r)[0] > completeness(best[k])[0]:
             best[k] = r
     quarters = sorted({quarter_of(r) for r in best.values()})[-max_quarters:]
@@ -669,12 +697,13 @@ def cramers_v(rows: list[dict], cols: list[str]) -> float | None:
 
 def cross_models(records: list[PanelRecord]) -> list[PanelRecord]:
     """交叉分析與綜合比較的口徑：資料庫內可信度 C 以上的機型，每款取資料最完整的選配（不限季度，樣本比季度趨勢大）。"""
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     best: dict = {}
     for r in records:
         if r.confidence.rank < Confidence.C.rank:
             continue
-        k = (_norm(r.spec.brand), model_norm(r.spec))
+        k = ids[id(r)]
         if k not in best or completeness(r)[0] > completeness(best[k])[0]:
             best[k] = r
     return list(best.values())

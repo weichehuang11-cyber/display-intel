@@ -27,6 +27,20 @@ def strip_inch(s) -> str:
     return _INCH_RE.sub(r"\1", str(s or ""))
 
 
+# DI-060（12-29）：同一個世代的不同寫法——「Gen 13」「13th Gen」「(13th Generation)」都寫成 Gen 13；
+# 「Surface Laptop (7th Edition)」寫成 Surface Laptop 7（微軟官方就是這兩種叫法）。「13th Gen Intel」是處理器，不動。
+_ORD_GEN_TXT = re.compile(r"[（(]?\s*\b(\d{1,2})(?:st|nd|rd|th)\s*gen(?:eration)?\b(?!\s*(?:intel|core|amd|ryzen))\s*[）)]?", re.I)
+_GEN_TXT = re.compile(r"\bgen(?:eration)?\.?\s*(\d{1,2})\b", re.I)
+_ORD_ED_TXT = re.compile(r"[（(]?\s*\b(\d{1,2})(?:st|nd|rd|th)\s*edition\b\s*[）)]?", re.I)
+
+
+def canon_generation(model: str) -> str:
+    m = _ORD_GEN_TXT.sub(lambda x: f" Gen {x.group(1)} ", model or "")
+    m = _GEN_TXT.sub(lambda x: f"Gen {x.group(1)}", m)
+    m = _ORD_ED_TXT.sub(lambda x: f" {x.group(1)} ", m)
+    return re.sub(r"\s+", " ", m).strip()
+
+
 def tech_family(tech: str | None) -> str:
     t = (tech or "").lower()
     if "oled" in t:
@@ -61,7 +75,7 @@ _SKU_TAILS = [re.compile(r"^(.*\b[a-z]{2,4}\d{2}-\d{2}[a-z]?)-[a-z0-9]{3,5}$", r
 def model_core(spec: PanelSpec) -> str:
     """比對用的機型核心：括號裡的字留著（年份、世代 2026、M26、UX5406 有意義）、韓文系列名換成英文、去掉料號字尾。
     只用來判斷兩筆是不是同一款（compatible），紀錄的 key 仍用 model_norm，舊連結不會變。"""
-    model = spec.model or ""
+    model = canon_generation(spec.model or "")
     for ko, en in _KO_WORDS:
         model = model.replace(ko, en)
     model = strip_inch(re.sub(r"[（()）]", " ", model)).strip()
@@ -97,9 +111,15 @@ def distinct_option(a: PanelSpec, b: PanelSpec) -> bool:
     return a.touch is not None and b.touch is not None and a.touch != b.touch
 
 
+def same_brand(a: PanelSpec, b: PanelSpec) -> bool:
+    """品牌比對用標準品牌（DI-091：華碩／ASUS、Apple Inc.／Apple 算同一個）。"""
+    from .brands import canonical_brand
+    return _norm(canonical_brand(a.brand)) == _norm(canonical_brand(b.brand))
+
+
 def compatible(a: PanelSpec, b: PanelSpec) -> bool:
     """是否可能是同一款機型的同一種面板（缺少的欄位視為相容）。"""
-    if _norm(a.brand) != _norm(b.brand):
+    if not same_brand(a, b):
         return False
     same = (model_norm(a) and model_norm(a) == model_norm(b)) or (model_core(a) and model_core(a) == model_core(b))
     if not same:

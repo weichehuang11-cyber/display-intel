@@ -129,3 +129,103 @@ def test_resolve_key_ignores_inch_marks_without_moves():
 ])
 def test_source_type_domain_match(url, brand, want):
     assert enrich.source_type_for(url, "Fake Review", brand) == want
+
+
+# ---------------------------------------------------------------- 12-29 交互攻擊後補修（DI-060 殘留、DI-080 回歸、DI-091、DI-092、DI-088）
+
+
+@pytest.mark.parametrize("a,b", [
+    (PanelSpec(brand="Dell", model="Dell 14 Plus (DB14250)", size_inch=14), PanelSpec(brand="Dell", model="Dell 14 Plus (DB14255)", size_inch=14)),
+    (PanelSpec(brand="Apple Inc.", model="MacBook Air 13 (M4)", size_inch=13.6), PanelSpec(brand="Apple Inc.", model="MacBook Air 13 (M5)", size_inch=13.6)),
+])
+def test_di060_more_generations_not_merged(a, b):
+    assert not verify.compatible(a, b)
+
+
+@pytest.mark.parametrize("a,b", [
+    (PanelSpec(brand="Lenovo", model="ThinkPad X1 Carbon Gen 13", size_inch=14), PanelSpec(brand="Lenovo", model="ThinkPad X1 Carbon (13th Gen)", size_inch=14)),
+    (PanelSpec(brand="Microsoft", model="Surface Laptop (7th Edition)", size_inch=13.8), PanelSpec(brand="Microsoft", model="Surface Laptop 7", size_inch=13.8)),
+    (PanelSpec(brand="華碩", model="Zenbook 14 OLED", size_inch=14), PanelSpec(brand="ASUS", model="Zenbook 14 OLED", size_inch=14)),
+    (PanelSpec(brand="Dell", model="XPS 13 9350", size_inch=13.4), PanelSpec(brand="Dell", model="XPS 13 9350 (2560x1600)", size_inch=13.4)),
+])
+def test_di060_same_model_different_wording_merged(a, b):
+    assert verify.compatible(a, b)
+
+
+@pytest.mark.parametrize("brand,model,want", [
+    ("Apple Inc.", "MacBook Air 13 (M4)", ("Apple", "MacBook Air 13 (M4)")),
+    ("Samsung Electronics", "Galaxy Book5 Pro", ("Samsung", "Galaxy Book5 Pro")),
+    ("ASUSTeK Computer Inc.", "Zenbook 14", ("ASUS", "Zenbook 14")),
+    ("Acer Swift Air 14", "", ("Acer", "Swift Air 14")),
+    ("Acer Swift Air 14", "SFA14-61M", ("Acer", "Swift Air 14 SFA14-61M")),
+    ("Lenovo Yoga", "Slim 7x", ("Lenovo", "Yoga Slim 7x")),
+    ("HP OmniBook 7 AI Laptop", "OmniBook 7", ("HP", "OmniBook 7 AI Laptop")),
+    ("Microsoft Surface", "Surface Laptop 7", ("Microsoft", "Surface Laptop 7")),
+    ("Dell Alienware", "m16 R2", ("Dell", "Alienware m16 R2")),
+    ("Dell XPS 13", "XPS 13", ("Dell", "XPS 13")),
+])
+def test_di091_brand_field_normalized(brand, model, want):
+    from display_intel.extract import normalize_identity
+    s = normalize_identity(PanelSpec(brand=brand, model=model or None))
+    assert (s.brand, s.model) == want
+
+
+def test_di091_rederive_then_consolidate_merges_split_brand(tmp_path):
+    db = DB(tmp_path / "x.sqlite")
+    now = datetime.now(timezone.utc)
+    good = PanelRecord(key="hp|omnibook514|14|oled|?", spec=PanelSpec(brand="HP", model="OmniBook 5 14", size_inch=14, panel_tech="OLED"),
+                       confidence=Confidence.B, source_url="https://example.com/a", source_name="虛構", first_seen=now, last_updated=now)
+    odd = PanelRecord(key="hpomnibook5|14|14|oled|?", spec=PanelSpec(brand="HP OmniBook 5", model="14", size_inch=14, panel_tech="OLED"),
+                      confidence=Confidence.C, source_url="https://example.com/b", source_name="虛構", first_seen=now, last_updated=now)
+    db.put_panel(good)
+    db.put_panel(odd)
+    verify.rederive_all(db)
+    assert verify.consolidate(db) == 1
+    assert db.key_moves() == {"hpomnibook5|14|14|oled|?": "hp|omnibook514|14|oled|?"}
+    db.close()
+
+
+@pytest.mark.parametrize("url,title,want", [
+    ("https://store.asus.com/us/item/x", "x", "official"),
+    ("https://shop.lenovo.com/x", "x", "official"),
+    ("https://www.laptopmag.com/reviews/x", "x review", "review"),
+    ("https://www.laptopmag.com/news/x", "latest laptop news", "media"),
+    ("https://community.frame.work/t/x", "x", "media"),
+    ("https://asus.com.evil.example/x", "x", "media"),
+    ("https://coupons.example/review-x", "best review deals", "media"),
+])
+def test_di080_store_and_review_sites(url, title, want):
+    brand = "ASUS" if "asus" in url else ("Lenovo" if "lenovo" in url else "Framework")
+    assert enrich.source_type_for(url, title, brand) == want
+
+
+def test_di092_analysis_keeps_generations_apart():
+    from display_intel import analytics
+    t1, t2 = datetime(2025, 3, 5, tzinfo=timezone.utc), datetime(2026, 3, 5, tzinfo=timezone.utc)
+
+    def rec(key, model, at, tech):
+        return PanelRecord(key=key, spec=PanelSpec(brand="Apple", model=model, size_inch=13.6, panel_tech=tech),
+                           confidence=Confidence.B, source_url="https://example.com/x", source_name="虛構",
+                           first_seen=at, last_updated=at, announced=at)
+    m4 = rec("apple|macbookair13|13.6|?|?", "MacBook Air 13 (M4)", t1, "IPS LCD")
+    m5 = rec("apple|macbookair13|13.6|?|?|capple-m5", "MacBook Air 13 (M5)", t2, "OLED")
+    same = rec("apple|macbookair13|13.6|lcd|?", "MacBook Air 13", t1, "IPS LCD")  # 沒寫世代：併進第一個
+    got = analytics.cross_models([m4, m5, same])
+    assert len(got) == 2 and "MacBook Air 13 (M5)" in {r.spec.model for r in got}
+    assert {r.spec.model for r in analytics.trend_models([m4, m5])} == {"MacBook Air 13 (M4)", "MacBook Air 13 (M5)"}
+
+
+def test_di088_preview_merge_does_not_touch_db(tmp_path):
+    import hashlib
+    from display_intel.__main__ import preview_merge
+    p = tmp_path / "x.sqlite"
+    db = DB(p)
+    now = datetime.now(timezone.utc)
+    for key, model in (("apple|macbookair15\"|15.3|?|?", 'MacBook Air 15"'), ("apple|macbookair15inch|15.3|?|?", "MacBook Air 15-inch")):
+        db.put_panel(PanelRecord(key=key, spec=PanelSpec(brand="Apple", model=model, size_inch=15.3), confidence=Confidence.B,
+                                 source_url="https://example.com/" + model, source_name="虛構", first_seen=now, last_updated=now))
+    db.close()
+    before = hashlib.sha256(p.read_bytes()).hexdigest()
+    res = preview_merge(p)
+    assert res["merged"] == 1 and res["before"] == 2 and res["after"] == 1 and len(res["moves"]) == 1
+    assert hashlib.sha256(p.read_bytes()).hexdigest() == before

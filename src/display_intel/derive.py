@@ -389,7 +389,8 @@ _HP_GEN_RE = re.compile(r"\bG(\d{1,2})[ia]?\b")  # HP EliteBook 840 G11、ZBook 
 # DI-060（12-28）：括號裡常寫的世代，處理器欄空白時也要看得出來
 _ORD_GEN_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\s*(?:gen(?:eration)?|edition)\b", re.I)  # 11th Edition、12th Gen
 _APPLE_CHIP_RE = re.compile(r"(?<![a-z0-9])m([1-9])(?:\s*(?:pro|max|ultra))?(?![a-z0-9])", re.I)  # MacBook Air 13 (M4)
-_DELL_NUM_RE = re.compile(r"(?<!\d)(\d{4})(?!\d)")  # XPS 13 (9340)、Latitude 7450（年份 20xx 不算）
+_DELL_NUM_RE = re.compile(r"(?<!\d)(\d{4,5})(?!\d)")  # XPS 13 (9340)、Latitude 7450、Dell 14 Plus (DB14250)（年份 20xx 不算）
+_RES_TXT_RE = re.compile(r"\d{3,4}\s*[x×*]\s*\d{3,4}", re.I)  # 型號裡的解析度不算型號數字
 
 
 def cpu_generation(cpu: Optional[str]) -> Optional[str]:
@@ -447,7 +448,8 @@ def generation_marks(spec) -> dict:
     years = set(_YEAR_RE.findall(model))
     if len(years) == 1:
         out["year"] = years.pop()
-    brand = (spec.brand or "").strip().lower()
+    from .brands import canonical_brand
+    brand = canonical_brand(spec.brand).lower()  # DI-091：Apple Inc.、蘋果也看得出 M 晶片
     m = _GEN_RE.search(model) or _ORD_GEN_RE.search(model)
     if m:
         out["gen"] = int(next(g for g in m.groups() if g))
@@ -466,7 +468,7 @@ def generation_marks(spec) -> dict:
     if cg:
         out["cpu"] = cg
     if brand in ("dell", "alienware"):  # Dell 四位數型號 9340／9350 是不同代（DI-060）
-        nums = {n for n in _DELL_NUM_RE.findall(model) if not re.fullmatch(r"20[12]\d", n)}
+        nums = {n for n in _DELL_NUM_RE.findall(_RES_TXT_RE.sub(" ", model)) if not re.fullmatch(r"20[12]\d", n)}
         if len(nums) == 1:
             out["num"] = nums.pop()
     m = re.match(r"\s*(20\d\d)", spec.launch_period or "")
