@@ -311,10 +311,6 @@ def backfill_status(db: DB, cfg: dict, added: int) -> dict | None:
             "start_on": cfg["backfill"].get("start_on")}
 
 
-def ctx_label(weekly: bool) -> str:
-    return "本週" if weekly else "今日"
-
-
 def report_boundaries(db: DB, before: datetime) -> list[datetime]:
     """之前每一次真的寄出週報的時間（runs 表 report 紀錄，有主旨的才算；dry-run 不寫）。由舊到新、只取 before 之前的。"""
     from datetime import timezone
@@ -351,6 +347,10 @@ def report_periods(db: DB, today: datetime, days: int) -> tuple[datetime, dateti
     if not today.tzinfo:
         prev = prev.replace(tzinfo=None)
     return start, prev
+
+
+def ctx_label(weekly: bool) -> str:
+    return "本週" if weekly else "今日"
 
 
 def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dict:
