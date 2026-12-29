@@ -36,6 +36,8 @@ var NAVCFG=(function(){var src=document.getElementById('navall');if(!src)return 
 (function(){
 'use strict';
 var $=DI.$,$$=DI.$$,post=DI.post;
+// DI-105（12-29）：el、toast 也放進 DI，給這個大區塊外面的區塊用（我的儀表板原本直接用，在外面看不到，分析頁的程式會停掉）
+DI.el=el;DI.toast=toast;
 function norm(s){return String(s==null?'':s).toLowerCase()}
 // DI-UI-03/04：解析度叫法（HD、FHD、QHD、WQXGA…）要整個詞才算中，HD 不中 FHD／QHD、2K 不中 2.2K；
 // 詞的邊界是空白、標點、中文等非英數字（. 與 + 算詞的一部分，因為 2.5K、QHD+ 是一個詞）。其他字照舊子字串比對（1920x1080、zenbook 打一半也行）。
@@ -677,6 +679,7 @@ var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
   guess:function(log,dash,known){var best=null;Object.keys(log.c).forEach(function(k){
     if(known.indexOf(k)>=0&&dash.indexOf(k)<0&&log.no.indexOf(k)<0&&log.c[k]>=DASH7B.MIN_CLICKS&&(!best||log.c[k]>log.c[best]))best=k});return best}};
 (function(){
+  var $=DI.$,$$=DI.$$,el=DI.el,toast=DI.toast;  // DI-105：這區塊在大區塊外面，共用小工具要從 DI 拿
   function ld(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}}
   function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
   function clear(n){while(n.firstChild)n.removeChild(n.firstChild)}
