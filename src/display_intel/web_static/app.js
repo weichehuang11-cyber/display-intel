@@ -92,6 +92,8 @@ function el(tag,text,attrs){var e=document.createElement(tag);if(text!=null)e.te
 $$('.top nav a,.tabbar a').forEach(function(a){var p=a.getAttribute('href');if(p==='/'?location.pathname==='/':location.pathname.indexOf(p)===0)a.setAttribute('aria-current','page')});
 // 「更多」選單：點外面或按 Esc 收起來
 document.addEventListener('click',function(e){$$('details.more[open]').forEach(function(d){if(!d.contains(e.target))d.removeAttribute('open')})});
+// DI-098（12-29）：登出改成 POST（同主機別的服務放一張圖片就能讓你登出的那招沒用了）；按一下照樣直接登出，沒 JS 時 /logout 會給一個登出按鈕
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a.logout');if(!a)return;e.preventDefault();var f=document.createElement('form');f.method='post';f.action='/logout';document.body.appendChild(f);f.submit()});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')$$('details.more[open]').forEach(function(d){d.removeAttribute('open')})});
 
 // ---------- 並排比較 ----------

@@ -486,7 +486,7 @@ def post_login(port, headers):
 def assert_allowed(port, headers):
     code, data = post_login(port, headers)
     assert code != 403 and "來源不對" not in data, (headers, code, data)
-    assert code == 303          # 密碼錯 → 導回登入頁，代表通過了來源檢查
+    assert code == 401          # 密碼錯 → 登入頁顯示「密碼不對」，代表通過了來源檢查
 
 
 def assert_forbidden(port, headers):
