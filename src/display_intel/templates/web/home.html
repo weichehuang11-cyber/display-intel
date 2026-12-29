@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block body %}
-{% if latest and not latest_seen %}<div class="notice"><b>新一期週報 {{ latest.date }}</b>：新機 {{ latest.counts.new }}、規格更新 {{ latest.counts.updated }}、傳聞證實 {{ latest.counts.rumor_confirmed }}。
+{% if latest and not latest_seen %}<div class="notice"><b>新一期週報 {{ latest.date }}</b>：新機 {{ latest.counts.new }}{% if latest.sent_new is not none and latest.sent_new != latest.counts.new %}（寄出時 {{ latest.sent_new }}）{% endif %}、規格更新 {{ latest.counts.updated }}、傳聞證實 {{ latest.counts.rumor_confirmed }}。
 <a href="/issue/{{ latest.date }}">打開這一期</a></div>{% endif %}
 <div class="home">
 <div class="home-main">
@@ -54,7 +54,7 @@
 <select name="brand" aria-label="要靜音的品牌">{% for b in mute_brands %}{% if b not in muted %}<option>{{ b }}</option>{% endif %}{% endfor %}</select><button>靜音</button></form>
 {% if muted %}<ul class="list" id="muted">{% for b in muted %}<li>{{ b }} <form method="post" action="/watch/mute" class="row"><input type="hidden" name="brand" value="{{ b }}"><input type="hidden" name="on" value="0"><input type="hidden" name="back" value="/#mute"><button class="small">取消靜音</button></form></li>{% endfor %}</ul>{% endif %}
 <h2>最近幾期</h2><ul class="list">{% for i in snap.issues[:5] %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>
-<span class="muted">新機 {{ i.counts.new }}・更新 {{ i.counts.updated }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}</span></li>{% else %}<li>還沒有寄出過的週報。</li>{% endfor %}</ul>
+<span class="muted">新機 {{ i.counts.new }}{% if i.sent_new is not none and i.sent_new != i.counts.new %}<span class="muted small-note sentnew" title="現在用新的資料和規則重算是 {{ i.counts.new }}，當時寄出的信寫 {{ i.sent_new }}">（寄出時 {{ i.sent_new }}）</span>{% endif %}・更新 {{ i.counts.updated }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}</span></li>{% else %}<li>還沒有寄出過的週報。</li>{% endfor %}</ul>
 </aside>
 </div>
 {% endblock %}

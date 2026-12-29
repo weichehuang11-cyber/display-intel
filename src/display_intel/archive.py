@@ -245,6 +245,13 @@ def build_archive(db: DB, cfg: dict, out_dir: str | Path | None = None) -> Path:
     return out
 
 
+def sent_new_count(sent: str) -> int | None:
+    """DI-095 補修：從寄出時的主旨數字（「新機 132・更新 57…」）取出新機款數；沒有回 None。"""
+    import re
+    m = re.search(r"新機\s*(\d+)", sent or "")
+    return int(m.group(1)) if m else None
+
+
 def sent_summary(db: DB, events: list[dict]) -> str:
     """DI-095（12-29）：這一期寄出時信件主旨上的數字（例如「新機 132・更新 57・平台 1・產線 15・傳聞 0」）。
     網頁版每次用現在的資料和規則重算，數字會和當時寄出的不同；兩個都留著、標清楚。找不到寄出紀錄回空字串。"""

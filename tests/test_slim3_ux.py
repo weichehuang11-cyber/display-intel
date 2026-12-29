@@ -147,3 +147,49 @@ def test_di112_default_period_is_7_days(site):
     _, _, page = _req(base, "/signals", c)
     sel = page.split('name="days"')[1].split("</select>")[0]
     assert re.search(r'<option value="7" selected>', sel) and "近 30 天" in sel and "不限" in sel
+
+
+# ---------- DI-095 補修：列表、表格、首頁也標「寄出時 N」 ----------
+
+def _site_with_sent(tmp_path, subject):
+    _db(tmp_path / "intel.sqlite")
+    db = DB(tmp_path / "intel.sqlite")
+    db.conn.execute("INSERT INTO runs (stage, started, finished, stats) VALUES ('report', ?, ?, ?)",
+                    (utcnow().isoformat(), utcnow().isoformat(), json.dumps({"subject": subject}, ensure_ascii=False)))
+    db.conn.commit(); db.close()
+    (tmp_path / "corr").mkdir()
+    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+           "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
+    app = web.App(web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="fake-pass", cookie_secure=False), cfg)
+    app.rebuild()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_handler(app))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    _, h, _ = _req(base, "/login", data=b"password=fake-pass")
+    return app, srv, base, h.get("Set-Cookie", "").split(";")[0]
+
+
+def test_di095_lists_show_sent_number(tmp_path):
+    from display_intel import archive
+    assert archive.sent_new_count("新機 132・更新 57・平台 1") == 132 and archive.sent_new_count("") is None
+    app, srv, base, c = _site_with_sent(tmp_path, "[T] 2026-12-28｜新機 9・更新 0・平台 0・產線 0・傳聞 0")
+    try:
+        iss = app.snap.issues[0]
+        assert iss["counts"]["new"] == 3 and iss["sent_new"] == 9
+        _, _, page = _req(base, "/issues", c)
+        each = page.split("<h2>每一期</h2>")[1]
+        assert "新機 3" in each and "（寄出時 9）" in each
+        _, _, home = _req(base, "/", c)
+        recent = home.split("<h2>最近幾期</h2>")[1]
+        assert "（寄出時 9）" in recent
+    finally:
+        srv.shutdown()
+
+
+def test_di095_no_note_when_same(tmp_path):
+    app, srv, base, c = _site_with_sent(tmp_path, "[T] 2026-12-28｜新機 3・更新 0・平台 0・產線 0・傳聞 0")
+    try:
+        _, _, page = _req(base, "/issues", c)
+        assert "（寄出時" not in page.split("<h2>每一期</h2>")[1].split("</ul>")[0]
+    finally:
+        srv.shutdown()

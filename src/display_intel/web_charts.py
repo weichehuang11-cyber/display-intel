@@ -224,7 +224,7 @@ def chart_issue_counts(issues: list[dict], limit: int = ISSUE_CHART_MAX, w: int 
     """每期新機數圖（174）：最近 limit 期的新機款數，舊到新由左到右；附一句結論（I40）與表格（I35）。
     labels＝日期刻度大約幾段；手機版傳 2（刻度減半）。"""
     rows = [{"date": i["date"], "n": int((i.get("counts") or {}).get("new", 0) or 0),
-             "u": int((i.get("counts") or {}).get("updated", 0) or 0)} for i in issues[:limit]][::-1]
+             "u": int((i.get("counts") or {}).get("updated", 0) or 0), "sent": i.get("sent_new")} for i in issues[:limit]][::-1]
     if len(rows) < 2:
         return {"bars": [], "rows": rows, "note": ""}
     mx = max(max(r["n"] for r in rows), 1)

@@ -412,7 +412,7 @@ def _close(cur, old) -> str:
     return ""
 
 
-def rule_hints(rules: list[dict], records: list[PanelRecord], limit: int = 50) -> list[dict]:
+def rule_hints(rules: list[dict], records: list[PanelRecord], limit: int = 100) -> list[dict]:
     """I97：已更正過的規則（某機型某欄位 原值 → 新值）→ 提示其他類似機型也檢查同一欄位。只提示、不套用。
 
     rules：[{"key", "field", "old", "new", "old_known"}]。候選機型要：不是 E、不是同品牌同機型、這個欄位不是人工更正過、
@@ -472,5 +472,6 @@ def rule_hints(rules: list[dict], records: list[PanelRecord], limit: int = 50) -
                         "from_key": src.key, "from_label": f"{ss.brand or ''} {ss.model or ''}".strip(),
                         "old": rule.get("old"), "new": rule.get("new"), "old_known": rule.get("old_known", True),
                         "why": why, "score": (0 if same_pm else 1) + (0 if same_series else 1)})
-    out.sort(key=lambda h: (h["score"], h["label"].lower(), h["field"]))
+    # DI-110（12-29）：原值相同或相近的排前面（值得看），原值不明、只靠料號／系列的排後面（網頁收在「其他可能」）
+    out.sort(key=lambda h: (not h["old_known"], h["score"], h["label"].lower(), h["field"]))
     return out[:limit]

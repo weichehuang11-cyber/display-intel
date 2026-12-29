@@ -86,7 +86,7 @@
 <label><input type="checkbox" name="exclude"> 排除：這筆不是筆電或不該列入週報</label>
 <label>來源說明（必填，會顯示在週報出處）<input name="note" value="網頁更正 {{ today }}" maxlength="200" required></label>
 <p class="warn">送到 GitHub 前想一下：周報 repo 是<b>公開</b>的，送出的數值和來源說明任何人都看得到。供應商或公司內部、還沒公開的資料請選「只存在 NAS」。</p>
-<div class="row"><button type="submit" name="act" value="nas">只存在 NAS</button>
+<div class="row"><button type="button" id="fixpreview" class="small">先預覽影響（不存）</button><button type="submit" name="act" value="nas">只存在 NAS</button>
 <button type="submit" name="act" value="push" {% if not can_push %}disabled title="NAS 沒有設定 WEB_GITHUB_TOKEN"{% endif %}>存並送到 GitHub（公開）</button></div>
 <p id="fixmsg" class="muted" role="status"></p></form>
 {% endblock %}

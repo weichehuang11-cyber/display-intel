@@ -1181,7 +1181,8 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
             iss = archive.build_issue(db, by_date[d])
             iss["mail_date"] = maild.get(d, "")
             issue_by_date[d] = iss
-            issues.append({"date": d, "counts": iss["counts"], "mail_date": maild.get(d, "")})
+            issues.append({"date": d, "counts": iss["counts"], "mail_date": maild.get(d, ""),
+                           "sent_new": archive.sent_new_count(iss.get("sent", ""))})  # DI-095 補修：列表也標寄出時的數字
             for kind, cards in iss["sections"].items():
                 for c in cards:
                     search.append({"d": d, "k": archive.KIND_LABEL.get(kind, kind), "n": f"{c['brand']} {c['model']}".strip(),
@@ -2984,6 +2985,22 @@ def correction_impact(snap: "Snapshot", rec: PanelRecord, text: str) -> dict:
                          "new": report._fmt(n) or "—"} for f, (o, n) in changes.items()]}
 
 
+def find_models_by_name(snap: "Snapshot", text: str, limit: int = 20) -> list[dict]:
+    """DI-110：更正預覽用名稱找機型。每個字都要出現在「品牌 機型 尺寸 技術」裡（不分大小寫）；E 不列。"""
+    words = [w for w in re.split(r"\s+", (text or "").casefold()) if w]
+    if not words:
+        return []
+    out = []
+    for r in sorted(snap.rows, key=lambda r: (str(r.get("b", "")).casefold(), str(r.get("m", "")).casefold())):
+        hay = f"{r.get('b', '')} {r.get('m', '')} {_num(r.get('sz'))} {r.get('t', '')}".casefold()
+        if all(w in hay for w in words):
+            out.append({"key": r["k"], "label": f"{r.get('b', '')} {r.get('m', '')}".strip(),
+                        "screen": " ".join(x for x in [f"{_num(r.get('sz'))}\"" if r.get("sz") else "", r.get("t", ""), r.get("r", "")] if x)})
+            if len(out) >= limit:
+                break
+    return out
+
+
 def preview_csv(rec: PanelRecord, field_: str, value: str) -> tuple[str, list[str]]:
     """/corrections 預覽表單：一個欄位、一個值 → 和機型頁一樣的更正 CSV（只拿來試算，不存）。"""
     if field_ not in {f for _, f in EDIT_FIELDS}:
@@ -3791,11 +3808,17 @@ def make_handler(app: App):
                                                   baseline=tw(app.state.seen().get("baseline"), "%Y-%m-%d")))
             if path == "/corrections":
                 pv = None
-                pk, pf, pval = q.get("pk", ""), q.get("pf", ""), q.get("pv", "")
-                if pk:
+                pk, pf, pval = q.get("pk", "").strip()[:200], q.get("pf", ""), q.get("pv", "")
+                pk_cands = []
+                if pk and pk not in snap.records:  # DI-110：不用抄 key，打機型名稱也行；同名有多款就列出來選
+                    pk_cands = find_models_by_name(snap, pk)
+                    if len(pk_cands) == 1:
+                        pk = pk_cands[0]["key"]
+                        pk_cands = []
+                if pk and not pk_cands:
                     rec = snap.records.get(pk)
                     if not rec:
-                        pv = {"error": "找不到這個機型", "key": pk}
+                        pv = {"error": "找不到這個機型（可以打品牌和機型名稱，例如 ASUS Zenbook 14）", "key": pk}
                     else:
                         text, errs = preview_csv(rec, pf, pval)
                         pv = ({"error": "；".join(errs), "key": pk} if errs else correction_impact(snap, rec, text))
@@ -3813,6 +3836,7 @@ def make_handler(app: App):
                 return self._send(200, app.render("corrections.html", pending=list(reversed(app.state.pending())),
                                                   overlay=snap.overlay, can_push=bool(app.settings.github_token) and not self._external(),
                                                   hints=correction_hints(snap), pv=pv, edit_fields=EDIT_FIELDS,
+                                                  pk_q=q.get("pk", "")[:200] if pk_cands else "", pk_cands=pk_cands, pf_q=pf, pv_q=pval,
                                                   cmeta=app.state.correction_meta(), batch=batch,
                                                   rs=q.get("rs", ""), bt=q.get("bt", ""), bcount=q.get("bc", "")))
             m = re.fullmatch(r"/corrections/([\w.-]+\.csv)", path)

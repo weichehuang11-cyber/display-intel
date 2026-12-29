@@ -540,6 +540,13 @@ if(fx){var act='nas';$$('button[type=submit]',fx).forEach(function(b){b.addEvent
     post('/api/correct',{key:fx.getAttribute('data-key'),values:vals,exclude:ex,note:fx.querySelector('[name=note]').value,push:act==='push'})
       .then(function(j){msg.textContent=j.ok?j.message+'。重新整理就會看到新數值。':('沒有存：'+j.error);if(j.ok){$$('.grid input',fx).forEach(function(i){i.value=''});if(j.undo)toast('更正已存在 NAS',j.undo)}})
       .catch(function(){msg.textContent='連不到 NAS，沒有存'})})}
+// DI-110（12-29）：更正表單「先預覽影響」：用填的第一格到更正頁試算（只在複本，不存）；不用再抄機型 key
+var fxp=$('#fixpreview');
+if(fx&&fxp)fxp.addEventListener('click',function(){var msg=$('#fixmsg'),hit=null,n=0;
+  $$('.grid input',fx).forEach(function(i){if(i.value.trim()&&i.name!=='source_url'){n++;if(!hit)hit=i}});
+  if(!hit){msg.textContent='先填一個要改的欄位，再按預覽';return}
+  if(n>1)toastLater('預覽一次看一個欄位，這次看「'+((hit.closest('label')||{}).textContent||hit.name).trim()+'」');
+  location.href='/corrections?pk='+encodeURIComponent(fx.getAttribute('data-key'))+'&pf='+encodeURIComponent(hit.name)+'&pv='+encodeURIComponent(hit.value.trim())+'#preview'});
 $$('button.push').forEach(function(b){b.addEventListener('click',function(){
   if(!confirm('周報 repo 是公開的，這筆更正的數值和來源說明任何人都看得到。確定送到 GitHub？'))return;
   var tr=b.closest('tr');b.disabled=true;post('/api/push',{csv:tr.getAttribute('data-csv')}).then(function(j){$('#cmsg').textContent=j.ok?j.message:j.error;if(j.ok)location.reload();else b.disabled=false})})});
