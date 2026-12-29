@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -37,11 +38,40 @@ def safe_url(u: str | None) -> str:
     return u if u.lower().startswith(("https://", "http://")) else ""
 
 
-def issue_date(reported_at: str) -> str:
+def issue_date(reported_at: str, cfg: dict | None = None) -> str:
+    """這期的日期＝排程那天（config.slot_date：台灣時間往前推 12 小時）。DI-082：GitHub 排程延遲到週一凌晨才寄出，
+    仍算週日那期，不會變成週一。"""
+    from .config import slot_date
     dt = datetime.fromisoformat(reported_at)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=ZoneInfo("UTC"))
-    return dt.astimezone(TZ).strftime("%Y-%m-%d")
+    return slot_date(cfg or {}, dt.astimezone(TZ)).strftime("%Y-%m-%d")
+
+
+_SUBJ_DATE = re.compile(r"(20\d\d-\d\d-\d\d)")
+
+
+def mail_dates(db: DB) -> dict[str, str]:
+    """DI-082（12-29）：期別日期改成排程那天以前，延遲到週一凌晨寄出的信主旨寫的是週一。
+    回傳 {網頁期別日期: 當時信件主旨上的日期}（只列兩者不同的）。主旨從 runs 表的 report 紀錄讀。"""
+    out: dict[str, str] = {}
+    try:
+        rows = db.conn.execute("SELECT finished, started, stats FROM runs WHERE stage = 'report' ORDER BY id").fetchall()
+    except Exception:
+        return out
+    for fin, start, stats in rows:
+        try:
+            subj = (json.loads(stats or "{}") or {}).get("subject") or ""
+        except ValueError:
+            continue
+        m = _SUBJ_DATE.search(subj)
+        at = fin or start
+        if not m or not at:
+            continue
+        d = issue_date(at)
+        if m.group(1) != d:
+            out[d] = m.group(1)
+    return out
 
 
 def reported_events(db: DB) -> dict[str, list[dict]]:

@@ -315,6 +315,11 @@ def ctx_label(weekly: bool) -> str:
     return "本週" if weekly else "今日"
 
 
+def _issue_day(cfg: dict, today: datetime):
+    from .config import slot_date
+    return slot_date(cfg, today) if today.tzinfo else today.date()
+
+
 def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dict:
     weekly = (cfg.get("schedule") or {}).get("cadence", "daily") == "weekly"
     analytics.configure_price(cfg)
@@ -379,7 +384,8 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
                 for e in events if e["category"] == "industry"]
 
     ctx = {
-        "date": today.strftime("%Y-%m-%d"), "weekday": "一二三四五六日"[today.weekday()],
+        # DI-082：主旨和報告日期用排程那天（延遲到週一凌晨寄出仍寫週日）
+        "date": _issue_day(cfg, today).strftime("%Y-%m-%d"), "weekday": "一二三四五六日"[_issue_day(cfg, today).weekday()],
         "new_panels": new_panels, "updates": updates, "confirmed": confirmed, "not_new": not_new,
         "rumor_panels": rumor_panels,
         "platform": [r for r in platform_rows if not r["rumor"]],

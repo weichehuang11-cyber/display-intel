@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 180   # 進窗後最多等到 22:00（窗口 2 小時，再加上產生報告與可能的補跑蒐集）；GitHub 上限 6 小時
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main   # DI-085：排隊或重跑的工作也從最新的 main 開始（不用觸發當下的舊版本）
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -68,10 +70,4 @@ jobs:
       - name: 儲存資料庫
         if: always() && inputs.mode != 'test'
         run: |
-          git config user.name "display-intel-bot"
-          git config user.email "display-intel-bot@users.noreply.github.com"
-          git add data/intel.sqlite corrections 2>/dev/null || exit 0
-          git diff --cached --quiet && exit 0
-          git commit -m "data: 週報已寄出 $(TZ=Asia/Taipei date +%F)"
-          git pull --rebase -X theirs || true
-          git push
+          sh .github/scripts/save-db.sh "data: 週報已寄出 $(TZ=Asia/Taipei date +%F)" "資料庫推不回 GitHub（試了 3 次）。這次「已寄出」的紀錄沒有存回 repo，下一期可能把同一批事件再寄一次。請把這個工作的紀錄給 Claude 看。"
