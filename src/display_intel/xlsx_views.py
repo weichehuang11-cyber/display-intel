@@ -9,7 +9,7 @@ from openpyxl.formatting.rule import ColorScaleRule, DataBarRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from .xlsx_safe import excel_safe as _excel_safe
+from .xlsx_safe import excel_safe as _excel_safe, safe_href
 
 NAVY = "1F3A5F"
 GRAY = "7F7F7F"
@@ -63,6 +63,7 @@ def _header(ws, row: int, names: list[str], fill: str = "D9E1F2"):
 
 def _link(cell, url: str, text: str):
     cell.value = _excel_safe(text or "來源")
+    url = safe_href(url)  # DI-100：file://、UNC 不做成可點的連結
     if url:
         cell.hyperlink, cell.font = url, Font(color="0563C1", underline="single")
 
