@@ -73,3 +73,49 @@ def test_dup_key_nfkc(st, a, b):
     assert not err
     rec2, err2 = st.save({"panel_maker": _pm(st), "case_alias": b})
     assert rec2 is None and any("已經有" in e for e in err2)
+
+
+# ---------------------------------------------------------------- 12-29 交互攻擊後補修（DI-093、DI-075 空白標點）
+from datetime import date
+
+
+def _rec(ev, hist=None, status="approved"):
+    r = {"record_id": "x", "core": {"status": status}, "modules": {EV: ev}}
+    if hist:
+        r["eval_history"] = hist
+    return r
+
+
+def test_di093_resnapshot_before_result_does_not_raise_hit_rate():
+    """先寫 2027Q1（錯），結果出來前新增快照改成 2027Q3：照第一次的預測算，不算命中、誤差 2 季。"""
+    first = {"predicted_mp_quarter": "2027Q1", "prediction_snapshot_at": "2026-12-01T00:00:00+08:00"}
+    now = {"predicted_mp_quarter": "2027Q3", "prediction_snapshot_at": "2027-05-01T00:00:00+08:00",
+           "actual_mp_quarter": "2027Q3", "actual_outcome": "as_predicted", "verified_at": "2027-09-30"}
+    m = S.eval_metrics([_rec(now, [first])], today=date(2027, 10, 1))
+    assert m["verified"] == 1 and m["hit_rate"] == 0.0 and m["quarter_error"] == 2.0 and m["resnapshotted"] == 1
+
+
+def test_di093_prediction_for_past_quarter_not_counted():
+    """2026-12-29 才寫「2025Q2 量產」：寫下時那季已經過了，不算預測。"""
+    ev = {"predicted_mp_quarter": "2025Q2", "prediction_snapshot_at": "2026-12-29T09:00:00+08:00",
+          "actual_mp_quarter": "2025Q2", "actual_outcome": "as_predicted", "verified_at": "2026-12-30"}
+    good = {"predicted_mp_quarter": "2027Q2", "prediction_snapshot_at": "2026-12-29T09:00:00+08:00",
+            "actual_mp_quarter": "2027Q2", "actual_outcome": "as_predicted", "verified_at": "2027-06-30"}
+    m = S.eval_metrics([_rec(ev), _rec(good)], today=date(2027, 7, 1))
+    assert m["hindsight_entries"] == 1 and m["verified"] == 1 and m["hit_rate"] == 1.0
+
+
+def test_di093_plain_record_unchanged():
+    ev = {"predicted_mp_quarter": "2027Q2", "prediction_snapshot_at": "2026-12-29T09:00:00+08:00",
+          "actual_mp_quarter": "2027Q3", "actual_outcome": "delayed", "verified_at": "2027-09-30"}
+    m = S.eval_metrics([_rec(ev)], today=date(2027, 10, 1))
+    assert m["verified"] == 1 and m["hit_rate"] == 0.0 and m["quarter_error"] == 1.0 and m["resnapshotted"] == 0
+
+
+@pytest.mark.parametrize("a,b", [("Fake-Case A", "fake case a"), ("FakeCaseA", "Fake Case A"), ("假案（甲）", "假案 甲"),
+                                 ("Fake_Case.A", "FAKE CASE A")])
+def test_di075_whitespace_and_punctuation_same(st, a, b):
+    pm = _pm(st)
+    r1, e1 = st.save({"panel_maker": pm, "case_alias": a})
+    assert not e1
+    assert S.dup_key(r1, st.schema) == S.dup_key({"core": {**r1["core"], "case_alias": b}}, st.schema)

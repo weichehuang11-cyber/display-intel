@@ -32,6 +32,8 @@
 <li>量產季別平均誤差：{{ "%.2f 季"|format(ev.quarter_error) if ev.quarter_error is not none else "—" }}{% if ev.quarter_error_n %}（{{ ev.quarter_error_n }} 筆）{% endif %}</li>
 <li>到期待驗證：{{ ev.pending_verification }} 筆</li>
 {% if ev.late_entries %}<li>事後補登（驗證日期早於快照）{{ ev.late_entries }} 筆：不算進命中率和季別誤差</li>{% endif %}
+{% if ev.hindsight_entries %}<li>寫下時預測的季別已經到了 {{ ev.hindsight_entries }} 筆：不算預測，不進命中率和季別誤差</li>{% endif %}
+{% if ev.resnapshotted %}<li>有改過預測（新增快照）的 {{ ev.resnapshotted }} 筆：照第一次寫下的預測算</li>{% endif %}
 {% if ev.error_breakdown %}<li>誤差分類：{% for k, n in ev.error_breakdown.items() %}{{ k }} {{ n }}{% if not loop.last %}、{% endif %}{% endfor %}</li>{% endif %}</ul>{% endif %}
 </aside></div>
 {% endblock %}

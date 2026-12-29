@@ -259,6 +259,9 @@ def normalize(raw, schema: dict, old: dict | None = None) -> tuple[dict, list[st
     return rec, errors, moved
 
 
+_DUP_PUNCT = re.compile(r"[\s\-_.·・/\\()\[\]{}「」『』【】,，、:：;；'\"‐‑–—]+")
+
+
 def dup_key(rec: dict, schema: dict) -> tuple:
     parts = []
     for k in schema.get("duplicate_key") or ["panel_maker", "case_alias"]:
@@ -266,7 +269,8 @@ def dup_key(rec: dict, schema: dict) -> tuple:
         if k == "panel_maker" and v == "Other":
             v = "Other:" + str((rec.get("core") or {}).get("panel_maker_other") or "")
         # DI-075：全形半形、相容字（Ａ／A、１／1）視為同一個
-        parts.append(re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(v or ""))).strip().casefold())
+        # DI-075（12-29）：空白、連字號、底線、點、斜線、括號也不算差別（「Fake-Case A」＝「fake case a」＝「FakeCaseA」）
+        parts.append(_DUP_PUNCT.sub("", unicodedata.normalize("NFKC", str(v or ""))).casefold())
     return tuple(parts)
 
 
@@ -536,17 +540,47 @@ def _q(s) -> int | None:
     return int(m.group(1)) * 4 + int(m.group(2)) - 1 if m else None
 
 
+def _snap_q(at) -> int | None:
+    """快照時間（ISO）所在的季：2026-12-29 → 2026Q4。"""
+    try:
+        d = datetime.fromisoformat(str(at)[:10])
+    except ValueError:
+        return None
+    return d.year * 4 + (d.month - 1) // 3
+
+
 def eval_metrics(recs: list[dict], today: date | None = None) -> dict:
     today = today or datetime.now(timezone.utc).date()
     cur_q = today.year * 4 + (today.month - 1) // 3
     # DI-062：退件的不算；驗證日期早於快照（事後才補登已知結果的預測）不算進命中率和季別誤差，另外列筆數
-    ev = [r.get("modules", {}).get(EVAL) or {} for r in recs if (r.get("core") or {}).get("status") != "rejected"]
-    late = [e for e in ev if e.get("verified_at") and e.get("prediction_snapshot_at")
-            and str(e["verified_at"])[:10] < str(e["prediction_snapshot_at"])[:10]]
-    verified = [e for e in ev if e.get("verified_at") and not any(e is x for x in late)]
-    hits = [e for e in verified if e.get("actual_outcome") == "as_predicted"]
-    errs = [abs(_q(e.get("actual_mp_quarter")) - _q(e.get("predicted_mp_quarter"))) for e in verified
-            if _q(e.get("actual_mp_quarter")) is not None and _q(e.get("predicted_mp_quarter")) is not None]
+    # DI-093（12-29）：(1) 以第一次快照的預測算命中與誤差——結果出來前「新增快照」改成對的，不會讓命中率變好；
+    #                  (2) 寫下時預測的季別已經到了或過了（不晚於快照那季）不算預測，另外列筆數
+    rows = []
+    for r in recs:
+        if (r.get("core") or {}).get("status") == "rejected":
+            continue
+        e = r.get("modules", {}).get(EVAL) or {}
+        hist = [h for h in (r.get("eval_history") or []) if isinstance(h, dict) and h.get("prediction_snapshot_at")]
+        first = hist[0] if hist else e
+        rows.append((e, first, bool(hist)))
+    ev = [e for e, _, _ in rows]
+    late = [e for e, f, _ in rows if e.get("verified_at") and f.get("prediction_snapshot_at")
+            and str(e["verified_at"])[:10] < str(f["prediction_snapshot_at"])[:10]]
+    hindsight = [e for e, f, _ in rows if e.get("verified_at") and not any(e is x for x in late)
+                 and _q(f.get("predicted_mp_quarter")) is not None and _snap_q(f.get("prediction_snapshot_at")) is not None
+                 and _q(f.get("predicted_mp_quarter")) <= _snap_q(f.get("prediction_snapshot_at"))]
+    used = [(e, f, h) for e, f, h in rows if e.get("verified_at")
+            and not any(e is x for x in late) and not any(e is x for x in hindsight)]
+    verified = [e for e, _, _ in used]
+
+    def hit(e, f, resnap):
+        if not resnap:
+            return e.get("actual_outcome") == "as_predicted"
+        a, p = _q(e.get("actual_mp_quarter")), _q(f.get("predicted_mp_quarter"))
+        return e.get("actual_outcome") == "as_predicted" and a is not None and a == p
+    hits = [e for e, f, h in used if hit(e, f, h)]
+    errs = [abs(_q(e.get("actual_mp_quarter")) - _q(f.get("predicted_mp_quarter"))) for e, f, _ in used
+            if _q(e.get("actual_mp_quarter")) is not None and _q(f.get("predicted_mp_quarter")) is not None]
     breakdown: dict[str, int] = {}
     for e in verified:
         k = e.get("error_category") or "（沒填）"
@@ -557,4 +591,5 @@ def eval_metrics(recs: list[dict], today: date | None = None) -> dict:
             "hit_rate": (len(hits) / len(verified)) if verified else None,
             "quarter_error": (sum(errs) / len(errs)) if errs else None, "quarter_error_n": len(errs),
             "error_breakdown": dict(sorted(breakdown.items(), key=lambda x: -x[1])),
-            "pending_verification": len(due), "late_entries": len(late)}
+            "pending_verification": len(due), "late_entries": len(late), "hindsight_entries": len(hindsight),
+            "resnapshotted": sum(1 for _, _, h in used if h)}
