@@ -52,7 +52,7 @@ from .web_charts import (  # noqa: F401
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.17.1"
+WEB_VERSION = "1.18.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -65,6 +65,13 @@ NAV_TABS = [{"href": "/", "short": "重點", "icon": "★"}, {"href": "/signals"
             {"href": "/search", "short": "查找", "icon": "⌕"}, {"href": "/unseen", "short": "沒看過", "icon": "●"}]
 # 手機「更多」＝桌機「更多」加上沒有放進分頁列的主要頁面
 NAV_TAB_MORE = [n for n in NAV_MAIN if n["href"] not in {t["href"] for t in NAV_TABS}] + NAV_MORE
+# 12-29 瘦身：選單可以自己排（footer「自訂選單」，只記在這台裝置）。上面是預設；這裡是全部頁面＋手機分頁列用的短名
+_TAB_INFO = {t["href"]: t for t in NAV_TABS}
+_SHORT = {"/strategy": "策略", "/innovation": "發想", "/analysis": "分析", "/issues": "歷期", "/rank": "排行",
+          "/compare": "比較", "/corrections": "更正", "/submit": "填報", "/howto": "怎麼用", "/status": "狀態"}
+NAV_ALL = [{"href": n["href"], "label": n["label"], "short": _TAB_INFO.get(n["href"], {}).get("short") or _SHORT.get(n["href"], n["label"]),
+            "icon": _TAB_INFO.get(n["href"], {}).get("icon", "")} for n in NAV_MAIN + NAV_MORE]
+NAV_DEFAULT = {"main": [n["href"] for n in NAV_MAIN], "tabs": [t["href"] for t in NAV_TABS]}
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
@@ -3213,7 +3220,9 @@ class App:
         sync = self.state.sync_info()
         html = self.env.get_template(name).render(snap=snap, unseen_count=un["count"], sync=sync, settings=self.settings,
                                                   sync_at=tw(sync.get("at")), nav_main=NAV_MAIN, nav_more=NAV_MORE,
-                                                  nav_tabs=NAV_TABS, nav_tab_more=NAV_TAB_MORE, **ctx)
+                                                  nav_tabs=NAV_TABS, nav_tab_more=NAV_TAB_MORE,
+                                                  nav_all=_json_script({"items": NAV_ALL, "default": NAV_DEFAULT,
+                                                                        "unseen": un["count"]}), **ctx)
         return html.encode("utf-8")
 
 

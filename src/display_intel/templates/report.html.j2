@@ -6,6 +6,8 @@
 {%- endmacro -%}
 {%- macro tagchip(t) -%}<span style="display:inline-block;padding:1px 7px;margin:2px 4px 0 0;border-radius:10px;font-size:11px;line-height:18px;color:#7a4b00;background:#fff1d6;">★ {{ t }}</span>{%- endmacro -%}
 {%- macro h2(text, color="#1f5fa8") -%}<h2 style="font-size:17px;margin:28px 0 10px;padding-left:10px;border-left:4px solid {{ color }};">{{ text }}</h2>{%- endmacro -%}
+{#- 系統健康的燈號：色點＋字（12-29 拿掉原本的彩色圓點表情符號） -#}
+{%- macro lv(level) -%}{% set lc = {"ok": "#1e7d4f", "warn": "#a16207", "bad": "#c62828"} %}<span style="color:{{ lc.get(level, '#6b6b6b') }};font-weight:bold;">● {{ {"ok": "正常", "warn": "注意", "bad": "需處理"}.get(level, level) }}</span>{%- endmacro -%}
 {%- macro card(c, show_changes=False) -%}
 <div style="border:1px solid #e3e6ea;border-radius:10px;padding:12px 14px;margin:0 0 10px;background:#fff;">
   <div style="font-size:15px;font-weight:bold;line-height:1.4;">{{ c.brand }} {{ c.model }}</div>
@@ -13,11 +15,11 @@
   {% for o in c.options %}
   <div style="{% if not loop.first %}border-top:1px dashed #e3e6ea;margin-top:8px;padding-top:8px;{% endif %}">
     {% if c.options|length > 1 %}<div style="font-size:11px;color:#999;">選配 {{ loop.index }}</div>{% endif %}
-    {% if o.screen %}<div style="font-size:14px;line-height:1.6;">🖥 {{ o.screen }}</div>{% endif %}
-    {% if o.bright %}<div style="font-size:14px;line-height:1.6;">☀ {{ o.bright }}</div>{% endif %}
-    <div {% if not o.gamut %}class="d-only" {% endif %}style="font-size:14px;line-height:1.6;{% if not o.gamut %}color:#999;{% endif %}">🎨 {{ o.gamut or "色域：未標示" }}</div>
-    <div {% if not o.surface %}class="d-only" {% endif %}style="font-size:14px;line-height:1.6;{% if not o.surface %}color:#999;{% endif %}">◻ {{ ("表面：" ~ o.surface) if o.surface else "表面處理：未標示" }}</div>
-    <div {% if not o.touch %}class="d-only" {% endif %}style="font-size:14px;line-height:1.6;{% if not o.touch %}color:#999;{% endif %}">👆 {{ o.touch or "觸控：未標示" }}</div>
+    {% if o.screen %}<div style="font-size:14px;line-height:1.6;">螢幕｜{{ o.screen }}</div>{% endif %}
+    {% if o.bright %}<div style="font-size:14px;line-height:1.6;">亮度｜{{ o.bright }}</div>{% endif %}
+    <div {% if not o.gamut %}class="d-only" {% endif %}style="font-size:14px;line-height:1.6;{% if not o.gamut %}color:#999;{% endif %}">色域｜{{ o.gamut or "未標示" }}</div>
+    <div {% if not o.surface %}class="d-only" {% endif %}style="font-size:14px;line-height:1.6;{% if not o.surface %}color:#999;{% endif %}">表面｜{{ o.surface or "未標示" }}</div>
+    <div {% if not o.touch %}class="d-only" {% endif %}style="font-size:14px;line-height:1.6;{% if not o.touch %}color:#999;{% endif %}">{{ o.touch or "觸控：未標示" }}</div>
     {% if o.optics or o.structure or o.mechanics or o.interface %}
     <div style="font-size:12px;line-height:1.7;color:#555;margin-top:2px;">
       {% if o.optics %}<div>光學｜{{ o.optics }}</div>{% endif %}
@@ -26,9 +28,9 @@
       {% if o.interface %}<div>介面｜{{ o.interface }}</div>{% endif %}
     </div>
     {% endif %}
-    <div style="font-size:14px;line-height:1.6;{% if not o.panel_known %}color:#999;{% endif %}">🏭 {{ o.panel }}</div>
+    <div style="font-size:14px;line-height:1.6;{% if not o.panel_known %}color:#999;{% endif %}">面板｜{{ o.panel if o.panel_known else "待確認" }}</div>
     {% if o.extras %}<div style="font-size:13px;line-height:1.6;color:#555;">{{ o.extras }}</div>{% endif %}
-    {% if o.price %}<div style="font-size:13px;line-height:1.6;color:#555;">💲 {{ o.price }}</div>{% endif %}
+    {% if o.price %}<div style="font-size:13px;line-height:1.6;color:#555;">價格｜{{ o.price }}</div>{% endif %}
     {% if o.derived %}<div style="font-size:12px;line-height:1.6;color:#888;">{{ o.derived }}</div>{% endif %}
     {% if o.provenance|length > 1 %}<div style="font-size:11.5px;line-height:1.6;color:#888;margin-top:2px;">出處｜{% for p in o.provenance %}{% if p.url %}<a href="{{ p.url|href }}" style="color:#1f5fa8;text-decoration:none;">{{ p.label }}</a>{% else %}{{ p.label }}{% endif %}：{{ p.fields }}{% if not loop.last %}；{% endif %}{% endfor %}</div>{% endif %}
     {% if o.platform %}<div style="font-size:12px;line-height:1.6;color:#999;">平台：{{ o.platform }}</div>{% endif %}
@@ -103,7 +105,7 @@
 
   <div style="font-size:21px;font-weight:bold;margin:0 0 2px;">{{ title }}</div>
   <div style="color:#777;font-size:13px;margin-bottom:14px;">{{ date }}（週{{ weekday }}）・{{ period }}</div>
-  {% if health %}<div style="font-size:13px;margin:-8px 0 14px;color:#555;">系統狀態：{{ health.icon }} {{ health.summary }}{% if health.level != "ok" %}（見文末「系統健康與資料查核」）{% endif %}</div>{% endif %}
+  {% if health %}<div style="font-size:13px;margin:-8px 0 14px;color:#555;">系統狀態：{{ lv(health.level) }} {{ health.summary }}{% if health.level != "ok" %}（見文末「系統健康與資料查核」）{% endif %}</div>{% endif %}
   {% if web_url %}<div style="font-size:13px;margin:-8px 0 14px;color:#555;">網頁版（查歷期、更正、分析、沒看過的趨勢）：<a href="{{ web_url }}" style="color:#0b6bcb;">打開 NAS 網頁版</a>（只有你的 Tailscale 裝置連得到）</div>{% endif %}
 
   {#- 關鍵數字：2 欄 × 2 列，手機也排得下 -#}
@@ -330,7 +332,7 @@
 
   {% if new_panels %}
   {{ h2("新機詳細規格（" ~ new_panels|length ~ "）", "#64748b") }}
-  <div style="font-size:12px;color:#888;margin:-4px 0 8px;">{{ panel_known }} 款已知面板來源。🖥 螢幕　☀ 亮度　🎨 色域　◻ 表面處理　👆 觸控　🏭 面板廠與型號</div>
+  <div style="font-size:12px;color:#888;margin:-4px 0 8px;">{{ panel_known }} 款已知面板來源。</div>
   {% for c in appendix %}{% if loop.index > mobile_cards %}<div class="d-only">{{ card(c) }}</div>{% else %}{{ card(c) }}{% endif %}{% endfor %}
   {% if appendix|length > mobile_cards %}<div class="m-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:12px;color:#888;margin:4px 0 0;">手機版只顯示有亮點、資料最完整的前 {{ mobile_cards }} 款；其餘 {{ appendix|length - mobile_cards }} 款的詳細規格見 Excel 附件或電腦版。</div>{% endif %}
   {% endif %}
@@ -348,14 +350,14 @@
   {% endif %}
 
   {% if health %}
-  {{ h2("系統健康與資料查核　" ~ health.icon, "#475569") }}
-  <div style="font-size:12px;color:#888;margin:-4px 0 8px;">全部由程式檢查，不花 AI 額度。🟢 正常　🟡 注意　🔴 需處理</div>
+  {{ h2("系統健康與資料查核（" ~ health.label ~ "）", "#475569") }}
+  <div style="font-size:12px;color:#888;margin:-4px 0 8px;">程式檢查，不用 AI 額度。</div>
   {% for title, rows in [("運作狀況", health.ops), ("資料正確性", health.quality)] %}
   <div style="font-size:14px;font-weight:bold;margin:10px 0 4px;">{{ title }}{% set n_ok = rows|selectattr("level", "equalto", "ok")|list|length %}{% if n_ok %}<span class="m-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:12px;font-weight:normal;color:#888;">　另 {{ n_ok }} 項正常</span>{% endif %}</div>
   <table role="presentation" cellpadding="5" cellspacing="0" width="100%" style="font-size:13px;line-height:1.5;border-collapse:collapse;">
     {% for c in rows %}
     <tr {% if c.level == "ok" %}class="d-only" {% endif %}style="border-bottom:1px solid #eef0f2;">
-      <td style="width:22px;vertical-align:top;">{{ c.icon }}</td>
+      <td style="width:52px;vertical-align:top;white-space:nowrap;">{{ lv(c.level) }}</td>
       <td style="width:84px;vertical-align:top;font-weight:bold;white-space:nowrap;">{{ c.name }}</td>
       <td style="vertical-align:top;">{{ c.detail }}
         {% if c.notes %}<ul style="margin:4px 0 0;padding-left:18px;color:#666;font-size:12px;">{% for it in c.notes %}<li {% if loop.index > 3 %}class="d-only"{% endif %}>{{ it }}</li>{% endfor %}{% if c.notes|length > 3 %}<li class="m-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;list-style:none;margin-left:-18px;color:#999;">…另 {{ c.notes|length - 3 }} 項見電腦版或 Excel「資料查核」</li>{% endif %}</ul>{% endif %}

@@ -759,7 +759,7 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
     hc = ctx.get("health")
     if hc:
         wsh = wb.create_sheet("資料查核")
-        rows_h = [[sec, c["icon"] + " " + {"ok": "正常", "warn": "注意", "bad": "需處理"}[c["level"]], c["name"], c["detail"], it]
+        rows_h = [[sec, c["label"], c["name"], c["detail"], it]
                   for sec, key in (("運作", "ops"), ("資料", "quality")) for c in hc[key] for it in (c["notes"] or [""])]
         rows_h += [["抽樣稽核", a["confidence"], a["model"], f"{ln['field']}：{_fmt(ln['value'])}", f"原文：「{ln['quote']}」　{a['source_url']}"]
                    for a in hc["audit"] for ln in a["lines"]]

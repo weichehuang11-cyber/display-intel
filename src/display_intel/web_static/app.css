@@ -325,3 +325,11 @@ details.drill{margin:4px 0}details.drill summary{cursor:pointer;color:var(--acce
   svg.chart.mchart .bar7+text{font-size:14px}
 }
 @media print{.dashbar,.dashctl button,.dashguess{display:none!important}}
+/* 1.18.0（12-29 瘦身）：自訂選單；觸控螢幕上小按鈕、頁尾連結也至少 44px 好按 */
+details.navcfg{display:inline-block;margin-left:6px}details.navcfg[open]{display:block;margin:8px 0}
+ol.navlist{list-style:none;margin:6px 0;padding:0;max-width:34em}
+ol.navlist li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding:4px 0;min-height:44px}
+ol.navlist .navname{flex:1 1 7em;color:var(--fg,inherit)}ol.navlist label{display:inline-flex;align-items:center;gap:4px;min-height:44px}
+ol.navlist input[type=checkbox]{width:20px;height:20px}
+@media (pointer:coarse){button.small,.uiopt button.small{min-height:44px;min-width:44px}footer a{display:inline-flex;align-items:center;min-height:44px}}
+@media print{details.navcfg{display:none!important}}

@@ -3,7 +3,7 @@
 <a href="/issue/{{ latest.date }}">打開這一期</a></div>{% endif %}
 <div class="home">
 <div class="home-main">
-<h1 class="morning">本週重點<span class="muted small-note">2 分鐘看完：重點 → 關注的機型 → 沒看過的</span></h1>
+<h1 class="morning">本週重點</h1>
 {% if top3 %}<h2>本期 3 個重點<span class="muted small-note">（{{ latest.date }} 週報）</span></h2><ol class="list top3">{% for t in top3 %}
 <li>{% if t.watch %}<span class="tag new">關注</span>{% endif %}<a href="{{ t.link }}">{{ t.title }}</a>{% if t.detail %}<div class="muted">{{ t.detail }}</div>{% endif %}</li>{% endfor %}</ol>
 {% else %}<p class="muted">還沒有寄出過的週報，重點會在第一期之後出現。</p>{% endif %}
@@ -50,11 +50,10 @@
 <form method="post" action="/watch/mute" class="row"><input type="hidden" name="on" value="1"><input type="hidden" name="back" value="/#mute">
 <select name="brand" aria-label="要靜音的品牌">{% for b in mute_brands %}{% if b not in muted %}<option>{{ b }}</option>{% endif %}{% endfor %}</select><button>靜音</button></form>
 {% if muted %}<ul class="list" id="muted">{% for b in muted %}<li>{{ b }} <form method="post" action="/watch/mute" class="row"><input type="hidden" name="brand" value="{{ b }}"><input type="hidden" name="on" value="0"><input type="hidden" name="back" value="/#mute"><button class="small">取消靜音</button></form></li>{% endfor %}</ul>{% endif %}
-<p class="muted kbd-hint">在任何一頁按 Ctrl+K（Mac 是 ⌘K）或「⌕」，可以直接跳到機型、期數或頁面；按 ? 看快捷鍵。</p>
 <h2>最近幾期</h2><ul class="list">{% for i in snap.issues[:5] %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>
 <span class="muted">新機 {{ i.counts.new }}・更新 {{ i.counts.updated }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}</span></li>{% else %}<li>還沒有寄出過的週報。</li>{% endfor %}</ul>
 {% if health %}<p class="health {{ health.level }}" id="health"><span class="tag {{ 'ok' if health.level == 'ok' else 'new' }}">{{ {"ok": "正常", "warn": "留意", "bad": "問題"}[health.level] }}</span>{{ health.text }} <a href="/status">狀態與更新</a></p>{% endif %}
-<p class="muted">每週日 22:00 的週報信照舊寄出；這裡是同一份資料庫，可隨時查。最近一次蒐集：{{ snap.last_run.stage or "—" }} {{ snap.last_run.finished or "" }}。<a href="/howto">怎麼用</a></p>
+<p class="muted">最近一次蒐集：{{ snap.last_run.stage or "—" }} {{ snap.last_run.finished or "" }}</p>
 </aside>
 </div>
 {% endblock %}

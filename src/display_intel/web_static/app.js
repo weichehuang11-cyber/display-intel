@@ -6,6 +6,33 @@ function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin
   .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
 return {$:$,$$:$$,post:post}})();
 
+// 自訂選單（12-29）：哪些頁放上方選單、哪些放手機分頁列（最多 5 個）、順序。只記在這台裝置（localStorage di-nav）。
+// 沒改過就完全照伺服器排好的預設，不動畫面。要在下面大區塊之前跑，目前頁面的標示（aria-current）才會落在新位置。
+var NAVCFG=(function(){var src=document.getElementById('navall');if(!src)return null;var cfg;try{cfg=JSON.parse(src.textContent)}catch(e){return null}
+  var K='di-nav',MAXTAB=5,BY={};cfg.items.forEach(function(n){BY[n.href]=n});
+  function clean(a){var out=[];(Array.isArray(a)?a:[]).forEach(function(h){if(BY[h]&&out.indexOf(h)<0)out.push(h)});return out}
+  function def(){return {order:cfg.items.map(function(n){return n.href}),main:cfg.default.main.slice(),tabs:cfg.default.tabs.slice()}}
+  function get(){try{var v=JSON.parse(localStorage.getItem(K)||'null');if(!v||typeof v!=='object')return null;
+      var o={order:clean(v.order),main:clean(v.main),tabs:clean(v.tabs).slice(0,MAXTAB)};
+      cfg.items.forEach(function(n){if(o.order.indexOf(n.href)<0)o.order.push(n.href)});return o}catch(e){return null}}
+  function put(o){try{localStorage.setItem(K,JSON.stringify(o))}catch(e){}}
+  function reset(){try{localStorage.removeItem(K)}catch(e){}}
+  function tabLink(n){var a=document.createElement('a');a.href=n.href;
+    if(n.icon){var i=document.createElement('span');i.className='ic';i.setAttribute('aria-hidden','true');i.textContent=n.icon;a.appendChild(i)}
+    var s=document.createElement('span');s.textContent=n.short;a.appendChild(s);
+    if(n.href==='/unseen'&&cfg.unseen){var b=document.createElement('span');b.className='badge';b.textContent=String(cfg.unseen);a.appendChild(b)}
+    if(n.href==='/'?location.pathname==='/':location.pathname.indexOf(n.href)===0)a.setAttribute('aria-current','page');return a}
+  function apply(o){
+    var desk=document.querySelector('nav.desk'),dmore=desk&&desk.querySelector('details.more'),dmenu=dmore&&dmore.querySelector('.menu');
+    if(desk&&dmenu){var have={};Array.prototype.forEach.call(desk.querySelectorAll('a[href]'),function(a){have[a.getAttribute('href')]=a});
+      o.order.forEach(function(h){var a=have[h];if(!a)return;if(o.main.indexOf(h)>=0)desk.insertBefore(a,dmore);else dmenu.appendChild(a)})}
+    var bar=document.querySelector('nav.tabbar'),tmore=bar&&bar.querySelector('details.tabmore'),tmenu=tmore&&tmore.querySelector('.menu');
+    if(bar&&tmenu){Array.prototype.forEach.call(bar.querySelectorAll(':scope>a'),function(a){a.remove()});while(tmenu.firstChild)tmenu.removeChild(tmenu.firstChild);
+      o.order.forEach(function(h){var n=BY[h];if(o.tabs.indexOf(h)>=0)bar.insertBefore(tabLink(n),tmore);
+        else{var a=document.createElement('a');a.href=h;a.textContent=n.label;tmenu.appendChild(a)}})}}
+  var cur=get();if(cur)apply(cur);
+  return {cfg:cfg,get:function(){return get()||def()},put:put,reset:reset,apply:apply,def:def,MAXTAB:MAXTAB,BY:BY}})();
+
 (function(){
 'use strict';
 var $=DI.$,$$=DI.$$,post=DI.post;
@@ -805,3 +832,30 @@ var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
   window.addEventListener('beforeprint',function(){each(function(d){d.open=true})});
 })();
 
+// 自訂選單的設定框（每頁最下面「自訂選單」）：勾「上方」「手機分頁」、↑ ↓ 排順序、還原預設
+(function(){var box=document.getElementById('navcfgbox');if(!box||!NAVCFG)return;
+  function draw(msg){var o=NAVCFG.get();while(box.firstChild)box.removeChild(box.firstChild);
+    var p=document.createElement('p');p.className='muted';p.textContent=msg||('上方＝電腦的上方選單；手機分頁＝手機下方那一列（最多 '+NAVCFG.MAXTAB+' 個）。沒勾的都在「更多」裡。');box.appendChild(p);
+    var ol=document.createElement('ol');ol.className='navlist';
+    o.order.forEach(function(h,i){var n=NAVCFG.BY[h],li=document.createElement('li');
+      var nm=document.createElement('span');nm.className='navname';nm.textContent=n.label;li.appendChild(nm);
+      [['main','上方'],['tabs','手機分頁']].forEach(function(x){var l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';
+        c.checked=o[x[0]].indexOf(h)>=0;c.setAttribute('data-k',x[0]);c.setAttribute('data-h',h);l.appendChild(c);l.appendChild(document.createTextNode(' '+x[1]));li.appendChild(l)});
+      [['up','↑','往前'],['dn','↓','往後']].forEach(function(x){var b=document.createElement('button');b.type='button';b.className='small';b.textContent=x[1];
+        b.setAttribute('aria-label',n.label+' '+x[2]);b.setAttribute('data-mv',x[0]);b.setAttribute('data-i',String(i));
+        if((x[0]==='up'&&i===0)||(x[0]==='dn'&&i===o.order.length-1))b.disabled=true;li.appendChild(b)});
+      ol.appendChild(li)});
+    box.appendChild(ol);
+    var r=document.createElement('button');r.type='button';r.className='small';r.id='navreset';r.textContent='還原預設';box.appendChild(r)}
+  function save(o,msg){NAVCFG.put(o);NAVCFG.apply(o);draw(msg)}
+  box.addEventListener('change',function(e){var c=e.target;if(!c.getAttribute||!c.getAttribute('data-k'))return;var o=NAVCFG.get(),k=c.getAttribute('data-k'),h=c.getAttribute('data-h');
+    var arr=o[k].filter(function(x){return x!==h});if(c.checked)arr.push(h);
+    if(k==='tabs'&&arr.length>NAVCFG.MAXTAB){c.checked=false;draw('手機分頁列最多 '+NAVCFG.MAXTAB+' 個，先取消一個再勾。');return}
+    o[k]=o.order.filter(function(x){return arr.indexOf(x)>=0});save(o)});
+  box.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button');if(!b||!box.contains(b))return;
+    if(b.id==='navreset'){NAVCFG.reset();NAVCFG.apply(NAVCFG.def());draw('已還原預設。');return}
+    var mv=b.getAttribute('data-mv');if(!mv)return;var o=NAVCFG.get(),i=+b.getAttribute('data-i'),j=mv==='up'?i-1:i+1;if(j<0||j>=o.order.length)return;
+    var x=o.order[i];o.order[i]=o.order[j];o.order[j]=x;o.main=o.order.filter(function(h){return o.main.indexOf(h)>=0});o.tabs=o.order.filter(function(h){return o.tabs.indexOf(h)>=0});
+    save(o);var nb=box.querySelector('button[data-mv="'+mv+'"][data-i="'+j+'"]');if(nb&&!nb.disabled)nb.focus()});
+  var d=document.getElementById('navcfg');if(d)d.addEventListener('toggle',function(){if(d.open)draw()});
+})();

@@ -20,7 +20,7 @@ from .db import DB
 from .panel_decode import canonical_maker, decode
 from .schema import Confidence, PanelRecord
 
-LEVEL_ICON = {"ok": "🟢", "warn": "🟡", "bad": "🔴"}
+LEVEL_TEXT = {"ok": "正常", "warn": "注意", "bad": "需處理"}
 LEVEL_RANK = {"ok": 0, "warn": 1, "bad": 2}
 # 不需要逐字原文依據的欄位（識別用或程式計算）
 _NO_EVIDENCE = {"brand", "model", "product_type", "regions", "evidence", "display_marketing_name"}
@@ -36,7 +36,7 @@ FIELD_NAMES = {
 
 
 def _check(name: str, level: str, detail: str, items: list | None = None) -> dict:
-    return {"name": name, "level": level, "icon": LEVEL_ICON[level], "detail": detail, "notes": items or []}
+    return {"name": name, "level": level, "label": LEVEL_TEXT[level], "detail": detail, "notes": items or []}
 
 
 def _runs(db: DB, since: datetime) -> list[dict]:
@@ -388,7 +388,7 @@ def build(db: DB, cfg: dict, now: datetime, records: list[PanelRecord] | None = 
     worst = max([c["level"] for c in ops + quality] or ["ok"], key=LEVEL_RANK.get)
     n_warn = sum(c["level"] != "ok" for c in ops + quality)
     summary = {"ok": "全部正常", "warn": f"{n_warn} 項需要注意", "bad": f"{n_warn} 項異常，其中有需要處理的問題"}[worst]
-    return {"level": worst, "icon": LEVEL_ICON[worst], "summary": summary, "ops": ops, "quality": quality,
+    return {"level": worst, "label": LEVEL_TEXT[worst], "summary": summary, "ops": ops, "quality": quality,
             "audit": audit_sample([r for r in records if r.last_updated >= since.astimezone(timezone.utc)
                                    and r.confidence.rank >= Confidence.C.rank], now, (cfg.get("health") or {}).get("audit_samples", 5)),
             "stats": stats}
