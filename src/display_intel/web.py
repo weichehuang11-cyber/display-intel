@@ -2145,7 +2145,8 @@ def issues_feed(snap: "Snapshot") -> str:
             tops = []
         body = nums + ("。重點：" + "；".join(tops) if tops else "。")
         out += ["<entry>", f"<title>{_xml('週報 ' + d)}</title>", f'<link rel="alternate" href="/issue/{_xml(d)}"/>',
-                f"<id>tag:display-intel,2026:issue-{_xml(i.get('mail_date') or d)}</id>",  # DI-082：id 不跟著改日期變 f"<updated>{_xml(d)}T22:00:00+08:00</updated>",
+                f"<id>tag:display-intel,2026:issue-{_xml(i.get('mail_date') or d)}</id>",  # DI-082：id 不跟著改日期變
+                f"<updated>{_xml(d)}T22:00:00+08:00</updated>",  # DI-104（12-29）：上一行的註解曾把這個欄位吃掉
                 f"<summary>{_xml(body)}</summary>", "</entry>"]
     out.append("</feed>")
     return "\n".join(out) + "\n"

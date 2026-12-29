@@ -889,6 +889,13 @@ def test_issues_feed_is_valid_atom_and_escaped():
     assert entries[0].find("a:title", ns).text == "週報 2026-12-25"
     assert entries[0].find("a:link", ns).get("href") == "/issue/2026-12-25"
     assert "新機 2" in entries[0].find("a:summary", ns).text
+    # DI-104（12-29）：Atom 規定每則都要有 updated；DI-082 改 id 時曾被註解吃掉
+    assert all(e.find("a:updated", ns) is not None for e in entries)
+    assert entries[0].find("a:updated", ns).text == "2026-12-25T22:00:00+08:00"
+    one = web.issues_feed(_snap([], [{"date": "2026-12-13", "mail_date": "2026-12-14", "counts": {}}]))
+    e1 = ET.fromstring(one.encode("utf-8")).find("a:entry", ns)
+    assert e1.find("a:id", ns).text.endswith("issue-2026-12-14")  # 訂閱 id 不跟著改日期變
+    assert e1.find("a:updated", ns).text == "2026-12-13T22:00:00+08:00"
     assert web._xml('<a href="x">&\x01') == "&lt;a href=&quot;x&quot;&gt;&amp;"
     assert ET.fromstring(web.issues_feed(_snap([], [])).encode("utf-8")).findall("a:entry", ns) == []
 
