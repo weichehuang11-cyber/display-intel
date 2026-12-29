@@ -7,6 +7,12 @@
 _FORMULA_LEAD = ("=", "+", "-", "@", "\t", "\r")
 
 
+def safe_href(url) -> str:
+    """DI-100（12-29）：信和 Excel 裡的「出處」連結只收 http、https；file://、\\\\主機\\分享、javascript: 一律不做成連結。"""
+    u = str(url or "").strip()
+    return u if u.lower().startswith(("https://", "http://")) and "\\" not in u[:12] else ""
+
+
 def excel_safe(value):
     if isinstance(value, str) and value.startswith(_FORMULA_LEAD):
         return "'" + value

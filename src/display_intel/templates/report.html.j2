@@ -1,5 +1,5 @@
 {#- 郵件用 HTML：只用 inline style 與 table，Gmail／Outlook／手機都能正常顯示 -#}
-{%- macro src(r) -%}{% if r.source_url %}<a href="{{ r.source_url }}" style="color:#1f5fa8;text-decoration:none;">{{ r.source_name or "來源" }} ›</a>{% endif %}{%- endmacro -%}
+{%- macro src(r) -%}{% if r.source_url %}<a href="{{ r.source_url|href }}" style="color:#1f5fa8;text-decoration:none;">{{ r.source_name or "來源" }} ›</a>{% endif %}{%- endmacro -%}
 {%- macro badge(code, label) -%}
 {%- set colors = {"A": "#1e7d4f", "B": "#2f6fb0", "C": "#6b6b6b", "D": "#b4580a", "E": "#999999"} -%}
 <span style="display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;line-height:18px;color:#fff;background:{{ colors.get(code, '#6b6b6b') }};">{{ label }}</span>
@@ -30,7 +30,7 @@
     {% if o.extras %}<div style="font-size:13px;line-height:1.6;color:#555;">{{ o.extras }}</div>{% endif %}
     {% if o.price %}<div style="font-size:13px;line-height:1.6;color:#555;">💲 {{ o.price }}</div>{% endif %}
     {% if o.derived %}<div style="font-size:12px;line-height:1.6;color:#888;">{{ o.derived }}</div>{% endif %}
-    {% if o.provenance|length > 1 %}<div style="font-size:11.5px;line-height:1.6;color:#888;margin-top:2px;">出處｜{% for p in o.provenance %}{% if p.url %}<a href="{{ p.url }}" style="color:#1f5fa8;text-decoration:none;">{{ p.label }}</a>{% else %}{{ p.label }}{% endif %}：{{ p.fields }}{% if not loop.last %}；{% endif %}{% endfor %}</div>{% endif %}
+    {% if o.provenance|length > 1 %}<div style="font-size:11.5px;line-height:1.6;color:#888;margin-top:2px;">出處｜{% for p in o.provenance %}{% if p.url %}<a href="{{ p.url|href }}" style="color:#1f5fa8;text-decoration:none;">{{ p.label }}</a>{% else %}{{ p.label }}{% endif %}：{{ p.fields }}{% if not loop.last %}；{% endif %}{% endfor %}</div>{% endif %}
     {% if o.platform %}<div style="font-size:12px;line-height:1.6;color:#999;">平台：{{ o.platform }}</div>{% endif %}
     {% if show_changes and o.changes %}<div style="font-size:13px;line-height:1.6;color:#1e7d4f;margin-top:4px;">更新：{{ o.changes }}</div>{% endif %}
   </div>
@@ -46,7 +46,7 @@
 {%- macro cmp_name(r, n) -%}
 <tr style="background:#eef2f7;border-top:2px solid #cfd6df;">
   <td colspan="{{ n }}" style="padding:7px 8px 5px;font-size:13px;line-height:1.4;text-align:left;">
-    <b>{% if r.source_url %}<a href="{{ r.source_url }}" style="color:#1a1a1a;text-decoration:none;">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}</b>
+    <b>{% if r.source_url %}<a href="{{ r.source_url|href }}" style="color:#1a1a1a;text-decoration:none;">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}</b>
     <span style="font-size:11px;white-space:nowrap;color:{% if r.score_pct >= 70 %}#1e7d4f{% elif r.score_pct >= 40 %}#8a6100{% else %}#b42318{% endif %};">　規格 {{ r.score }}</span>
     {% if r.updated %}<span style="font-size:11px;color:#1e7d4f;white-space:nowrap;">　● {{ period_label }}有更新</span>{% endif %}
     {% for tg in r.tags or [] %}<span style="font-size:11px;color:#a16207;white-space:nowrap;">　★ {{ tg }}</span>{% endfor %}
@@ -322,7 +322,7 @@
   <table role="presentation" cellpadding="6" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #e3e6ea;">
     <tr style="background:#fdf3e7;text-align:left;"><th>傳聞</th><th>首次出現</th><th>已過</th></tr>
     {% for t in rumor_tracker %}
-    <tr style="border-top:1px solid #e3e6ea;"><td>{% if t.source_url %}<a href="{{ t.source_url }}" style="color:#1f5fa8;text-decoration:none;">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}<div style="font-size:11px;color:#999;">{{ t.detail }}</div></td><td>{{ t.first_seen }}</td><td>{{ t.days }} 天</td></tr>
+    <tr style="border-top:1px solid #e3e6ea;"><td>{% if t.source_url %}<a href="{{ t.source_url|href }}" style="color:#1f5fa8;text-decoration:none;">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}<div style="font-size:11px;color:#999;">{{ t.detail }}</div></td><td>{{ t.first_seen }}</td><td>{{ t.days }} 天</td></tr>
     {% endfor %}
   </table>
   {% endif %}
@@ -341,7 +341,7 @@
   <p style="font-size:14px;margin:8px 0 4px;"><b>{{ group.label }}</b>（{{ period_label }}無新消息）</p>
   {% if group.entries %}
   <ul style="font-size:13px;line-height:1.6;padding-left:20px;margin-top:0;">
-    {% for it in group.entries %}<li>{{ it.title }} <span style="color:#777;">最後出現 {{ it.date }}</span>{% if it.source_url %} <a href="{{ it.source_url }}" style="color:#1f5fa8;text-decoration:none;">來源</a>{% endif %}</li>{% endfor %}
+    {% for it in group.entries %}<li>{{ it.title }} <span style="color:#777;">最後出現 {{ it.date }}</span>{% if it.source_url %} <a href="{{ it.source_url|href }}" style="color:#1f5fa8;text-decoration:none;">來源</a>{% endif %}</li>{% endfor %}
   </ul>
   {% else %}<p style="font-size:13px;color:#777;margin-top:0;">近期也沒有相關紀錄。</p>{% endif %}
   {% endfor %}
@@ -372,7 +372,7 @@
   <div style="border-left:3px solid #cbd5e1;padding:4px 10px;margin:0 0 8px;font-size:13px;line-height:1.6;">
     <b>{{ a.model }}</b> <span style="color:#888;font-size:12px;">{{ a.confidence }}</span>
     {% for ln in a.lines %}<div>{{ ln.field }}＝<b>{{ ln.value }}</b>　<span style="color:#777;">原文：「{{ ln.quote }}」</span></div>{% endfor %}
-    <a href="{{ a.source_url }}" style="color:#1f5fa8;text-decoration:none;font-size:12px;">{{ a.source_name or "來源" }} ›</a>
+    <a href="{{ a.source_url|href }}" style="color:#1f5fa8;text-decoration:none;font-size:12px;">{{ a.source_name or "來源" }} ›</a>
   </div>
   {% endfor %}
   </div>

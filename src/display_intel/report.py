@@ -17,7 +17,7 @@ from openpyxl.utils import get_column_letter
 
 from . import analytics, derive, health, ihv
 from .db import DB
-from .xlsx_safe import excel_safe
+from .xlsx_safe import excel_safe, safe_href
 from .panel_decode import canonical_maker
 from .schema import Confidence, PanelRecord, PanelSpec
 
@@ -575,6 +575,7 @@ def highlights(ctx: dict, llm=None) -> list[str]:
 
 def render_html(ctx: dict) -> str:
     env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=select_autoescape(["html", "j2"]))
+    env.filters["href"] = safe_href  # DI-100：出處連結只收 http、https
     return env.get_template("report.html.j2").render(**ctx)
 
 
@@ -1212,7 +1213,7 @@ def write_compare_sheet(ws, ctx: dict):
                         c.font = Font(color="B4580A", bold=c.font.bold)
             if r["label"]:
                 ws.cell(row=rr, column=1).font = Font(bold=True)
-            url = r.get("source_url")
+            url = safe_href(r.get("source_url"))  # DI-100
             if url:
                 c = ws.cell(row=rr, column=n)
                 c.hyperlink, c.font = url, Font(color="0563C1", underline="single")
