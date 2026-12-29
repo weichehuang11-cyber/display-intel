@@ -806,9 +806,9 @@ class Snapshot:
     commit: str
     data_at: str
     last_run: dict
+    issue_alias: dict = field(default_factory=dict)  # DI-082：舊網址（當時信件主旨的日期）→ 現在的期別日期
     overlay: dict = field(default_factory=dict)
     market: list = field(default_factory=list)
-    issue_alias: dict = field(default_factory=dict)  # DI-082：舊網址（當時信件主旨的日期）→ 現在的期別日期
 
 
 def pending_items(state: State, repo_corrections: Path) -> tuple[list[dict], set[str]]:
