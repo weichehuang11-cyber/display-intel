@@ -30,6 +30,8 @@ jobs:
     timeout-minutes: 170
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main   # DI-085：排隊或重跑的工作也從最新的 main 開始（不用觸發當下的舊版本）
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -54,16 +56,4 @@ jobs:
       - name: 儲存資料庫
         if: always()
         run: |
-          git config user.name "display-intel-bot"
-          git config user.email "display-intel-bot@users.noreply.github.com"
-          git add data/intel.sqlite corrections 2>/dev/null || exit 0
-          git diff --cached --quiet && exit 0
-          git commit -m "data: 蒐集 $(TZ=Asia/Taipei date +%F)"
-          # DI-078：推不上去就重新拉、重試 3 次；還是不行就讓這一步紅燈並說明（不再用 || true 吞掉 rebase 失敗）
-          for i in 1 2 3; do
-            if git pull --rebase -X theirs && git push; then exit 0; fi
-            git rebase --abort 2>/dev/null || true
-            sleep $((i * 15))
-          done
-          echo "::error::資料庫推不回 GitHub（試了 3 次）。這次蒐集到的資料沒有存回 repo，下次蒐集會再抓一次。請把這個工作的紀錄給 Claude 看。"
-          exit 1
+          sh .github/scripts/save-db.sh "data: 蒐集 $(TZ=Asia/Taipei date +%F)" "資料庫推不回 GitHub（試了 3 次）。這次蒐集到的資料沒有存回 repo，下次蒐集會再抓一次。請把這個工作的紀錄給 Claude 看。"

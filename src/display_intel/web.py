@@ -808,6 +808,7 @@ class Snapshot:
     last_run: dict
     overlay: dict = field(default_factory=dict)
     market: list = field(default_factory=list)
+    issue_alias: dict = field(default_factory=dict)  # DI-082：舊網址（當時信件主旨的日期）→ 現在的期別日期
 
 
 def pending_items(state: State, repo_corrections: Path) -> tuple[list[dict], set[str]]:
@@ -881,12 +882,15 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
                                                       if isinstance(v, (list, tuple)) and len(v) == 2},
                 "src": e["source_name"] or "", "url": archive.safe_url(e["source_url"])})
         by_date = archive.reported_events(db)
+        maild = archive.mail_dates(db)  # DI-082：當時信件主旨上的日期（和網頁期別不同的才有）
+        issue_alias = {m: d for d, m in maild.items() if d in by_date and m not in by_date}
         dates = sorted(by_date, reverse=True)
         issue_by_date, issues, search = {}, [], []
         for d in dates:
             iss = archive.build_issue(db, by_date[d])
+            iss["mail_date"] = maild.get(d, "")
             issue_by_date[d] = iss
-            issues.append({"date": d, "counts": iss["counts"]})
+            issues.append({"date": d, "counts": iss["counts"], "mail_date": maild.get(d, "")})
             for kind, cards in iss["sections"].items():
                 for c in cards:
                     search.append({"d": d, "k": archive.KIND_LABEL.get(kind, kind), "n": f"{c['brand']} {c['model']}".strip(),
@@ -912,7 +916,7 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
     code, data_at = _git(settings.repo_dir, "log", "-1", "--format=%cI", "--", "data/intel.sqlite", timeout=20) \
         if (settings.repo_dir / ".git").exists() else (1, "")
     return Snapshot(built=now, records=by_key, rows=rows, base_updated=base, events=events, issues=issues,
-                    issue_by_date=issue_by_date, issue_search=search, analysis=an, signals=sig, market=market,
+                    issue_by_date=issue_by_date, issue_alias=issue_alias, issue_search=search, analysis=an, signals=sig, market=market,
                     commit=git_head(settings.repo_dir) if (settings.repo_dir / ".git").exists() else "",
                     data_at=tw(data_at) if code == 0 else "", last_run=last_run,
                     overlay={"changed": stats.get("changed", 0), "pending": len(extra), "errors": stats.get("errors", []),
@@ -2141,7 +2145,7 @@ def issues_feed(snap: "Snapshot") -> str:
             tops = []
         body = nums + ("。重點：" + "；".join(tops) if tops else "。")
         out += ["<entry>", f"<title>{_xml('週報 ' + d)}</title>", f'<link rel="alternate" href="/issue/{_xml(d)}"/>',
-                f"<id>tag:display-intel,2026:issue-{_xml(d)}</id>", f"<updated>{_xml(d)}T22:00:00+08:00</updated>",
+                f"<id>tag:display-intel,2026:issue-{_xml(i.get('mail_date') or d)}</id>",  # DI-082：id 不跟著改日期變 f"<updated>{_xml(d)}T22:00:00+08:00</updated>",
                 f"<summary>{_xml(body)}</summary>", "</entry>"]
     out.append("</feed>")
     return "\n".join(out) + "\n"
@@ -2745,7 +2749,8 @@ def unseen(snap: Snapshot, seen: dict, watches: dict | None = None, prefs: dict 
         elif g.get("thr") and isinstance(g.get("v"), (int, float)) and isinstance(s.get("v"), (int, float)) \
                 and abs(g["v"] - s["v"]) >= g["thr"]:
             sigs.append(g | {"again": True})
-    issues = [i for i in snap.issues if ("issue:" + i["date"]) not in items and i["date"] >= baseline[:10]]
+    issues = [i for i in snap.issues if ("issue:" + i["date"]) not in items and i["date"] >= baseline[:10]
+              and not (i.get("mail_date") and ("issue:" + i["mail_date"]) in items)]  # DI-082：舊日期標過已看也算
     key = lambda r: (r["lu"], r["b"].lower(), r["m"].lower())
     watched = [w for w in watch_items(snap, watches or {}, prefs) if w["changes"]]
     return {"new": sorted(recs_new, key=key, reverse=True), "updated": sorted(recs_upd, key=key, reverse=True),
@@ -3581,11 +3586,15 @@ def make_handler(app: App):
             if m:
                 d = m.group(1)
                 iss = snap.issue_by_date.get(d)
+                if not iss and d in (getattr(snap, "issue_alias", None) or {}):  # DI-082：舊網址轉到現在的期別
+                    return self._send(301, b"", extra={"Location": "/issue/" + snap.issue_alias[d]})
                 if not iss:
                     return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一期。"))
                 dates = [i["date"] for i in snap.issues]
                 i = dates.index(d)
                 keys = {"issue:" + d: None}
+                if iss.get("mail_date"):
+                    keys["issue:" + iss["mail_date"]] = None
                 for cards in iss["sections"].values():
                     keys.update({"rec:" + c["key"]: None for c in cards if c.get("key")})
                 app.state.mark_seen(keys)
