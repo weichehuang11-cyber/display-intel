@@ -658,7 +658,7 @@ if(pb&&DIPREFS){var lo=DIPREFS.localOnly(),srvp=DIPREFS.server();
 
 // ---------- 列印／存成 PDF（32）：用瀏覽器自己的列印，app.css 的 @media print 只留內容；列印前把名詞解釋全部展開
 (function(){var opened=[];
-  window.addEventListener('beforeprint',function(){opened=[];Array.prototype.forEach.call(document.querySelectorAll('details.term:not([open])'),function(d){d.setAttribute('open','');opened.push(d)})});
+  window.addEventListener('beforeprint',function(){opened=[];Array.prototype.forEach.call(document.querySelectorAll('details.term:not([open]),details.termsbox:not([open])'),function(d){d.setAttribute('open','');opened.push(d)})});
   window.addEventListener('afterprint',function(){opened.forEach(function(d){d.removeAttribute('open')});opened=[]});
   Array.prototype.forEach.call(document.querySelectorAll('button.printbtn'),function(b){b.addEventListener('click',function(){window.print()})});
 })();

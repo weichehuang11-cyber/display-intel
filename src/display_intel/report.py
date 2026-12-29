@@ -787,14 +787,34 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
         write_profile_sheet(wb.create_sheet("綜合比較"), ctx)
     ws6 = wb.create_sheet("平台適配")
     names = [i["name"] for i in ihv.evaluate(PanelSpec())]
-    sheet(ws6, ["品牌", "機型", "螢幕", "處理器", "處理器平台", "顯示卡", "獨顯廠商", "顯示切換"] + names + ["說明"],
-          [[rec.spec.brand, rec.spec.model, f"{_fmt(rec.spec.size_inch)} {rec.spec.panel_tech or ''} {_fmt(rec.spec.refresh_hz)}Hz".strip(),
-            rec.spec.cpu_platform or "", ihv.cpu_vendor(rec.spec) or "", rec.spec.gpu or "", ihv.gpu_vendor(rec.spec) or "",
-            rec.spec.gpu_switching or ""]
-           + [i["status"] for i in ihv.evaluate(rec.spec)]
-           + ["；".join(f"{i['name']}：{i['note']}" for i in ihv.evaluate(rec.spec) if i["note"])]
-           for rec in db.all_panels() if rec.confidence.rank >= Confidence.C.rank])
-    ws6.auto_filter.ref = ws6.dimensions
+    # DI-109（12-29）：刷新率空白不接「Hz」；本期新機、關注機型排前面，五欄全是「?」的排最後；全部機型照樣都在
+    new_keys = {c["record"]["key"] for c in ctx.get("new_panels_flat", ctx.get("new_panels", [])) if c.get("record")}
+    from .enrich import watch_items, watch_matches
+    w_items = watch_items(ctx.get("_cfg") or {}) if ctx.get("watch") else []
+    rows6 = []
+    for rec in db.all_panels():
+        if rec.confidence.rank < Confidence.C.rank:
+            continue
+        ev = ihv.evaluate(rec.spec)
+        scope = "本期新機" if rec.key in new_keys else ("關注" if any(watch_matches(x, rec.spec) for x in w_items) else "其他")
+        screen = " ".join(x for x in [_fmt(rec.spec.size_inch), rec.spec.panel_tech or "",
+                                      f"{_fmt(rec.spec.refresh_hz)}Hz" if rec.spec.refresh_hz else ""] if x)
+        unknown = all(i["status"] in ("?", "—") for i in ev)
+        rows6.append(((0 if scope == "本期新機" else 1 if scope == "關注" else 2) + (3 if unknown else 0),
+                      [scope, rec.spec.brand, rec.spec.model, screen,
+                       rec.spec.cpu_platform or "", ihv.cpu_vendor(rec.spec) or "", rec.spec.gpu or "", ihv.gpu_vendor(rec.spec) or "",
+                       rec.spec.gpu_switching or ""] + [i["status"] for i in ev]
+                      + ["；".join(f"{i['name']}：{i['note']}" for i in ev if i["note"])]))
+    rows6.sort(key=lambda x: x[0])
+    sheet(ws6, ["範圍", "品牌", "機型", "螢幕", "處理器", "處理器平台", "顯示卡", "獨顯廠商", "顯示切換"] + names + ["說明"],
+          [r for _, r in rows6])
+    ws6.insert_rows(1)
+    ws6.cell(row=1, column=1, value="符號：✓＝文章有寫支援；✗＝寫了但對不上（例如 G-SYNC 卻不是 NVIDIA 獨顯）；?＝文章沒寫；—＝不適用（例如只有內顯）。"
+                                    "排序：本期新機、關注機型在前，五項全是 ? 或 — 的排最後；全部機型都在這頁。")
+    ws6.cell(row=1, column=1).font = Font(italic=True, color="555555")
+    ws6.merge_cells(start_row=1, start_column=1, end_row=1, end_column=min(12, ws6.max_column))
+    ws6.freeze_panes = "B3"
+    ws6.auto_filter.ref = f"A2:{get_column_letter(ws6.max_column)}{ws6.max_row}"
     if ctx.get("mentions"):
         ws5 = wb.create_sheet("技術提及率")
         sheet(ws5, ["技術", "說明", f"{ctx.get('period_label', '本期')}款數", f"{ctx.get('period_label', '本期')}提及率", "前 30 天提及率"],

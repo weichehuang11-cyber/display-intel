@@ -234,3 +234,60 @@ def test_di116_settings_js_runs():
     out = subprocess.run(["node", str(ROOT / "tests/js/fake_dom_run.js"), str(APP_JS), "toast", "navall", "navcfgbox", "prefsbox"],
                          capture_output=True, text=True, timeout=60).stdout
     assert out.startswith("OK"), out
+
+
+# ---------- DI-109：Excel 平台適配 ----------
+
+def test_di109_platform_sheet(tmp_path):
+    import openpyxl
+    from display_intel import report
+    db = DB(tmp_path / "x.sqlite")
+    items = []
+    for i, (hz, gpu, vrr) in enumerate([(None, None, None), (165, "NVIDIA GeForce RTX 5070", ["G-SYNC"])]):
+        a = _art(f"https://fake.example/p{i}", f"Fakebrand Gamer{i} laptop", f"Fakebrand Gamer{i} 16-inch OLED {hz or ''}Hz.")
+        sp = PanelSpec(brand="Fakebrand", model=f"Gamer{i}", size_inch=16, panel_tech="OLED", refresh_hz=hz, gpu=gpu, vrr_tech=vrr,
+                       evidence={"refresh_hz": f"{hz}Hz"} if hz else {})
+        items.append((a, Extraction(relevant=True, panels=[sp]), []))
+    verify.ingest(db, items)
+    db.mark_reported([e["id"] for e in db.unreported_events()])
+    _, _, xlsx, _ = report.build_report(db, {"schedule": {"timezone": "Asia/Taipei"}, "report": {"output_dir": str(tmp_path)}})
+    ws = openpyxl.load_workbook(xlsx)["平台適配"]
+    assert "✓＝" in ws["A1"].value and "?＝文章沒寫" in ws["A1"].value and "—＝不適用" in ws["A1"].value
+    hdr = [c.value for c in ws[2]]
+    assert hdr[:4] == ["範圍", "品牌", "機型", "螢幕"] and ws.auto_filter.ref.startswith("A2:")
+    rows = list(ws.iter_rows(min_row=3, values_only=True))
+    assert len(rows) == 2
+    screens = [r[3] for r in rows]
+    assert "16 OLED" in screens and not any(str(x).endswith(" Hz") or str(x) == "Hz" or str(x).endswith("OLED Hz") for x in screens)
+    assert rows[0][2] == "Gamer1"  # 有判斷結果的排前面，五項全 ? 的排後面
+
+
+# ---------- DI-111：名詞解釋只有一份；DI-117：平台縮寫在信裡列得出來 ----------
+
+def test_di111_one_glossary_nothing_lost():
+    from display_intel import analytics
+    assert web.GLOSSARY is analytics.TERMS and analytics.GLOSSARY == dict(analytics.TERMS)
+    names = [t for t, _ in analytics.TERMS]
+    old_web = ["OLED", "Tandem OLED（雙層 OLED）", "Mini LED", "LCD 與 IPS", "LTPO", "IGZO（氧化物背板）", "刷新率（Hz）",
+               "VRR（可變刷新率）", "亮度（nits）", "色域（sRGB、DCI-P3、Adobe RGB）", "色準 ΔE", "對比", "PWM 調光",
+               "PPI（像素密度）", "面板料號", "EDID", "可信度 A～E", "傳聞證實"]
+    old_mail_only = ["DC 調光", "LRR", "DPST", "OPST", "PSR／Panel Replay", "MUX／Advanced Optimus", "Intel Evo", "Copilot+ PC", "G8.6 世代線"]
+    assert all(n in names for n in old_web + old_mail_only) and len(set(names)) == len(names)
+    text = " ".join(d for _, d in analytics.TERMS)
+    assert "一般人" not in text and "足夠" not in text  # 不寫消費者口吻
+    assert all(n in analytics.GLOSSARY for n in analytics.TERM_NEEDLES)
+
+
+def test_di117_platform_terms_found_in_mail_text():
+    from display_intel import analytics
+    got = [t for t, _ in analytics.glossary_for("支援 Intel LRR、DPST 與 PSR，OLED 400 nits")]
+    assert "LRR" in got and "DPST" in got and "PSR／Panel Replay" in got and "OLED" in got and "亮度（nits）" in got
+    assert got == [t for t, _ in analytics.TERMS if t in got]  # 順序照名詞表
+
+
+def test_di111_model_terms_folded(site):
+    app, base, c, _ = site
+    import urllib.parse
+    key = next(iter(app.snap.records))
+    _, _, page = _req(base, "/model?k=" + urllib.parse.quote(key, safe=""), c)
+    assert '<details class="termsbox"><summary><h2 id="terms">這頁用到的名詞' in page and "點一下看解釋" not in page

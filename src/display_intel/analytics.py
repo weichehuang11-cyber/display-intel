@@ -329,43 +329,53 @@ def rumor_tracker(records: list[PanelRecord], now: datetime, days: int = 90) -> 
     return sorted(out, key=lambda x: x["first_seen"], reverse=True)
 
 
-GLOSSARY = {
-    "OLED": "有機發光二極體，每個像素自己發光，黑色更純、對比更高。",
-    "Tandem OLED": "兩層發光層疊在一起，亮度更高、壽命更長、較省電。",
-    "Mini LED": "用上千顆小型 LED 做背光的 LCD，可分區控光，亮度高。",
-    "IPS": "LCD 的一種，可視角度廣、色彩穩定，筆電最常見。",
-    "nits": "亮度單位。一般室內約 300–400 nits 足夠，戶外或 HDR 需要更高。",
-    "DCI-P3": "電影業使用的色域標準，比 sRGB 更廣，覆蓋率越高顏色越鮮豔。",
-    "sRGB": "網頁與一般內容的標準色域。",
-    "ΔE（Delta E）": "色彩誤差，數字越小越準，小於 2 一般人難以分辨。",
-    "PWM 調光": "用快速開關調整亮度，頻率太低可能讓敏感的人眼睛疲勞。",
-    "DC 調光": "直接調整電流來控制亮度，不會閃爍。",
-    "VRR": "可變刷新率，畫面更新與顯示卡同步，減少撕裂；G-SYNC、FreeSync 都屬於此類。",
-    "LTPO": "可在 1Hz 到 120Hz 間切換的背板技術，靜態畫面時省電。",
-    "PPI": "每英吋像素數，越高越細緻。由解析度和尺寸計算。",
-    "LRR": "Intel Low Refresh Rate，畫面靜止或變化少時降低刷新率以省電；不同版本的切換範圍與平順度不同。",
-    "DPST": "Intel Display Power Saving Technology，依畫面內容調降背光並補償對比，以降低 LCD 耗電。",
-    "OPST": "Intel OLED Power Saving Technology，針對 OLED 面板的節能技術。",
-    "PSR／Panel Replay": "面板自刷新：畫面不變時由面板自行維持影像，讓顯示輸出暫停以省電。",
-    "MUX／Advanced Optimus": "讓獨立顯示卡直接輸出到螢幕，遊戲延遲較低、效能較好；一般 Optimus 則經過內顯轉送。",
-    "Intel Evo": "Intel 筆電認證，對螢幕、續航、喚醒速度等有最低要求。",
-    "Copilot+ PC": "Microsoft 的 AI PC 認證，需要具備一定效能的 NPU。",
-    "G8.6 世代線": "第 8.6 代面板產線，玻璃基板較大，可更有效率地切割筆電尺寸 OLED。",
+# DI-111（12-29）：名詞解釋只有這一份（信、Excel、網頁「怎麼用」、機型頁都用它；以前信和網頁各一份、寫法不同）。
+# 名稱沿用網頁版；信那份獨有的平台縮寫（LRR、DPST、OPST、PSR、MUX、Evo、Copilot+）、DC 調光、G8.6 也併進來，一條不少。
+TERMS = [
+    ("OLED", "自發光：每個像素自己亮、不需要背光；黑色可以整個關掉，所以對比很高。同一畫面長時間顯示有烙印（殘影）風險。"),
+    ("Tandem OLED（雙層 OLED）", "兩層發光層串疊。同樣亮度下每層電流較小，壽命與峰值亮度較好、也較省電；代價是成本較高。"),
+    ("Mini LED", "仍是 LCD，背光改成大量小 LED、分區控制明暗（區域調光），亮度與對比比一般 LCD 好；亮的東西旁邊可能有光暈。"),
+    ("LCD 與 IPS", "LCD 靠背光加液晶控制亮暗；IPS 是液晶排列方式之一，斜看色偏小，筆電最常見。"),
+    ("LTPO", "低溫多晶氧化物背板（驅動像素的電晶體），刷新率可以降到很低（例如 1Hz），畫面不動時省電。"),
+    ("IGZO（氧化物背板）", "用銦鎵鋅氧化物做的電晶體背板，漏電小，適合高解析度與低刷新率省電。"),
+    ("刷新率（Hz）", "畫面每秒更新幾次。120Hz 以上捲動、遊戲較順；高刷新率面板通常也較耗電。"),
+    ("VRR（可變刷新率）", "螢幕跟著顯示卡送出的張數調整刷新率，減少撕裂和卡頓；G-SYNC、FreeSync、Adaptive-Sync 都屬於這類。"),
+    ("亮度（nits）", "nits＝cd/m²。SDR 亮度是一般畫面的亮度；HDR 峰值多半是小面積、短時間的最高亮度，兩個數字不能直接比。"),
+    ("色域（sRGB、DCI-P3、Adobe RGB）", "能顯示的顏色範圍，數字是相對該標準的百分比；有的寫覆蓋率、有的寫面積比，不一定能直接比。"
+     "sRGB 是網頁與一般內容的標準，DCI-P3 是電影業標準、比 sRGB 廣。"),
+    ("色準 ΔE", "顯示的顏色和標準顏色差多少，越小越準，常以 ΔE<2 當肉眼難辨的門檻。各家量的色塊和軟體不同，不同來源只能參考。"),
+    ("對比", "最亮和最暗的比值。OLED 黑色幾乎不亮，常寫 1,000,000:1，多半是行銷數字。"),
+    ("PWM 調光", "用快速開關調暗螢幕。頻率越低，對閃爍敏感的人越容易不舒服；頻率越高越好。"),
+    ("DC 調光", "直接調整電流控制亮度，不會閃爍。"),
+    ("PPI（像素密度）", "每英吋幾個像素，由解析度和尺寸計算；解析度一樣時，螢幕越小 PPI 越高。"),
+    ("面板料號", "面板廠給每一種面板的型號，查得到原廠規格；同一款筆電可能用不同廠的面板。"),
+    ("EDID", "螢幕回報給電腦的識別資料，裡面有廠商代碼（例如 BOE、SDC）和產品代碼，可以用來判斷面板廠。"),
+    ("LRR", "Intel Low Refresh Rate：畫面靜止或變化少時降低刷新率省電；不同版本的切換範圍與平順度不同。"),
+    ("DPST", "Intel Display Power Saving Technology：依畫面內容調降背光並補償對比，降低 LCD 耗電。"),
+    ("OPST", "Intel OLED Power Saving Technology：針對 OLED 面板的節能技術。"),
+    ("PSR／Panel Replay", "面板自刷新：畫面不變時由面板自己維持影像，讓顯示輸出暫停以省電。"),
+    ("MUX／Advanced Optimus", "獨顯直連：讓獨立顯示卡直接輸出到螢幕，遊戲延遲較低；一般 Optimus 經過內顯轉送。"),
+    ("Intel Evo", "Intel 筆電認證，對螢幕、續航、喚醒速度等有最低要求。"),
+    ("Copilot+ PC", "Microsoft 的 AI PC 認證，需要一定效能的 NPU。"),
+    ("G8.6 世代線", "第 8.6 代面板產線，玻璃基板較大，切割筆電尺寸 OLED 比較有效率。"),
+    ("可信度 A～E", "本站的標示：A 官方、B 實測（評測、拆機）、C 媒體報導、D 傳聞、E 待確認（不列進週報）。"),
+    ("傳聞證實", "本站的分類：之前只有傳聞的機型，後來有官方或可信來源證實。"),
+]
+GLOSSARY = dict(TERMS)
+# 信尾／Excel：報告裡出現哪些字才列哪個名詞（小寫比對）。DI-117：LRR、DPST、OPST、PSR 以前誤把整段說明當比對字，永遠列不出來
+TERM_NEEDLES = {
+    "OLED": ["oled"], "Tandem OLED（雙層 OLED）": ["tandem"], "Mini LED": ["mini led"], "LCD 與 IPS": ["ips"],
+    "LTPO": ["ltpo"], "IGZO（氧化物背板）": ["igzo"], "VRR（可變刷新率）": ["sync", "vrr"], "亮度（nits）": ["nits"],
+    "色域（sRGB、DCI-P3、Adobe RGB）": ["dci-p3", "srgb"], "色準 ΔE": ["δe"], "PWM 調光": ["pwm"], "DC 調光": ["dc 調光"],
+    "PPI（像素密度）": ["ppi"], "LRR": ["lrr"], "DPST": ["dpst"], "OPST": ["opst"], "PSR／Panel Replay": ["psr", "panel replay"],
+    "MUX／Advanced Optimus": ["獨顯直連", "mux"], "Intel Evo": ["evo"], "Copilot+ PC": ["copilot+"], "G8.6 世代線": ["8.6"],
 }
 
 
 def glossary_for(text: str) -> list[tuple[str, str]]:
-    """只列出報告中實際出現的名詞。"""
+    """只列出報告中實際出現的名詞（順序照 TERMS）。"""
     t = text.lower()
-    keys = {"OLED": "oled", "Tandem OLED": "tandem", "Mini LED": "mini led", "IPS": "ips", "nits": "nits",
-            "DCI-P3": "dci-p3", "sRGB": "srgb", "ΔE（Delta E）": "δe", "PWM 調光": "pwm", "DC 調光": "dc 調光",
-            "VRR": "sync", "LTPO": "ltpo", "PPI": "ppi", "G8.6 世代線": "8.6",
-            "LRR": "Intel Low Refresh Rate，畫面靜止或變化少時降低刷新率以省電；不同版本的切換範圍與平順度不同。",
-    "DPST": "Intel Display Power Saving Technology，依畫面內容調降背光並補償對比，以降低 LCD 耗電。",
-    "OPST": "Intel OLED Power Saving Technology，針對 OLED 面板的節能技術。",
-    "PSR／Panel Replay": "面板自刷新：畫面不變時由面板自行維持影像，讓顯示輸出暫停以省電。",
-    "MUX／Advanced Optimus": "獨顯直連", "Intel Evo": "evo", "Copilot+ PC": "copilot+"}
-    return [(k, GLOSSARY[k]) for k, needle in keys.items() if needle in t]
+    return [(k, GLOSSARY[k]) for k, _ in TERMS if any(n in t for n in TERM_NEEDLES.get(k, []))]
 
 
 # ---------- 季度趨勢 ----------
