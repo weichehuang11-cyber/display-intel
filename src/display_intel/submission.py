@@ -17,16 +17,16 @@ import copy
 import csv
 import io
 import json
-import os
 import re
 import secrets
-import shutil
 import threading
 import unicodedata
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .config import ROOT
+from .jsonstore import now_iso, write_with_backups
+from .xlsx_safe import excel_safe
 
 SCHEMA_PATH = ROOT / "config" / "submission_schema.json"
 KEEP_BACKUPS = 20
@@ -36,17 +36,12 @@ MAX_IMPORT = 1000
 EVAL = "ground_truth_eval"
 PRED_FIELDS = ("prediction_snapshot_at", "predicted_mp_quarter", "predicted_tech_judgment",
                "prediction_basis", "prediction_confidence")
-FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _QUARTER = re.compile(r"^(\d{4})\s*Q([1-4])$", re.I)
 
 
 def load_schema(path: Path | None = None) -> dict:
     return json.loads(Path(path or SCHEMA_PATH).read_text(encoding="utf-8"))
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
 # ---------------------------------------------------------------- 欄位清單（全部從 schema 來）
@@ -300,20 +295,7 @@ class Store:
         return next((r for r in self.records() if r["record_id"] == rid), None)
 
     def _write(self, recs: list[dict]):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.exists():
-            self.backups.mkdir(exist_ok=True)
-            os.chmod(self.backups, 0o700)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
-            dst = self.backups / f"submissions-{stamp}.json"
-            shutil.copyfile(self.path, dst)
-            os.chmod(dst, 0o600)
-            for old in sorted(self.backups.glob("submissions-*.json"))[:-KEEP_BACKUPS]:
-                old.unlink()
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps({"version": 1, "records": recs}, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.path)
+        write_with_backups(self.path, self.backups, "submissions", {"version": 1, "records": recs}, KEEP_BACKUPS)
 
     def _new_id(self, recs) -> str:
         have = {r["record_id"] for r in recs}
@@ -497,8 +479,7 @@ def _cell(v) -> str:
         return ""
     if isinstance(v, list):
         v = "、".join(map(str, v))
-    s = str(v)
-    return "'" + s if s.startswith(FORMULA_START) else s
+    return excel_safe(str(v))
 
 
 def export_rows(recs: list[dict], schema: dict, reviewer: bool = False) -> tuple[list[str], list[list[str]]]:

@@ -2,20 +2,20 @@
 
 隱私（Grok 目標單 12-25 第 6、10 節）：卡片只存在 NAS 的 web-state（innovations.json），
 每次寫入前把舊檔複製到 innovations-backup/，留最新 20 份。不進 git、不進 data/intel.sqlite、不上雲端硬碟。
-寫入一律先寫暫存檔再 os.replace（不會寫一半），權限 600。
+寫入一律先寫暫存檔再 os.replace（不會寫一半），權限 600（jsonstore.write_with_backups，和面板填報共用）。
 """
 from __future__ import annotations
 
 import csv
 import io
 import json
-import os
 import re
-import shutil
 import threading
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
+
+from .jsonstore import now_iso, write_with_backups
+from .xlsx_safe import excel_safe
 
 STAGES = ["想法", "評估中", "RFI 中", "提案", "暫停"]
 FEAS = ["", "低", "中", "高"]
@@ -23,8 +23,6 @@ KEEP_BACKUPS = 20
 MAX_CARDS = 500
 LIMITS = {"title": 120, "hypothesis": 1500, "notes": 3000}
 LIST_LIMITS = {"pains": (12, 200), "enablers": (12, 200), "rfi": (12, 300), "sources": (10, 500), "tags": (10, 30)}
-FIELDS = ["id", "title", "pains", "enablers", "hypothesis", "feasibility", "rfi", "stage", "sources", "tags", "notes",
-          "archived", "created", "updated"]
 # 每週提示：依 ISO 週數輪流，加上策略分析雷達裡升溫的技術
 PROMPTS = [
     "這週哪一則市場訊號，會讓你的下一個平台少一個痛點？",
@@ -34,10 +32,6 @@ PROMPTS = [
     "哪一個使用情境（戶外、會議、遊戲、創作）目前的面板最不夠好？",
     "有沒有一個 IC 或光學膜的新做法，可以同時改善兩個痛點？",
 ]
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def safe_source(s: str) -> str:
@@ -98,20 +92,7 @@ class Store:
         return next((c for c in self.cards() if c["id"] == cid), None)
 
     def _write(self, cards: list[dict]):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.exists():
-            self.backups.mkdir(exist_ok=True)
-            os.chmod(self.backups, 0o700)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
-            dst = self.backups / f"innovations-{stamp}.json"
-            shutil.copyfile(self.path, dst)
-            os.chmod(dst, 0o600)
-            for old in sorted(self.backups.glob("innovations-*.json"))[:-KEEP_BACKUPS]:
-                old.unlink()
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps({"version": 1, "cards": cards}, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.path)
+        write_with_backups(self.path, self.backups, "innovations", {"version": 1, "cards": cards}, KEEP_BACKUPS)
 
     def save(self, card: dict) -> dict:
         with self.lock:
@@ -191,8 +172,7 @@ def prompts(week: int, rising: list[str]) -> list[str]:
 
 
 def _cell(v: str) -> str:
-    v = str(v)
-    return "'" + v if re.match(r"^[=+\-@\t\r]", v) else v  # Excel 公式注入
+    return excel_safe(str(v))  # Excel 公式注入
 
 
 def to_csv(cards: list[dict]) -> str:

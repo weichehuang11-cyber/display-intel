@@ -36,6 +36,8 @@ web.py      NAS 網頁版（`web`、`web-update` 指令，12/20）：只給 Fred
             沒看過的：web-state/seen.json（rec:機型 key、issue:日期、sig:訊號 key＋數值；數值變超過 thr 再出現；第一次開以 7 天前為基準）；機型以「套更正前」的 last_updated 判斷。
             更正：機型頁 → correction_csv（SHEET_COLUMNS 格式、自動帶比對尺寸／解析度，改尺寸或解析度時不帶）→ web-state/corrections；選「送到 GitHub」才用 WEB_GITHUB_TOKEN（只限本 repo 的 fine-grained github_pat_*，Contents 讀寫＋Pull requests 讀寫）從 main 建 corrections/web-* 分支、在分支上建立 corrections/web-*.csv、開 PR 到 main，由 Wei Che 手動合併；不直接寫 main。**公開 repo**：預設只存 NAS，送出前要確認。
             模板 templates/web/、靜態檔 web_static/（CSP script-src 'self'，不用 inline script／style；季度橫條用 SVG rect）；NAS 檔案在 nas/web/（Dockerfile、compose、entry.sh、setup.sh、start.sh、set-token.sh）；安裝 docs/NAS網頁版安裝.md
+web_charts.py 分析頁、首頁儀表板的 SVG 圖表（12-29 瘦身從 web.py 拆出，web.py 照舊 import，web.chart_scatter 等名稱不變）
+jsonstore.py 網頁版 submissions.json／innovations.json 共用寫法（備份資料夾留最新 20 份、暫存檔＋os.replace、權限 600）與 now_iso
 submission.py 面板開放填報（web 1.17.0，/submit）：表單、列表、篩選、CSV／JSON 匯出全部由 config/submission_schema.json（schema_config：core＋modules（enabled 開關）＋extra_attributes）產生，enabled=false 四處一起隱藏、既有資料保留；零腦補（缺值 None／""）；新填報、改過內容、匯入一律 pending，status 不看請求，只有 /api/submit/review 能核准；匯入預設 dry-run、重複鍵 panel_maker＋case_alias 跳過、不認得的欄位進 extra_attributes；ground_truth_eval 只給審核者，預測快照不可覆寫（新快照把舊的移到 eval_history）；資料只存 web-state/submissions.json（600，備份 20 份），不進 git／資料庫／雲端；測試只用範例假資料。目前整站要登入，登入者就是審核者（未登入的人能不能送 pending 等 Wei Che 決定）
 __main__.py 總控：collect / report / run / check-sources / test-email / demo / archive / web / web-update
 demo.py     虛構範例資料，不需金鑰即可產生報告

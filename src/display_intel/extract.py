@@ -157,8 +157,7 @@ def is_identifiable(spec: PanelSpec) -> bool:
     return bool(spec.brand and spec.brand.strip() and model and model not in GENERIC_MODELS and len(model) >= 2)
 
 
-from .brands import (BRAND_ALIASES, BRAND_CANON, COMPANY_ALIASES, COMPANY_SUFFIXES, SUB_BRANDS,  # noqa: F401
-                     _SUFFIX_RE, canonical_brand)
+from .brands import BRAND_ALIASES, BRAND_CANON, COMPANY_ALIASES, _SUFFIX_RE
 
 
 def _split_brand_field(brand: str, model: str) -> tuple[str, str]:

@@ -186,5 +186,8 @@ def test_js_block_builds_nested_payload(site):  # noqa: F811
     _, base, _ = site
     _, _, js = req(base + "/static/app.js")
     block = js.split("// 面板填報：")[1]
-    assert "function post(" in block and "'X-DI':'1'" in block and "/api/submit/save" in block and "dry_run:true" in block
+    # 12-29 瘦身：post 改用檔案開頭共用的 DI.post（帶 X-DI 標頭），不再每個區塊各複製一份
+    shared = js.split("var DI=(function(){")[1].split("})();")[0]
+    assert "function post(" in shared and "'X-DI':'1'" in shared
+    assert "var post=DI.post" in block and "/api/submit/save" in block and "dry_run:true" in block
     assert "return v||null" in block  # 沒填的下拉、日期送 null

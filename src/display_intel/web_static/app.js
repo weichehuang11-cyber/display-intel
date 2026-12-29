@@ -1,9 +1,14 @@
-(function(){
-'use strict';
+// 共用小工具：$、$$、post（送 JSON、帶 X-DI 標頭；回來的 JSON 多一個 _status）。下面各區塊都用這一份（12-29 瘦身：原本複製了 3 份）
+var DI=(function(){
 function $(s,r){return (r||document).querySelector(s)}
 function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
 function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify(body||{})})
   .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
+return {$:$,$$:$$,post:post}})();
+
+(function(){
+'use strict';
+var $=DI.$,$$=DI.$$,post=DI.post;
 function norm(s){return String(s==null?'':s).toLowerCase()}
 // DI-UI-03/04：解析度叫法（HD、FHD、QHD、WQXGA…）要整個詞才算中，HD 不中 FHD／QHD、2K 不中 2.2K；
 // 詞的邊界是空白、標點、中文等非英數字（. 與 + 算詞的一部分，因為 2.5K、QHD+ 是一個詞）。其他字照舊子字串比對（1920x1080、zenbook 打一半也行）。
@@ -563,8 +568,7 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
 // Wave 7A：筆記、收藏與報告狀態（36 機型筆記與標籤、I63 料號／技術筆記、37 文章與訊號收藏、I66 已寫進報告、142 只給自己的備註）。
 // 全部只存 NAS 的 notes.json，只給自己看。手機：右下「筆記」打開下方抽屜；桌機：右側面板。畫面一律用 DOM 組，不用 HTML 字串。
 (function(){
-  function $(s,r){return (r||document).querySelector(s)}
-  function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
+  var $=DI.$,$$=DI.$$;
   function h(tag,attrs,kids){var e=document.createElement(tag);Object.keys(attrs||{}).forEach(function(k){var v=attrs[k];if(v==null||v===false)return;
       if(k==='text')e.textContent=v;else if(k==='cls')e.className=v;else e.setAttribute(k,v===true?'':v)});
     (kids||[]).forEach(function(c){if(c!=null)e.appendChild(typeof c==='string'?document.createTextNode(c):c)});return e}
@@ -699,10 +703,9 @@ var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
   draw()})();
 
 // 發想室：存卡片、封存／還原、匯入（資料只送到這台 NAS）
-// 這個區塊在上面那個大區塊外面，看不到那裡的 post，所以自己定義一個；回來的已經是 JSON，不要再 .json()
+// 回來的已經是 JSON（DI.post 已經 .json() 過），不要再 .json()
 (function(){var f=document.getElementById('innoform');
-  function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify(body||{})})
-    .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
+  var post=DI.post;
   if(f)f.addEventListener('submit',function(e){e.preventDefault();var d={id:f.getAttribute('data-id')||''};
     Array.prototype.forEach.call(f.elements,function(x){if(x.name)d[x.name]=x.value});
     d.tags=(d.tags||'').split(/[,，、]/).map(function(s){return s.trim()}).filter(Boolean);
@@ -725,8 +728,7 @@ var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
 // 面板填報：表單依 data-f（存放路徑）／data-t（型別）組成巢狀資料；手機分步；審核；預測快照；JSON 匯入預覽。資料只送到這台 NAS
 // 沒填的：數字、日期、下拉送 null，文字送 ""（零腦補，伺服器也會再檢查）
 (function(){
-  function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify(body||{})})
-    .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
+  var post=DI.post;
   function each(root,sel,fn){Array.prototype.forEach.call(root.querySelectorAll(sel),fn)}
   function setp(o,path,v){var ps=path.split('.'),c=o;for(var i=0;i<ps.length-1;i++){c=c[ps[i]]=c[ps[i]]||{}}c[ps[ps.length-1]]=v}
   function custom(root,path){var c=root.querySelector('input.custom[data-for="'+path+'"]');return c&&c.value.trim()}

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from statistics import median
 from typing import Iterable, Optional
 
+from .ihv import _low
 from .schema import Confidence, PanelRecord, PanelSpec
 
 # 追蹤的技術（名稱 → 判斷方式說明，給報告註腳用）
@@ -119,12 +120,6 @@ def field_gap_rates(records: list[PanelRecord]) -> dict:
         rows.append({"label": label, "missing": miss, "total": total,
                      "pct": round(miss / total * 100, 1) if total else None})
     return {"total": total, "rows": rows}
-
-
-def _low(v) -> str:
-    if isinstance(v, list):
-        return " ".join(map(str, v)).lower()
-    return str(v or "").lower()
 
 
 def features(spec: PanelSpec) -> set[str]:
@@ -590,24 +585,6 @@ def quarterly_trends(records: list[PanelRecord], max_quarters: int = 4, min_mode
 
 
 # ---------- 交叉分析（11/30 使用者回饋：趨勢之外，把不同規格交叉看）----------
-
-def trend_models(records: list[PanelRecord], eligible_keys: set | None = None, max_quarters: int = 4) -> list[PanelRecord]:
-    """和季度趨勢同一個口徑的機型清單：最近 max_quarters 季、可信度 C 以上、每款取資料最完整的選配。"""
-    records = list(records)
-    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
-    best: dict = {}
-    for r in records:
-        q = quarter_of(r)
-        if not q or r.confidence.rank < Confidence.C.rank:
-            continue
-        if eligible_keys is not None and r.key not in eligible_keys and not launch_quarter_precise(r):
-            continue
-        k = ids[id(r)]
-        if k not in best or completeness(r)[0] > completeness(best[k])[0]:
-            best[k] = r
-    quarters = sorted({quarter_of(r) for r in best.values()})[-max_quarters:]
-    return [r for r in best.values() if quarter_of(r) in quarters]
-
 
 def _brand_bucket(r):
     """品牌（第一個字是標準品牌時只取品牌，例如「Acer Swift Air 14」→ Acer）。"""

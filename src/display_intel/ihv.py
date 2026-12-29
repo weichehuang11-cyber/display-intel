@@ -162,10 +162,6 @@ def evaluate(spec: PanelSpec) -> list[dict]:
     return [{"name": n, "status": s, "note": note} for n, s, note in items]
 
 
-def badge_line(items: list[dict]) -> str:
-    return "　".join(f"{i['name']} {i['status']}" for i in items)
-
-
 def platform_matrix(records: list[PanelRecord], now: datetime, days: int = 60) -> Optional[dict]:
     """平台 × 面板對照：近 60 天機型依處理器平台分組（每款取資料最完整的選配）。"""
     from .analytics import completeness, features

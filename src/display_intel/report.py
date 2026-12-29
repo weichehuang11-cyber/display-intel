@@ -898,8 +898,6 @@ DESKTOP_COLS = [("size", "尺寸", "吋", 6), ("tech", "面板", "", 9), ("res",
 # 手機版：一個選配兩排、每排 4 格，上下排欄位固定
 MOBILE_GRID = [[("sizetech", "尺寸／面板", "吋"), ("res", "解析度", ""), ("refresh", "刷新", "Hz"), ("sdr", "亮度", "nits")],
                [("gamut", "色域", "%"), ("surface", "表面", ""), ("maker", "面板廠", ""), ("touch", "觸控", "")]]
-# 為了相容舊程式（Excel 等）保留的欄位清單
-SPEC_COLS = [(k, h, u, True, True, None) for k, h, u, _ in DESKTOP_COLS]
 
 
 def spec_cells(rec: PanelRecord) -> dict[str, dict]:

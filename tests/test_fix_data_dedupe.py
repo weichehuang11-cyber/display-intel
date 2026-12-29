@@ -212,7 +212,6 @@ def test_di092_analysis_keeps_generations_apart():
     same = rec("apple|macbookair13|13.6|lcd|?", "MacBook Air 13", t1, "IPS LCD")  # 沒寫世代：併進第一個
     got = analytics.cross_models([m4, m5, same])
     assert len(got) == 2 and "MacBook Air 13 (M5)" in {r.spec.model for r in got}
-    assert {r.spec.model for r in analytics.trend_models([m4, m5])} == {"MacBook Air 13 (M4)", "MacBook Air 13 (M5)"}
 
 
 def test_di088_preview_merge_does_not_touch_db(tmp_path):

@@ -784,10 +784,14 @@ def test_batch_1226b_innovation_js_top3_glossary_svg(site):
     c = login(base, "correct%20horse")
     _, _, js = req(base + "/static/app.js")
     block = js.split("// 發想室：")[1]
-    assert "function post(" in block and "r.json()}).then" not in block  # 自己定義 post，回應只讀一次
+    # 12-29 瘦身：改用檔案開頭共用的 DI.post（在所有區塊之前定義，所以看得到），回應只讀一次
+    assert js.index("var DI=(function(){") < js.index("// 發想室：")
+    assert "var post=DI.post" in block and "r.json()}).then" not in block
     node = shutil.which("node")
     if node:  # 用假的 DOM 實際跑一次發想室區塊：存卡片、封存、匯入都要打到 API，而且不出錯
-        prog = "var BLOCK=" + json.dumps("(function(){" + block.split("(function(){", 1)[1]) + ";" + INNO_HARNESS
+        di0 = js.index("var DI=(function(){")
+        shared = js[di0:js.index("})();", di0) + 5]  # 共用 DI（$、$$、post）
+        prog = "var BLOCK=" + json.dumps(shared + "\n(function(){" + block.split("(function(){", 1)[1]) + ";" + INNO_HARNESS
         out = subprocess.run([node, "-e", prog], capture_output=True, text=True, timeout=30)
         assert out.returncode == 0, out.stderr
         r = json.loads(out.stdout)
