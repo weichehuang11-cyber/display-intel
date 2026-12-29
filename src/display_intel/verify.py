@@ -166,14 +166,27 @@ def dedupe_articles(articles: list[RawArticle], db: DB, threshold: float = 0.85)
     candidates = sorted((a for a in articles if a.url not in seen_urls),
                         key=lambda a: (-rank.get(a.source_type, 0), -(len(a.content))))
     kept: list[RawArticle] = []
-    titles = [_norm(t) for t in db.recent_titles()]
+    titles = [(_norm(t), _title_numbers(t)) for t in db.recent_titles()]
     for a in candidates:
-        t = _norm(a.title)
-        if any(SequenceMatcher(None, t, o).ratio() >= threshold for o in titles):
+        t, nums = _norm(a.title), _title_numbers(a.title)
+        # DI-090（12-29）：標題很像、但裡面的數字型號不同（Vivobook S14／S16、M4／M5、15／17 吋）是不同機型，不是轉載
+        if any(SequenceMatcher(None, t, o).ratio() >= threshold and nums == on for o, on in titles):
             continue
         kept.append(a)
-        titles.append(t)
+        titles.append((t, nums))
     return kept
+
+
+_TITLE_NUM_RE = re.compile(r"[a-z]*\d+(?:\.\d+)?[a-z]*", re.I)
+
+
+def _title_numbers(title) -> frozenset:
+    """標題裡帶數字的詞（S14、M5、16、2026、Gen10），比對轉載用；大小寫不分、吋的寫法統一。"""
+    t = _TITLE_INCH_RE.sub(r"\1", str(title or "")).lower()
+    return frozenset(_TITLE_NUM_RE.findall(t))
+
+
+_TITLE_INCH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:\"|”|″|-?\s*inch(?:es)?\b|吋|英寸)", re.I)
 
 
 def _derived(rec: PanelRecord) -> PanelRecord:
@@ -184,6 +197,10 @@ def _derived(rec: PanelRecord) -> PanelRecord:
     rec.ppi = derive.ppi(s.res_w, s.res_h, rec.size_corrected or s.size_inch)
     rec.pixel_count = s.res_w * s.res_h if s.res_w and s.res_h else None
     rec.aspect_ratio = derive.aspect_ratio(s.res_w, s.res_h)
+    if s.res_w and s.res_h and s.res_w < s.res_h:  # DI-096：標出來，人工更正時改回橫的寫法
+        note = f"解析度寬高寫顛倒（{s.res_w}x{s.res_h}），比例照 {s.res_h}x{s.res_w} 算"
+        if note not in rec.flags:
+            rec.flags.append(note)
     rec.density_class = derive.density_class(rec.ppi)
     rec.panel_maker_inferred = None
     rec.size_inferred = None

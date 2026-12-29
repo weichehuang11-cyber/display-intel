@@ -416,7 +416,15 @@ def _res_bucket(r):
 
 def _aspect_bucket(r):
     a = r.aspect_ratio
-    return a if a in ("16:10", "16:9", "3:2") else ("其他" if a else None)
+    if a in ("16:10", "16:9", "3:2"):
+        return a
+    try:  # DI-096（12-29）：MacBook 的 2560x1664、3024x1964（約 1.54）在 3:2 和 16:10 之間，另成一桶，不算其他
+        w, h = (int(x) for x in str(a).split(":"))
+        if 1.52 <= max(w, h) / min(w, h) <= 1.58:
+            return "約 16:10"
+    except (ValueError, ZeroDivisionError):
+        pass
+    return "其他" if a else None
 
 
 def _surface_bucket(r):
@@ -518,7 +526,7 @@ TREND_DIMENSIONS = [
     ("面板技術", _tech_bucket, ["OLED", "Mini LED", "LCD"]),
     ("刷新率", _refresh_bucket, ["60Hz", "90–120Hz", "144–180Hz", "240Hz 以上"]),
     ("解析度", _res_bucket, ["FHD 級", "2K–2.5K", "2.8K–3.2K", "4K 級"]),
-    ("長寬比", _aspect_bucket, ["16:10", "16:9", "3:2", "其他"]),
+    ("長寬比", _aspect_bucket, ["16:10", "約 16:10", "16:9", "3:2", "其他"]),
     ("表面處理", _surface_bucket, ["AG", "AGLR", "BV／AR"]),
     ("面板廠", lambda r: r.maker, None),
     ("價格帶", _price_bucket, None),  # 分類名稱依 config 的價格帶分界，於 quarterly_trends 內排序
@@ -655,7 +663,7 @@ DIMENSIONS = [
     ("面板技術", _tech_bucket, TECH_ORDER),
     ("刷新率", _refresh_bucket, ["60Hz", "90–120Hz", "144–180Hz", "240Hz 以上"]),
     ("解析度", _res_bucket, ["FHD 級", "2K–2.5K", "2.8K–3.2K", "4K 級"]),
-    ("長寬比", _aspect_bucket, ["16:10", "16:9", "3:2", "其他"]),
+    ("長寬比", _aspect_bucket, ["16:10", "約 16:10", "16:9", "3:2", "其他"]),
     ("表面處理", _surface_bucket, None),
     ("SDR 亮度", _sdr_bucket, ["<400 nits", "400–599", "600–999", "≥1000"]),
     ("色域", _gamut_bucket, ["P3 ≥95%", "P3 70–94%", "P3 <70%", "sRGB ≥100%", "sRGB <100%"]),

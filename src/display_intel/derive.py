@@ -89,6 +89,8 @@ def ppi(res_w: Optional[int], res_h: Optional[int], size_inch: Optional[float]) 
 def aspect_ratio(res_w: Optional[int], res_h: Optional[int]) -> Optional[str]:
     if not (res_w and res_h):
         return None
+    if res_w < res_h:  # DI-096（12-29）：寬高寫顛倒（1600x2560）照橫的算；筆電螢幕都是橫的
+        res_w, res_h = res_h, res_w
     r = res_w / res_h
     name, val = min(COMMON_RATIOS.items(), key=lambda kv: abs(kv[1] - r))
     if abs(val - r) < 0.015:
@@ -334,7 +336,14 @@ def deal_page(url_or_title: Optional[str]) -> bool:
 _NOT_NEW_RETAIL = re.compile(
     r"(?:^|\.)(?:amazon\.[a-z.]+|ebay\.[a-z.]+|walmart\.com|bestbuy\.com|newegg\.com|target\.com|aliexpress\.[a-z.]+|"
     r"rakuten\.co\.jp|costco\.com|bhphotovideo\.com|microcenter\.com|pcliquidations\.com|blisscomputers\.net|"
-    r"cyglobaltech\.com|xoticpc\.com|woot\.com|backmarket\.[a-z.]+)$")
+    r"cyglobaltech\.com|xoticpc\.com|woot\.com|backmarket\.[a-z.]+|limalaptops\.pe)$")
+# DI-016（12-29 重開）：比價網站、二手分類廣告、B2B 批發網站也只能證明「這款存在、有人在賣」，不能證明是新發表
+_NOT_NEW_LISTING = re.compile(
+    r"(?:^|\.)(?:geizhals\.(?:de|at|eu)|skinflint\.co\.uk|preisvergleich\.heise\.de|idealo\.[a-z.]+|pricespy\.[a-z.]+|"
+    r"prisjakt\.[a-z.]+|pricerunner\.[a-z.]+|kelkoo\.[a-z.]+|billiger\.de|kakaku\.com|"
+    r"kleinanzeigen\.de|ebay-kleinanzeigen\.de|craigslist\.org|gumtree\.[a-z.]+|olx\.[a-z.]+|mercari\.com|"
+    r"leboncoin\.fr|wallapop\.com|marktplaats\.nl|"
+    r"accio\.com|alibaba\.com|1688\.com|made-in-china\.com|globalsources\.com|indiamart\.com|tradeindia\.com)$")
 _NOT_NEW_SOCIAL = re.compile(
     r"(?:^|\.)(?:facebook\.com|instagram\.com|tiktok\.com|threads\.(?:net|com)|reddit\.com|youtube\.com|"
     r"twitter\.com|pinterest\.com)$")  # x.com 不列：測試用的假網域，真的 X 連結也很少
@@ -366,6 +375,8 @@ def not_new_reason(spec: PanelSpec, url: Optional[str], title: Optional[str], to
         return "整新或二手商品"
     if _NOT_NEW_RETAIL.search(host):
         return "零售商品頁，看不出發表時間"
+    if _NOT_NEW_LISTING.search(host):
+        return "比價、二手或批發網站，看不出發表時間"
     if _NOT_NEW_SOCIAL.search(host):
         return "社群貼文，看不出發表時間"
     if deal_page(url) or deal_page(title) or _NOT_NEW_GUIDE.search(text):
