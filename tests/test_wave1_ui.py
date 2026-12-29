@@ -119,7 +119,10 @@ def test_search_and_palette_js_use_word_matching():
     assert "resMatcher(palData&&palData.rw)" in pal and "rm.hit(s,w)" in pal and "m[3]" in pal
     assert "s.indexOf(w)>=0})}" not in pal  # 不再是純子字串
     srch = js.split("// ---------- 查找機型")[1].split("// 存下的查找條件")[0]
-    assert "RM.hit(s,words[i])" in srch and "resMatcher(JSON.parse(($('#reswords')" in srch
+    # DI-071：Wave 6A 把比對搬進 qMatch（仍是 RM.hit 整詞比對），查找區塊改呼叫 qMatch
+    qm = js.split("function qMatch(")[1].split("\nfunction ")[0]
+    assert "RM.hit(s,Q.words[i])" in qm and "s.indexOf(" not in qm
+    assert "qMatch(r,Q,RM)" in srch and "resMatcher(JSON.parse(($('#reswords')" in srch
     for k in ("e.key==='/'", "e.key==='j'||e.key==='k'", "(e.key==='k'||e.key==='K')"):
         assert k in js  # 既有快捷鍵（/、j／k、Ctrl+K）都還在
 
@@ -213,7 +216,8 @@ def test_pages_render_desktop_and_mobile_versions(demo_site):
     for i in ("ch-scatter", "ch-scatter-m", "ch-makers", "ch-makers-m"):
         assert f'id="{i}"' in an
     assert f'viewBox="0 0 {web.CH_W} {web.CH_H}"' in an and f'viewBox="0 0 {web.CHM_W} {web.CHM_H}"' in an
-    assert an.count('class="charttable"') == 2 and 'style="' not in an
+    # DI-071：散點、面板廠兩張圖的表格一定在；之後新增的表格（技術提及、OLED 滲透率）不再寫死總數
+    assert '看成表格（' in an and an.count('class="charttable"') >= 2 and 'style="' not in an
     _, _, iss = _get(base + "/issues", c)
     assert 'id="ch-issues"' in iss and 'id="ch-issues-m"' in iss and 'class="chart dchart"' in iss
     _, _, sp = _get(base + "/search", c)

@@ -818,6 +818,7 @@ def test_batch_1226b_innovation_js_top3_glossary_svg(site):
     rows = [{"k": f"B|M{i}", "b": "B", "m": f"M{i}", "t": "OLED" if i % 2 else "IPS", "sdr": 300 + i * 50, "p3": 60 + i * 5,
              "mk": "BOE" if i % 2 else "AUO"} for i in range(6)]
     page = app.render("analysis.html", an=app.snap.analysis, sc=web.chart_scatter(rows), mkc=web.chart_makers(rows),
+                      cu=web.analysis_custom(app.snap, {}),  # DI-071：正式路由一定會傳 cu
                       ch_w=web.CH_W, ch_h=web.CH_H, ch_pad=web.CH_PAD).decode("utf-8")
     fors = re.findall(r'class="small svgdl" data-for="([\w-]+)"', page)
     assert fors == ["ch-scatter", "ch-makers"] and all(f'<svg class="chart" id="{f}"' in page for f in fors)
@@ -1132,5 +1133,7 @@ def test_issues_and_analysis_pages_show_notes_and_tables(site):
     assert 'class="chartnote"' in body and 'style="' not in body
     rows = [{"k": f"k{i}", "b": "B", "m": f"M{i}", "t": "OLED", "sdr": 300 + i * 50, "p3": 60 + i * 4, "mk": "BOE"} for i in range(6)]
     page = app.render("analysis.html", an=app.snap.analysis, sc=web.chart_scatter(rows), mkc=web.chart_makers(rows),
+                      cu=web.analysis_custom(app.snap, {}),  # DI-071：正式路由一定會傳 cu
                       ch_w=web.CH_W, ch_h=web.CH_H, ch_pad=web.CH_PAD).decode()
-    assert page.count('class="charttable"') == 2 and page.count('class="chartnote"') == 2 and "BOE 最多（6 款" in page
+    # DI-071：散點、面板廠兩張圖各有一個表格；自選期間與 OLED 滲透率的表格另外算，不寫死總數
+    assert page.count('class="charttable"') >= 2 and page.count('class="chartnote"') == 2 and "BOE 最多（6 款" in page

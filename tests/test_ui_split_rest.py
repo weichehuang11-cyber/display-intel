@@ -122,7 +122,8 @@ def test_analysis_sections_wrapped_and_js_collapses_mobile_only():
     ids = re.findall(r'<details class="ansec" open><summary><h2 id="(\w+)">', t)
     assert ids == ["wow", "tech", "qt", "price", "bm", "cross", "profile", "median", "rumor", "fill"]
     assert '<h2 id="charts">' in t and '<h2 id="makers">' in t           # 主要區塊不包
-    assert t.count('class="charttable"') == 2 and 'style="' not in t
+    # 4 個「看成表格」：散點、面板廠、自選期間的技術提及、OLED 滲透率（DI-071：原本寫死 2，後來新增表格沒改測試）
+    assert t.count('class="charttable"') == 4 and 'style="' not in t
     js = _js().split("DI-UI-11")[1]
     assert "matchMedia('(max-width:640px)')" in js and "d.open=false" in js and "beforeprint" in js
 
