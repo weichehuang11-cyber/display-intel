@@ -6,6 +6,37 @@ function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin
   .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
 return {$:$,$$:$$,post:post}})();
 
+// DI-113（12-29）：我的設定也存在 NAS（web-state/prefs.json），電腦設好、手機打開就一樣；瀏覽器那份當快取。
+// 頁面帶一份 NAS 上的設定（#di-prefs），這段要在讀 localStorage 的區塊（自訂選單起）之前跑：下面各區塊開頁時讀 localStorage，讀到的就已經是 NAS 的版本。
+// 之後各區塊照舊寫 localStorage，這裡接手把列在 NAS 設定裡的鍵送上去（0.8 秒內合併成一次）。
+// 「只用在這台裝置」的鍵（di-local-only）不送、也不拿 NAS 的。di-prefs-at 記每一項上次跟 NAS 對齊的時間。
+var DIPREFS=(function(){var box=document.getElementById('di-prefs');if(!box||typeof Storage==='undefined'||!window.localStorage)return null;
+  var data;try{data=JSON.parse(box.textContent)}catch(e){return null}
+  var KEYS=data.labels||{},srv=data.prefs||{},LO='di-local-only',AT='di-prefs-at',S=Storage.prototype,oset=S.setItem,orem=S.removeItem;
+  function jget(k,d){try{var v=JSON.parse(localStorage.getItem(k)||'null');return v==null?d:v}catch(e){return d}}
+  var lo=jget(LO,[]);if(!Array.isArray(lo))lo=[];var at=jget(AT,{});if(!at||typeof at!=='object'||Array.isArray(at))at={};
+  var pending={},timer=null,failed=false;
+  function saveAt(){try{oset.call(localStorage,AT,JSON.stringify(at))}catch(e){}}
+  function send(){timer=null;var ks=Object.keys(pending);pending={};
+    ks.forEach(function(k){var v=localStorage.getItem(k);
+      fetch('/api/prefs',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify({op:'set',key:k,v:v})})
+        .then(function(r){return r.json()}).then(function(j){if(j&&j.ok&&j.at){at[k]=j.at;srv[k]={v:v,at:j.at};saveAt()}else failed=true})
+        .catch(function(){failed=true})})}
+  function queue(k){if(!Object.prototype.hasOwnProperty.call(KEYS,k)||lo.indexOf(k)>=0)return;pending[k]=1;if(!timer)timer=setTimeout(send,800)}
+  Object.keys(KEYS).forEach(function(k){if(lo.indexOf(k)>=0)return;var s=srv[k],loc=localStorage.getItem(k);
+    if(s&&s.at&&(!at[k]||s.at>at[k])){try{if(s.v==null)orem.call(localStorage,k);else oset.call(localStorage,k,s.v)}catch(e){}at[k]=s.at}
+    else if(!s&&loc!=null)queue(k);                     // 第一次用新版：把這台的設定送上去
+    else if(s&&s.at===at[k]&&loc!==s.v)queue(k)});       // 上次改的時候沒送成功（離線）：再送一次
+  saveAt();
+  S.setItem=function(k,v){oset.call(this,k,v);if(this===localStorage)queue(k)};
+  S.removeItem=function(k){orem.call(this,k);if(this===localStorage)queue(k)};
+  return {keys:KEYS,server:function(){return srv},localOnly:function(){return lo.slice()},failed:function(){return failed},
+    setLocalOnly:function(k,on){lo=lo.filter(function(x){return x!==k});if(on)lo.push(k);
+      try{oset.call(localStorage,LO,JSON.stringify(lo))}catch(e){}
+      if(!on){var s=srv[k];if(s&&s.at){try{if(s.v==null)orem.call(localStorage,k);else oset.call(localStorage,k,s.v)}catch(e){}at[k]=s.at;saveAt()}else queue(k)}},
+    adopt:function(p){Object.keys(p||{}).forEach(function(k){var s=p[k];if(!s||lo.indexOf(k)>=0||!Object.prototype.hasOwnProperty.call(KEYS,k))return;
+      try{if(s.v==null)orem.call(localStorage,k);else oset.call(localStorage,k,s.v)}catch(e){}at[k]=s.at;srv[k]=s});saveAt()}}})();
+
 // 自訂選單（12-29）：哪些頁放上方選單、哪些放手機分頁列（最多 5 個）、順序。只記在這台裝置（localStorage di-nav）。
 // 沒改過就完全照伺服器排好的預設，不動畫面。要在下面大區塊之前跑，目前頁面的標示（aria-current）才會落在新位置。
 var NAVCFG=(function(){var src=document.getElementById('navall');if(!src)return null;var cfg;try{cfg=JSON.parse(src.textContent)}catch(e){return null}
@@ -149,14 +180,26 @@ if(ck){var keys=JSON.parse(ck.textContent);if(keys.length)cmpSet(keys);
   $$('button.cmpdel').forEach(function(b){b.addEventListener('click',function(){var v=cmpGet().filter(function(k){return k!==b.getAttribute('data-k')});cmpSet(v);location.href=cmpUrl(v)})});
   var cc=$('#cmpclear');if(cc)cc.addEventListener('click',function(){cmpSet([]);location.href='/compare'})
   // I28 自己的備註：重新整理仍在；這幾款全部空白時備註列隱藏（按「加備註」才出現，清空離開輸入框後再隱藏）
+  // DI-113（12-29）：備註改存 NAS（機型筆記的「比較表備註」），換裝置也在；以前存在這台瀏覽器的（di-cmp-notes）第一次開時搬上去
   var nt=$('#cmpnotes'),NK='di-cmp-notes';
-  function notesGet(){try{var v=JSON.parse(localStorage.getItem(NK)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch(e){return {}}}
-  function notesPut(o){try{if(Object.keys(o).length)localStorage.setItem(NK,JSON.stringify(o));else localStorage.removeItem(NK)}catch(e){}}
-  if(nt){var nin=$$('input.cmpnote',nt),nks=nin.map(function(x){return x.getAttribute('data-k')}),nv=notesGet();
-    nin.forEach(function(x){x.value=nv[x.getAttribute('data-k')]||'';
-      x.addEventListener('input',function(){notesPut(noteSet(notesGet(),x.getAttribute('data-k'),x.value))});
-      x.addEventListener('change',function(){if(!notesAny(notesGet(),nks))nt.hidden=true})});
-    nt.hidden=!notesAny(nv,nks);
+  function localNotes(){try{var v=JSON.parse(localStorage.getItem(NK)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch(e){return {}}}
+  if(nt){var nin=$$('input.cmpnote',nt),nks=nin.map(function(x){return x.getAttribute('data-k')}),nv={},ntm={};
+    function nlabel(x){return String(x.getAttribute('aria-label')||'').replace(/ 的備註$/,'')}
+    function nfill(){nin.forEach(function(x){x.value=nv[x.getAttribute('data-k')]||''});nt.hidden=!notesAny(nv,nks)}
+    function nsave(x){var k=x.getAttribute('data-k');clearTimeout(ntm[k]);ntm[k]=setTimeout(function(){
+      post('/api/notes',{type:'model',val:k,label:nlabel(x),op:'cmp',text:x.value}).then(function(j){if(!j.ok)toast(j.error||'備註沒存成功')})
+        .catch(function(){toast('連不到 NAS，備註沒存成功')})},600)}
+    fetch('/api/notes?type=model',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
+      ((j&&j.items)||[]).forEach(function(e){if(e.cmp)nv[e.val]=e.cmp});
+      var old=localNotes(),jobs=[];
+      Object.keys(old).forEach(function(k){var v=String(old[k]||'').slice(0,200);if(v.trim()&&!nv[k]){nv[k]=v;
+        jobs.push(post('/api/notes',{type:'model',val:k,label:k.split('|').slice(0,2).join(' '),op:'cmp',text:v}))}});
+      if(Object.keys(old).length)Promise.all(jobs).then(function(rs){if(rs.every(function(r){return r&&r.ok})){try{localStorage.removeItem(NK)}catch(e){}
+        if(jobs.length)toast('比較表的備註已搬到 NAS（'+jobs.length+' 款），換裝置也看得到')}}).catch(function(){});
+      nfill()}).catch(function(){nv=localNotes();nfill()});  // 連不到 NAS：先顯示這台以前存的
+    nin.forEach(function(x){
+      x.addEventListener('input',function(){nv[x.getAttribute('data-k')]=x.value;nsave(x)});
+      x.addEventListener('change',function(){if(!notesAny(nv,nks))nt.hidden=true})});
     var na=$('#cmpnoteadd');if(na)na.addEventListener('click',function(){nt.hidden=false;if(nin[0])nin[0].focus()})}
 }
 cmpShow();
@@ -429,7 +472,7 @@ if(iq&&DATA){
     if(Object.prototype.hasOwnProperty.call(w0,s))inp.value=w0[s];lb.appendChild(inp);list.appendChild(lb);list.appendChild(document.createTextNode(' '))});
   $('#srcwsave').addEventListener('click',function(){var w=wGet();$$('input.srcwin',list).forEach(function(i){var s=i.getAttribute('data-s'),v=parseFloat(i.value);
       if(i.value.trim()===''||!isFinite(v))delete w[s];else w[s]=v});
-    try{if(Object.keys(w).length)localStorage.setItem(WK,JSON.stringify(w));else localStorage.removeItem(WK)}catch(e){}apply();toast('已套用來源權重（只在這台裝置）')});
+    try{if(Object.keys(w).length)localStorage.setItem(WK,JSON.stringify(w));else localStorage.removeItem(WK)}catch(e){}apply();toast('已套用來源權重')});
   $('#srcwclear').addEventListener('click',function(){try{localStorage.removeItem(WK)}catch(e){}$$('input.srcwin',list).forEach(function(i){i.value=''});apply();toast('已清除來源權重，回到原本順序')});
   if(Object.keys(w0).length)apply()})();
 
@@ -569,6 +612,26 @@ window.addEventListener('pagehide',function(){try{sessionStorage.setItem('di-scr
 var up=$('#update');
 if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m.textContent='更新中，最多幾分鐘…';
   post('/api/update',{}).then(function(j){m.textContent=j.message||j.error;up.disabled=false}).catch(function(){m.textContent='網頁正在重開，請過 30 秒重新整理';up.disabled=false})});
+// DI-113（12-29）：我的設定。每一項可勾「只用在這台裝置」；匯出成 JSON、匯入前可復原（伺服器留一份原本的值）
+var pb=$('#prefsbox');
+if(pb&&DIPREFS){var lo=DIPREFS.localOnly(),srvp=DIPREFS.server();
+  Object.keys(DIPREFS.keys).forEach(function(k){var row=el('div',null,{'class':'row prefrow'}),lb=el('label'),cb=el('input',null,{type:'checkbox','data-k':k});
+    cb.checked=lo.indexOf(k)>=0;lb.appendChild(cb);lb.appendChild(document.createTextNode(' 只用在這台裝置'));
+    var has=localStorage.getItem(k)!=null,s=srvp[k];
+    row.appendChild(el('b',DIPREFS.keys[k]));row.appendChild(el('span',has?'有自訂':'用預設',{'class':'muted'}));
+    if(s&&s.at)row.appendChild(el('span','NAS 上次更新 '+String(s.at).slice(0,16).replace('T',' ')+'（UTC）',{'class':'muted small-note'}));
+    row.appendChild(lb);
+    cb.addEventListener('change',function(){DIPREFS.setLocalOnly(k,cb.checked);
+      toast(cb.checked?'「'+DIPREFS.keys[k]+'」之後只用在這台裝置，不跟 NAS 同步':'「'+DIPREFS.keys[k]+'」改回跟 NAS 同步，重新整理後套用 NAS 上的版本')});
+    pb.appendChild(row)});
+  var pi=$('#prefsimport');if(pi)pi.addEventListener('change',function(){var f=pi.files&&pi.files[0];if(!f)return;
+    var rd=new FileReader();rd.onload=function(){var j;try{j=JSON.parse(rd.result)}catch(e){toast('這個檔案不是設定檔（JSON）');pi.value='';return}
+      var p=(j&&j.prefs)||j,n=Object.keys(p||{}).filter(function(k){return DIPREFS.keys.hasOwnProperty(k)}).length;
+      if(!n){toast('檔案裡沒有認得的設定');pi.value='';return}
+      if(!window.confirm('匯入 '+n+' 項設定，會換掉 NAS 上的這幾項（匯入後 30 分鐘內可以按「復原」）。要匯入嗎？')){pi.value='';return}
+      post('/api/prefs',{op:'import',prefs:p}).then(function(r){pi.value='';if(!r.ok){toast(r.error||'匯入失敗');return}
+        DIPREFS.adopt(r.prefs);toastLater('已匯入 '+r.n+' 項設定',r.undo);location.reload()}).catch(function(){pi.value='';toast('連不到 NAS，沒有匯入')})};
+    rd.readAsText(f)})}
 })();
 
 // ---------- 列印／存成 PDF（32）：用瀏覽器自己的列印，app.css 的 @media print 只留內容；列印前把名詞解釋全部展開
@@ -642,6 +705,7 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
     var last=(e.cmts||[]).slice(-1)[0],kids=[h('span',{cls:'tag',text:e.type_label}),lk];
     (e.tags||[]).forEach(function(g){kids.push(' ',h('span',{cls:'tag',text:'#'+g}))});
     if(e.note)kids.push(h('div',{cls:'small',text:e.note.slice(0,160)}));
+    if(e.cmp)kids.push(h('div',{cls:'small muted',text:'比較表備註：'+e.cmp.slice(0,160)}));
     if(last)kids.push(h('div',{cls:'muted small',text:'備註 '+fmt(last.at)+'：'+String(last.text).slice(0,120)}));
     kids.push(h('div',{cls:'row'},[h('button',{type:'button',cls:'small nd-bm','data-i':String(i),'aria-pressed':e.bm?'true':'false',text:e.bm?'★ 已收藏':'☆ 收藏'}),
       h('label',{cls:'note-rep'},[h('input',{type:'checkbox',cls:'nd-rep','data-i':String(i),checked:!!e.report}),' 已寫進報告']),h('span',{cls:'muted small',text:e.at_tw||''})]));

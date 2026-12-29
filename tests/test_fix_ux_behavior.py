@@ -257,3 +257,116 @@ def test_di115_xl_value_rules():
     assert report._xl(None) is None and report._xl([]) is None and report._xl("") is None
     assert report._xl(True) == "是" and report._xl(1400.0) == 1400.0 and report._xl(["HDR10", "DV"]) == "HDR10、DV"
     assert report.xl_head("sdr_nits") == "SDR 亮度（nits）" and report.xl_head("reflectance_pct") == "反射率 %"
+
+
+# ---------- DI-113：我的設定存 NAS（/api/prefs）、比較表備註併進機型筆記 ----------
+
+def _post(base, path, obj, cookie):
+    import json as _j
+    import urllib.request, urllib.error
+    r = urllib.request.Request(base + path, data=_j.dumps(obj).encode(), headers={"Cookie": cookie, "Content-Type": "application/json",
+                                                                                   "X-DI": "1", "Origin": base})
+    try:
+        with urllib.request.urlopen(r, timeout=20) as resp:
+            return resp.status, _j.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        return e.code, _j.loads(e.read() or b"{}")
+
+
+def test_di113_prefs_api_set_get_import_undo(tmp_path):
+    import json as _j
+    from display_intel import web
+    app, srv, base, cfg = _site(tmp_path)
+    try:
+        c = _login(base)
+        code, j = _post(base, "/api/prefs", {"op": "set", "key": "di-ui", "v": '{"fs":"l","dn":"d"}'}, c)
+        assert code == 200 and j["ok"] and j["at"]
+        _, _, body = _get(base, "/api/prefs", c)
+        got = _j.loads(body)["prefs"]
+        assert got["di-ui"]["v"] == '{"fs":"l","dn":"d"}'
+        assert (tmp_path / "state" / "prefs.json").exists()  # 存在 NAS 的 web-state
+        # 不認得的鍵、太大的值擋下來
+        assert _post(base, "/api/prefs", {"op": "set", "key": "di-whatever", "v": "1"}, c)[0] == 400
+        assert _post(base, "/api/prefs", {"op": "set", "key": "di-nav", "v": "x" * (web.PREF_MAX_LEN + 1)}, c)[0] == 400
+        # 每頁都帶一份（app.js 開頁同步），登入頁沒有
+        _, _, home = _get(base, "/", c)
+        assert 'id="di-prefs"' in home and "di-ui" in home.split('id="di-prefs"')[1][:400]
+        _, _, login = _get(base, "/login")
+        assert "di-prefs" not in login
+        # 匯出（下載成檔案）
+        code, h, dl = _get(base, "/api/prefs?download=1", c)
+        assert code == 200 and "attachment" in h.get("Content-Disposition", "") and _j.loads(dl)["prefs"]["di-ui"]
+        # 匯入：換掉，然後可以復原
+        code, j = _post(base, "/api/prefs", {"op": "import", "prefs": {"di-ui": {"v": '{"fs":"s"}'}, "di-dash": '["c1"]',
+                                                                       "bad-key": "x"}}, c)
+        assert code == 200 and j["n"] == 2 and j["undo"]
+        assert _j.loads(_get(base, "/api/prefs", c)[2])["prefs"]["di-ui"]["v"] == '{"fs":"s"}'
+        assert _post(base, "/api/undo", {"id": j["undo"]}, c)[1]["ok"]
+        after = _j.loads(_get(base, "/api/prefs", c)[2])["prefs"]
+        assert after["di-ui"]["v"] == '{"fs":"l","dn":"d"}' and after["di-dash"]["v"] is None  # 原本沒有的寫成 None（各裝置刪掉）
+        assert after["di-ui"]["at"] > got["di-ui"]["at"]  # 復原用新的時間，各裝置才會換回來
+        _, _, st = _get(base, "/status", c)
+        assert 'id="prefsbox"' in st and 'href="/api/prefs?download=1"' in st and 'id="prefsimport"' in st
+    finally:
+        srv.shutdown()
+
+
+def test_di113_compare_note_lives_in_model_notes(tmp_path):
+    import json as _j
+    from display_intel import web
+    app, srv, base, cfg = _site(tmp_path)
+    try:
+        c = _login(base)
+        key = next(iter(app.snap.records))
+        code, j = _post(base, "/api/notes", {"type": "model", "val": key, "label": "Fakebrand X", "op": "cmp", "text": "比較用的備註" * 50}, c)
+        assert code == 200 and j["ok"] and len(j["entry"]["cmp"]) == web.NOTE_CMP_LEN
+        items = _j.loads(_get(base, "/api/notes?type=model", c)[2])["items"]
+        assert any(e["val"] == key and e["cmp"] for e in items)
+        from urllib.parse import quote
+        _, _, page = _get(base, "/model?k=" + quote(key, safe=""), c)
+        assert "比較表的備註：" in page
+        # 清空就刪掉那筆（沒有其他筆記時）
+        _post(base, "/api/notes", {"type": "model", "val": key, "label": "Fakebrand X", "op": "cmp", "text": ""}, c)
+        assert not any(e["val"] == key for e in _j.loads(_get(base, "/api/notes?type=model", c)[2])["items"])
+    finally:
+        srv.shutdown()
+
+
+def _node_prefs(scen):
+    import json as _j, shutil, subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    out = subprocess.run(["node", str(root / "tests/js/prefs_sync_run.js"), str(root / "src/display_intel/web_static/app.js"),
+                          _j.dumps(scen)], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return _j.loads(out.stdout)
+
+
+LABELS = {"di-nav": "自訂選單", "di-ui": "字級與密度", "di-dash": "我的儀表板"}
+
+
+def test_di113_js_sync_rules():
+    import shutil
+    import pytest
+    if not shutil.which("node"):
+        pytest.skip("沒有 node")
+    # NAS 比較新 → 寫進瀏覽器；瀏覽器有、NAS 沒有 → 送上去；不在清單的鍵（最近搜尋）不送
+    r = _node_prefs({"labels": LABELS, "server": {"di-ui": {"v": '{"fs":"l"}', "at": "2026-12-29T01:00:00+00:00"}},
+                     "local": {"di-ui": '{"fs":"s"}', "di-nav": '{"order":[]}'}, "actions": [{"set": ["di-recent", '["x"]']}]})
+    assert r["ls"]["di-ui"] == '{"fs":"l"}'
+    assert [p["key"] for p in r["posts"]] == ["di-nav"]
+    # 之後在這台改 → 送上去
+    r = _node_prefs({"labels": LABELS, "server": {}, "local": {}, "actions": [{"set": ["di-dash", '["c1"]']}]})
+    assert r["posts"] == [{"op": "set", "key": "di-dash", "v": '["c1"]'}]
+    # 只用在這台裝置：不拿 NAS 的、也不送
+    r = _node_prefs({"labels": LABELS, "server": {"di-ui": {"v": '{"fs":"l"}', "at": "2026-12-29T01:00:00+00:00"}},
+                     "local": {"di-ui": '{"fs":"s"}', "di-local-only": '["di-ui"]'}, "actions": [{"set": ["di-ui", '{"fs":"m"}']}]})
+    assert r["ls"]["di-ui"] == '{"fs":"m"}' and r["posts"] == []
+    # 取消「只用在這台」→ 換成 NAS 上的版本
+    r = _node_prefs({"labels": LABELS, "server": {"di-ui": {"v": '{"fs":"l"}', "at": "2026-12-29T01:00:00+00:00"}},
+                     "local": {"di-ui": '{"fs":"s"}', "di-local-only": '["di-ui"]'}, "actions": [{"localOnly": ["di-ui", False]}]})
+    assert r["ls"]["di-ui"] == '{"fs":"l"}' and r["ls"]["di-local-only"] == "[]"
+    # 上次沒送成功（離線改的）：時間一樣、內容不同 → 再送一次
+    r = _node_prefs({"labels": LABELS, "server": {"di-ui": {"v": '{"fs":"l"}', "at": "2026-12-29T01:00:00+00:00"}},
+                     "local": {"di-ui": '{"fs":"s"}', "di-prefs-at": '{"di-ui":"2026-12-29T01:00:00+00:00"}'}})
+    assert [p["key"] for p in r["posts"]] == ["di-ui"] and r["ls"]["di-ui"] == '{"fs":"s"}'

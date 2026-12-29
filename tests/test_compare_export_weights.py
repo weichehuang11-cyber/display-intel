@@ -44,9 +44,10 @@ def test_i28_compare_template_has_notes_row():
     assert 'id="cmpnotes" hidden' in html and "<tfoot" in html
     assert 'class="cmpnote"' in html and 'id="cmpnoteadd"' in html
     js = APP_JS.read_text(encoding="utf-8")
-    assert "'di-cmp-notes'" in js and "localStorage.setItem(NK" in js
+    # DI-113（12-29）：備註改存 NAS（機型筆記 op=cmp）；'di-cmp-notes' 只剩第一次開新版時搬上去
+    assert "'di-cmp-notes'" in js and "op:'cmp'" in js and "localStorage.setItem(NK" not in js
     assert "nt.hidden=!notesAny(nv,nks)" in js  # 載入時全部空白就隱藏
-    assert "if(!notesAny(notesGet(),nks))nt.hidden=true" in js  # 清空後再隱藏
+    assert "if(!notesAny(nv,nks))nt.hidden=true" in js  # 清空後再隱藏
 
 
 @needs_node

@@ -14,4 +14,5 @@
 {% if nav_all %}<details class="navcfg" id="navcfg"><summary>自訂選單</summary><div id="navcfgbox"></div></details><script id="navall" type="application/json">{{ nav_all|safe }}</script>{% endif %}</footer>
 <nav class="tabbar" aria-label="手機分頁">{% for n in nav_tabs %}<a href="{{ n.href }}"><span class="ic" aria-hidden="true">{{ n.icon }}</span><span>{{ n.short }}</span>{% if n.href == "/unseen" and unseen_count %}<span class="badge">{{ unseen_count }}</span>{% endif %}</a>{% endfor %}
 <details class="more tabmore"><summary><span class="ic" aria-hidden="true">☰</span><span>更多</span></summary><div class="menu">{% for n in nav_tab_more %}<a href="{{ n.href }}">{{ n.label }}</a>{% endfor %}</div></details></nav>
+{% if user_prefs is defined %}<script id="di-prefs" type="application/json">{{ user_prefs()|safe }}</script>{% endif %}
 <script src="/static/app.js?v={{ static_v }}"></script></body></html>

@@ -16,4 +16,8 @@
 {% else %}<p class="muted">資料查核還沒有結果（第一次蒐集後才有）。</p>{% endif %}
 <p><button type="button" id="update">立即更新</button> <span id="umsg" class="muted" role="status"></span></p>
 <p class="muted">每 2 小時自動從 GitHub 拉一次程式和資料；NAS 開機後也會先拉一次。蒐集和週報照舊在 GitHub Actions 跑，週報信照舊每週日 22:00 寄出。</p>
+<h2 id="myprefs">我的設定</h2>
+<p class="muted">選單、字級、儀表板、存的條件、欄位、來源權重都存在 NAS，換一台裝置打開也一樣。想讓某一項只在這台不同（例如手機用大字），勾「只用在這台裝置」。</p>
+<div id="prefsbox"></div>
+<p class="row"><a href="/api/prefs?download=1" id="prefsexport">匯出我的設定（JSON）</a> <label>匯入設定檔 <input type="file" id="prefsimport" accept="application/json,.json"></label></p>
 <form method="post" action="/logout-all" class="inline"><button type="submit" class="small">全部登出</button></form> <span class="muted">懷疑密碼外流時：先在 NAS 改 WEB_PASSWORD（改了以後舊的登入都會失效），或按這個讓所有裝置重新登入。</span>{% endblock %}

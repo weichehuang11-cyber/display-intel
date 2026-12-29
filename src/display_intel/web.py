@@ -151,7 +151,8 @@ class StateFileBroken(ValueError):
 
 _BROKEN: dict[str, str] = {}  # 讀壞的狀態檔路徑 → 原因；修好（或刪掉）前不寫回
 # 寫入前先留一份 .bak 的狀態檔（DI-067：筆記、更正、關注這類手動累積、壞了不能重算的）
-BACKUP_FILES = {"notes.json", "pending.json", "watch.json", "watch_prefs.json", "correction_meta.json", "rumor_review.json"}
+BACKUP_FILES = {"notes.json", "pending.json", "watch.json", "watch_prefs.json", "correction_meta.json", "rumor_review.json",
+                "prefs.json"}
 
 
 def _mark_broken(path: Path, why: str):
@@ -287,6 +288,8 @@ class State:
                 return False, "這個動作已經不能復原了（超過 30 分鐘或網站重開過）"
             if u["kind"] == "seen":
                 self.restore_seen(u["data"])
+            elif u["kind"] == "prefs":
+                self.restore_prefs(u["data"])
             elif u["kind"] == "seenw":
                 self.restore_seen(u["data"]["seen"])
                 self.restore_watch(u["data"]["watch"])
@@ -444,6 +447,41 @@ class State:
                 r.pop(k, None)
             _write_json(self.rumor_review_path, r)
             return prev
+
+    # DI-113 我的設定（以前只存在瀏覽器）-------------------------------------------
+    # web-state/prefs.json：{鍵: {"v": 瀏覽器存的字串（JSON）或 None, "at": 改的時間}}。只收 PREF_KEYS 列的鍵、每項有大小上限。
+    @property
+    def prefs_path(self) -> Path:
+        return self.root / "prefs.json"
+
+    def prefs(self) -> dict:
+        with self.lock:
+            raw = _read_json(self.prefs_path, {})
+        return clean_prefs(raw)
+
+    def set_prefs(self, changes: dict) -> tuple[dict, dict]:
+        """changes：{鍵: 字串或 None（刪掉）}。回傳（改完的全部, 改之前那幾項，復原用）。"""
+        at = now_utc().isoformat()
+        with self.lock:
+            cur = self.prefs()
+            prev = {k: cur.get(k) for k in changes}
+            for k, v in changes.items():
+                if k not in PREF_KEYS:
+                    raise ValueError("不認得的設定：" + str(k)[:40])
+                if v is not None and (not isinstance(v, str) or len(v) > PREF_MAX_LEN):
+                    raise ValueError(f"「{PREF_KEYS[k]}」太大了（上限 {PREF_MAX_LEN // 1000} KB），沒有存")
+                cur[k] = {"v": v, "at": at}
+            _write_json(self.prefs_path, cur)
+            return cur, prev
+
+    def restore_prefs(self, prev: dict):
+        """復原：寫回原本的值，但時間用現在（各裝置才知道要換回來）；原本沒有的寫成 None（各裝置刪掉自己那份）。"""
+        at = now_utc().isoformat()
+        with self.lock:
+            cur = self.prefs()
+            for k, old in prev.items():
+                cur[k] = {"v": (old or {}).get("v"), "at": at}
+            _write_json(self.prefs_path, cur)
 
     # Wave 7A 筆記、收藏與報告狀態 -------------------------------------------
     @property
@@ -2557,6 +2595,30 @@ def _target_link(typ: str, val: str) -> str:
 # 對答案掛勾：收藏＝「猜這筆以後會用到」，標「已寫進報告」＝對答案；notes_view 的 stats.rate 是收藏後真的寫進報告的比例，只顯示不改任何排序或權重。
 NOTE_TYPES = {"model": "機型", "pm": "料號", "tech": "技術", "art": "文章", "sig": "訊號", "page": "頁面"}
 NOTE_TEXT_MAX, NOTE_TAG_LEN, NOTE_TAGS_MAX, NOTE_CMT_LEN, NOTE_CMTS_MAX, NOTES_MAX = 2000, 20, 12, 500, 50, 3000
+NOTE_CMP_LEN = 200  # DI-113：比較表「我的備註」併進機型筆記（cmp 欄），和原本一樣最多 200 字
+
+
+# DI-113（12-29）：這些自訂以前只存在瀏覽器（換手機、清瀏覽器資料就沒了），改成也存在 NAS 的 prefs.json。
+# 瀏覽器那份當快取；每一項可以勾「只用在這台裝置」（存在瀏覽器 di-local-only，不送 NAS）。
+# 不同步的：di-recent（最近查過）、di-cmp（正在比較哪幾款）、di-scroll、di-toast 這類暫時的狀態；di-dash-log 是儀表板的操作紀錄。
+PREF_KEYS = {"di-nav": "自訂選單", "di-ui": "字級與密度", "di-saved": "查找存的條件", "di-sig-saved": "訊號存的條件",
+             "di-cols": "查找表顯示哪些欄", "di-colw": "查找表欄寬", "di-src-weights": "來源權重", "di-dash": "我的儀表板"}
+PREF_MAX_LEN, PREF_TOTAL_MAX = 20000, 120000
+
+
+def clean_prefs(raw) -> dict:
+    out, total = {}, 0
+    for k, e in (raw.items() if isinstance(raw, dict) else []):
+        if k not in PREF_KEYS or not isinstance(e, dict):
+            continue
+        v = e.get("v")
+        if v is not None and (not isinstance(v, str) or len(v) > PREF_MAX_LEN):
+            continue
+        total += len(v or "")
+        if total > PREF_TOTAL_MAX:
+            break
+        out[k] = {"v": v, "at": str(e.get("at") or "")[:40]}
+    return out
 
 
 def note_key(typ: str, val: str) -> str:
@@ -2595,7 +2657,7 @@ def note_target(typ: str, val: str, label: str = "") -> dict | None:
 
 
 def _note_empty(e: dict) -> bool:
-    return not (e.get("note") or e.get("tags") or e.get("cmts") or e.get("bm") or e.get("report"))
+    return not (e.get("note") or e.get("tags") or e.get("cmts") or e.get("bm") or e.get("report") or e.get("cmp"))
 
 
 def clean_note_entry(e) -> dict | None:
@@ -2608,7 +2670,8 @@ def clean_note_entry(e) -> dict | None:
           for c in (e.get("cmts") or []) if isinstance(c, dict) and str(c.get("text", "")).strip()][-NOTE_CMTS_MAX:]
     out = t | {"note": str(e.get("note") or "")[:NOTE_TEXT_MAX], "tags": clean_tags(e.get("tags") or []), "cmts": cm,
                "bm": bool(e.get("bm")), "report": bool(e.get("report")), "at": str(e.get("at") or "")[:40],
-               "bm_at": str(e.get("bm_at") or "")[:40], "report_at": str(e.get("report_at") or "")[:40]}
+               "bm_at": str(e.get("bm_at") or "")[:40], "report_at": str(e.get("report_at") or "")[:40],
+               "cmp": str(e.get("cmp") or "")[:NOTE_CMP_LEN]}
     return None if _note_empty(out) else out
 
 
@@ -2633,6 +2696,8 @@ def note_apply(e: dict, op: str, data: dict, at: str) -> dict:
             raise ValueError("找不到這則備註")
         cm.pop(i)
         e["cmts"] = cm
+    elif op == "cmp":  # DI-113：比較表的備註（以前只存在瀏覽器），空白＝清掉
+        e["cmp"] = str(data.get("text") or "")[:NOTE_CMP_LEN]
     elif op == "flag":
         f = data.get("flag")
         if f not in ("bm", "report"):
@@ -2680,7 +2745,8 @@ def model_note_targets(notes: dict, rec: PanelRecord, mrow: dict) -> list[dict]:
         if t:
             e = notes.get(note_key(typ, val)) or {}
             out.append(t | {"type_label": NOTE_TYPES[typ], "note": e.get("note", ""), "tags": e.get("tags", []),
-                            "cmts": e.get("cmts", []), "bm": e.get("bm", False), "report": e.get("report", False)})
+                            "cmts": e.get("cmts", []), "bm": e.get("bm", False), "report": e.get("report", False),
+                            "cmp": e.get("cmp", "")})
     return out
 
 
@@ -3183,7 +3249,9 @@ class App:
         self.env.globals["getp"] = submission.get_path
         # 靜態檔換版就換網址，瀏覽器快取 1 小時也不會拿到舊的 app.js
         static_v = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(STATIC.glob("*")) if p.is_file())).hexdigest()[:10]
-        self.env.globals.update(version=WEB_VERSION, safe_url=archive.safe_url, static_v=static_v)
+        self.env.globals.update(version=WEB_VERSION, safe_url=archive.safe_url, static_v=static_v,
+                                # DI-113：每頁帶一份 NAS 上的設定（JSON 資料區塊），app.js 一開頁就同步進瀏覽器，不用多等一次連線
+                                user_prefs=lambda: _json_script({"prefs": self.state.prefs(), "labels": PREF_KEYS}))
 
     # 資料 ---------------------------------------------------------------
     def rebuild(self) -> Snapshot:
@@ -3780,6 +3848,15 @@ def make_handler(app: App):
                 # Wave 7A：我的筆記與收藏（只給自己看）；?type= 類型、tag= 標籤、flag=bm／report／todo
                 return self._json(200, {"ok": True} | notes_view(app.state.notes(), q.get("type", ""), q.get("tag", "")[:NOTE_TAG_LEN],
                                                                   q.get("flag", "")))
+            if path == "/api/prefs":
+                # DI-113：我的設定。?download=1 下載成檔案（匯出）
+                body = {"ok": True, "prefs": app.state.prefs(), "labels": PREF_KEYS, "version": WEB_VERSION}
+                if q.get("download"):
+                    data = json.dumps(body, ensure_ascii=False, indent=1).encode("utf-8")
+                    fn = f"display-intel-settings-{datetime.now(TZ):%Y%m%d}.json"
+                    return self._send(200, data, "application/json; charset=utf-8",
+                                      {"Content-Disposition": f'attachment; filename="{fn}"'})
+                return self._json(200, body)
             if path == "/api/issue-models":
                 return self._json(200, issue_models(snap))
             if path == "/api/palette":
@@ -3888,7 +3965,8 @@ def make_handler(app: App):
                 return self._watch_form(path)
             if self.headers.get("X-DI") != "1":
                 return self._json(403, {"ok": False, "error": "請從網頁操作"})
-            data = json.loads(self._body(2_100_000 if path in ("/api/innovation/import", "/api/submit/import") else 65536) or b"{}")
+            data = json.loads(self._body(2_100_000 if path in ("/api/innovation/import", "/api/submit/import")
+                                         else 400_000 if path == "/api/prefs" else 65536) or b"{}")
             if path.startswith("/api/submit/"):
                 return self._json(*self._submit_post(path, data if isinstance(data, dict) else {}))
             if path == "/api/seen":
@@ -3951,6 +4029,29 @@ def make_handler(app: App):
                 e = app.state.note_update(str(data.get("type", "")), str(data.get("val", "")), str(data.get("label", "")),
                                           str(data.get("op", "")), data)
                 return self._json(200, {"ok": True, "entry": e, "stats": notes_view(app.state.notes())["stats"]})
+            if path == "/api/prefs":
+                # DI-113：op＝set（{key, v}，v＝null 刪掉）／import（{prefs: {鍵: 字串或 {"v":…}}}，先留一份可復原）
+                op = str(data.get("op", ""))
+                if op == "set":
+                    k = str(data.get("key", ""))
+                    v = data.get("v")
+                    cur, _ = app.state.set_prefs({k: v if v is None else str(v)})
+                    return self._json(200, {"ok": True, "at": cur[k]["at"]})
+                if op == "import":
+                    raw = data.get("prefs")
+                    if not isinstance(raw, dict):
+                        raise ValueError("檔案裡沒有設定")
+                    ch = {}
+                    for k, v in raw.items():
+                        v = v.get("v") if isinstance(v, dict) else v
+                        if k in PREF_KEYS and (v is None or isinstance(v, str)):
+                            ch[k] = v
+                    if not ch:
+                        raise ValueError("檔案裡沒有認得的設定")
+                    cur, prev = app.state.set_prefs(ch)
+                    uid = app.state.push_undo("prefs", prev, f"匯入 {len(ch)} 項設定")
+                    return self._json(200, {"ok": True, "prefs": cur, "n": len(ch), "undo": uid})
+                raise ValueError("不認得的動作")
             if path == "/api/undo":
                 ok, msg = app.state.undo(str(data.get("id", "")))
                 if ok:
