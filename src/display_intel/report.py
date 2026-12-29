@@ -530,6 +530,25 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
     # 詳細規格附錄：有亮點、資料多的排前面（手機版只顯示前 mobile_cards 款）
     ctx["appendix"] = sorted(ctx["new_panels"], key=lambda c: (not c.get("tags"), -c["score_pct"], c["brand"].lower()))
     ctx["mobile_cards"] = (cfg.get("report") or {}).get("mobile_cards", 8)
+    # DI-106（12-29）：信只留這期要看的（Gmail 超過約 102 KB 會截斷），其他收在附件 Excel 與網頁版，信裡每段寫在哪一頁
+    rcfg = cfg.get("report") or {}
+    ctx["mail_cards"] = rcfg.get("mail_cards", ctx["mobile_cards"])           # 新機詳細規格卡片
+    ctx["mail_max_updates"] = rcfg.get("mail_max_updates", 15)                 # 規格更新列幾款
+    pick_n = rcfg.get("mail_max_models", 12)                                   # 新機比較表列幾款
+    pick = {o["rec"].key for c in ctx["appendix"][:pick_n] for o in (c.get("options") or [c])}
+    ctx["compare_mail"] = []
+    for seg in ctx["compare_new"]:
+        rows, keep = [], False
+        for r in seg["rows"]:
+            if r["label"]:
+                keep = r["rec"].key in pick
+            if keep:
+                rows.append(r)
+        if rows:
+            ctx["compare_mail"].append({"name": seg["name"], "rows": rows, "shown": sum(1 for r in rows if r["label"]),
+                                        "total": sum(1 for r in seg["rows"] if r["label"])})
+    ctx["compare_mail_n"] = sum(x["shown"] for x in ctx["compare_mail"])
+    ctx["mail_grid"] = [[{"key": k, "head": h, "unit": u, "span": n} for k, h, u, n in row] for row in MAIL_GRID]
     if ctx["kpis"]:
         ctx["kpis"][0] = {"label": "新機型", "value": str(len(ctx["new_panels"])),
                           "note": f"共 {len(new_panels)} 種螢幕選配"}
@@ -834,6 +853,12 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
             prefill.append(row)
     write_template(wb.create_sheet("人工更正", 1), prefill)  # 放在第二頁，方便找
 
+    # DI-111（12-29）：名詞解釋從信尾搬到這裡（全部名詞都列，這期信裡出現的標「本期」）
+    wsg = wb.create_sheet("名詞")
+    used = {t for t, _ in ctx.get("glossary") or []}
+    sheet(wsg, ["名詞", "說明", "本期信裡有"], [[t, desc, "本期" if t in used else ""] for t, desc in analytics.TERMS])
+    wsg.column_dimensions["B"].width = 90
+
     wsf = wb.create_sheet("欄位來源")
     rows_f = []
     for rec in db.all_panels():
@@ -886,6 +911,9 @@ def build_report(db: DB, cfg: dict, llm=None) -> tuple[dict, str, Path, list[int
     from .archive import safe_url
     from .config import env
     ctx["web_url"] = safe_url(env("WEB_URL")) if env("WEB_URL").lower().startswith("https://") else ""
+    base = ctx["web_url"].rstrip("/")
+    ctx["web_issue"] = f"{base}/issue/{ctx['date']}" if base else ""  # DI-106：「全部 N 筆」連到網頁版這一期
+    ctx["web_howto"] = f"{base}/howto#glossary" if base else ""
     ctx["highlights"] = highlights(ctx, llm)
     ctx["glossary"] = []
     html = render_html(ctx)
@@ -991,7 +1019,11 @@ def _tech_cell(rec: PanelRecord) -> str:
 DESKTOP_COLS = [("size", "尺寸", "吋", 6), ("tech", "面板", "", 9), ("res", "解析度", "", 13), ("refresh", "刷新", "Hz", 7),
                 ("response", "反應", "ms", 6), ("sdr", "SDR", "nits", 7), ("hdr", "HDR", "nits", 7), ("gamut", "色域", "%", 17),
                 ("surface", "表面", "", 9), ("touch", "觸控", "", 5), ("maker", "面板廠", "", 14)]
-# 手機版：一個選配兩排、每排 4 格，上下排欄位固定
+# DI-106（12-29）：信裡的比較表電腦、手機同一份：一個選配兩排、每排 6 格（電腦版的 11 項規格都在）
+MAIL_GRID = [[("sizetech", "尺寸／面板", "吋", 1), ("res", "解析度", "", 1), ("refresh", "刷新", "Hz", 1), ("response", "反應", "ms", 1),
+              ("sdr", "SDR", "nits", 1), ("hdr", "HDR", "nits", 1)],
+             [("gamut", "色域", "%", 2), ("surface", "表面", "", 1), ("touch", "觸控", "", 1), ("maker", "面板廠", "", 2)]]
+# 手機版：一個選配兩排、每排 4 格，上下排欄位固定（網頁版與舊信用）
 MOBILE_GRID = [[("sizetech", "尺寸／面板", "吋"), ("res", "解析度", ""), ("refresh", "刷新", "Hz"), ("sdr", "亮度", "nits")],
                [("gamut", "色域", "%"), ("surface", "表面", ""), ("maker", "面板廠", ""), ("touch", "觸控", "")]]
 

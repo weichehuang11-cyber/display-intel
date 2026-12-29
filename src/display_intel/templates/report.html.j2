@@ -1,397 +1,294 @@
-{#- 郵件用 HTML：只用 inline style 與 table，Gmail／Outlook／手機都能正常顯示 -#}
-{%- macro src(r) -%}{% if r.source_url %}<a href="{{ r.source_url|href }}" style="color:#1f5fa8;text-decoration:none;">{{ r.source_name or "來源" }} ›</a>{% endif %}{%- endmacro -%}
-{%- macro badge(code, label) -%}
-{%- set colors = {"A": "#1e7d4f", "B": "#2f6fb0", "C": "#6b6b6b", "D": "#b4580a", "E": "#999999"} -%}
-<span style="display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;line-height:18px;color:#fff;background:{{ colors.get(code, '#6b6b6b') }};">{{ label }}</span>
-{%- endmacro -%}
-{%- macro tagchip(t) -%}<span style="display:inline-block;padding:1px 7px;margin:2px 4px 0 0;border-radius:10px;font-size:11px;line-height:18px;color:#7a4b00;background:#fff1d6;">★ {{ t }}</span>{%- endmacro -%}
-{%- macro h2(text, color="#1f5fa8") -%}<h2 style="font-size:17px;margin:28px 0 10px;padding-left:10px;border-left:4px solid {{ color }};">{{ text }}</h2>{%- endmacro -%}
+{#- 郵件用 HTML（DI-106，12-29 瘦身 3）：樣式放在 <style> 的 class（Gmail、Apple Mail、Outlook 都支援），不再每一格寫 inline style；
+    電腦、手機同一份排版（窄螢幕只縮字），不再整段畫兩次。信只留「這期要看的」，完整清單收在附件 Excel 和網頁版，
+    每段尾巴寫在哪一頁。Gmail 超過約 102 KB 會截斷，tests 有大小檢查。 -#}
+{%- macro src(r) -%}{% if r.source_url %}<a href="{{ r.source_url|href }}">{{ r.source_name or "來源" }} ›</a>{% endif %}{%- endmacro -%}
+{%- macro badge(code, label) -%}<span class="chip c{{ code if code in "ABCDE" else "C" }}">{{ label }}</span>{%- endmacro -%}
+{%- macro tagchip(t) -%}<span class="chip tg">★ {{ t }}</span>{%- endmacro -%}
+{%- macro h2(text, color="") -%}<h2{% if color %} class="{{ color }}"{% endif %}>{{ text }}</h2>{%- endmacro -%}
 {#- 系統健康的燈號：色點＋字（12-29 拿掉原本的彩色圓點表情符號） -#}
-{%- macro lv(level) -%}{% set lc = {"ok": "#1e7d4f", "warn": "#a16207", "bad": "#c62828"} %}<span style="color:{{ lc.get(level, '#6b6b6b') }};font-weight:bold;">● {{ {"ok": "正常", "warn": "注意", "bad": "需處理"}.get(level, level) }}</span>{%- endmacro -%}
+{%- macro lv(level) -%}<b class="lv-{{ level if level in ('ok', 'warn', 'bad') else 'warn' }}">● {{ {"ok": "正常", "warn": "注意", "bad": "需處理"}.get(level, level) }}</b>{%- endmacro -%}
+{#- 去哪裡看完整的：附件 Excel 的分頁，有網頁版網址時加連結 -#}
+{%- macro more(sheet, n=None, anchor="") -%}<p class="more">{% if n %}全部 {{ n }} 筆：{% else %}完整的：{% endif %}附件 Excel「{{ sheet }}」{% if web_issue %}、<a href="{{ (web_issue ~ anchor)|href }}">網頁版這一期</a>{% endif %}</p>{%- endmacro -%}
 {%- macro card(c, show_changes=False) -%}
-<div style="border:1px solid #e3e6ea;border-radius:10px;padding:12px 14px;margin:0 0 10px;background:#fff;">
-  <div style="font-size:15px;font-weight:bold;line-height:1.4;">{{ c.brand }} {{ c.model }}</div>
-  <div style="margin:4px 0 6px;">{{ badge(c.conf_code, c.confidence) }} <span style="display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;line-height:18px;color:{% if c.score_pct >= 70 %}#1e7d4f{% elif c.score_pct >= 40 %}#8a6100{% else %}#b42318{% endif %};background:#f1f3f5;">規格 {{ c.score }}</span>{% if c.options|length > 1 %} <span style="font-size:11px;color:#777;">{{ c.options|length }} 種螢幕選配</span>{% endif %} {% for t in c.tags %}{{ tagchip(t) }}{% endfor %}</div>
+<div class="box">
+  <div class="t">{{ c.brand }} {{ c.model }}</div>
+  <div class="mb">{{ badge(c.conf_code, c.confidence) }} <span class="chip sc{{ 2 if c.score_pct >= 70 else 1 if c.score_pct >= 40 else 0 }}">規格 {{ c.score }}</span>{% if c.options|length > 1 %} <span class="nt">{{ c.options|length }} 種螢幕選配</span>{% endif %} {% for t in c.tags %}{{ tagchip(t) }}{% endfor %}</div>
   {% for o in c.options %}
-  <div style="{% if not loop.first %}border-top:1px dashed #e3e6ea;margin-top:8px;padding-top:8px;{% endif %}">
-    {% if c.options|length > 1 %}<div style="font-size:11px;color:#999;">選配 {{ loop.index }}</div>{% endif %}
-    {% if o.screen %}<div style="font-size:14px;line-height:1.6;">螢幕｜{{ o.screen }}</div>{% endif %}
-    {% if o.bright %}<div style="font-size:14px;line-height:1.6;">亮度｜{{ o.bright }}</div>{% endif %}
-    <div {% if not o.gamut %}class="d-only" {% endif %}style="font-size:14px;line-height:1.6;{% if not o.gamut %}color:#999;{% endif %}">色域｜{{ o.gamut or "未標示" }}</div>
-    <div {% if not o.surface %}class="d-only" {% endif %}style="font-size:14px;line-height:1.6;{% if not o.surface %}color:#999;{% endif %}">表面｜{{ o.surface or "未標示" }}</div>
-    <div {% if not o.touch %}class="d-only" {% endif %}style="font-size:14px;line-height:1.6;{% if not o.touch %}color:#999;{% endif %}">{{ o.touch or "觸控：未標示" }}</div>
-    {% if o.optics or o.structure or o.mechanics or o.interface %}
-    <div style="font-size:12px;line-height:1.7;color:#555;margin-top:2px;">
-      {% if o.optics %}<div>光學｜{{ o.optics }}</div>{% endif %}
-      {% if o.structure %}<div>結構｜{{ o.structure }}</div>{% endif %}
-      {% if o.mechanics %}<div>機構｜{{ o.mechanics }}</div>{% endif %}
-      {% if o.interface %}<div>介面｜{{ o.interface }}</div>{% endif %}
-    </div>
-    {% endif %}
-    <div style="font-size:14px;line-height:1.6;{% if not o.panel_known %}color:#999;{% endif %}">面板｜{{ o.panel if o.panel_known else "待確認" }}</div>
-    {% if o.extras %}<div style="font-size:13px;line-height:1.6;color:#555;">{{ o.extras }}</div>{% endif %}
-    {% if o.price %}<div style="font-size:13px;line-height:1.6;color:#555;">價格｜{{ o.price }}</div>{% endif %}
-    {% if o.derived %}<div style="font-size:12px;line-height:1.6;color:#888;">{{ o.derived }}</div>{% endif %}
-    {% if o.provenance|length > 1 %}<div style="font-size:11.5px;line-height:1.6;color:#888;margin-top:2px;">出處｜{% for p in o.provenance %}{% if p.url %}<a href="{{ p.url|href }}" style="color:#1f5fa8;text-decoration:none;">{{ p.label }}</a>{% else %}{{ p.label }}{% endif %}：{{ p.fields }}{% if not loop.last %}；{% endif %}{% endfor %}</div>{% endif %}
-    {% if o.platform %}<div style="font-size:12px;line-height:1.6;color:#999;">平台：{{ o.platform }}</div>{% endif %}
-    {% if show_changes and o.changes %}<div style="font-size:13px;line-height:1.6;color:#1e7d4f;margin-top:4px;">更新：{{ o.changes }}</div>{% endif %}
+  <div{% if not loop.first %} class="opt"{% endif %}>
+    {% if c.options|length > 1 %}<div class="nt">選配 {{ loop.index }}</div>{% endif %}
+    {% if o.screen %}<div class="ln">螢幕｜{{ o.screen }}</div>{% endif %}
+    {% if o.bright %}<div class="ln">亮度｜{{ o.bright }}</div>{% endif %}
+    {% if o.gamut %}<div class="ln">色域｜{{ o.gamut }}</div>{% endif %}
+    {% if o.surface %}<div class="ln">表面｜{{ o.surface }}</div>{% endif %}
+    {% if o.touch %}<div class="ln">{{ o.touch }}</div>{% endif %}
+    {% if o.optics or o.structure or o.mechanics or o.interface %}<div class="sm g5">
+      {% if o.optics %}<div>光學｜{{ o.optics }}</div>{% endif %}{% if o.structure %}<div>結構｜{{ o.structure }}</div>{% endif %}
+      {% if o.mechanics %}<div>機構｜{{ o.mechanics }}</div>{% endif %}{% if o.interface %}<div>介面｜{{ o.interface }}</div>{% endif %}</div>{% endif %}
+    <div class="ln{% if not o.panel_known %} g9{% endif %}">面板｜{{ o.panel if o.panel_known else "待確認" }}</div>
+    {% if o.extras %}<div class="sm g5">{{ o.extras }}</div>{% endif %}
+    {% if o.price %}<div class="sm g5">價格｜{{ o.price }}</div>{% endif %}
+    {% if o.derived %}<div class="nt">{{ o.derived }}</div>{% endif %}
+    {% if o.provenance|length > 1 %}<div class="nt">出處｜{% for p in o.provenance %}{% if p.url %}<a href="{{ p.url|href }}">{{ p.label }}</a>{% else %}{{ p.label }}{% endif %}：{{ p.fields }}{% if not loop.last %}；{% endif %}{% endfor %}</div>{% endif %}
+    {% if o.platform %}<div class="nt">平台：{{ o.platform }}</div>{% endif %}
+    {% if show_changes and o.changes %}<div class="ln up">更新：{{ o.changes }}</div>{% endif %}
   </div>
   {% endfor %}
-  <div style="font-size:12px;margin-top:6px;">{% for o in c.sources %}{{ src(o) }}{% if not loop.last %}　{% endif %}{% endfor %}</div>
+  <div class="sm mt">{% for o in c.sources %}{{ src(o) }}{% if not loop.last %}　{% endif %}{% endfor %}</div>
 </div>
 {%- endmacro -%}
-{%- macro mk(r, key) -%}{% set m = (r.marks or {}).get(key) %}{% if m %}<sup title="{{ m[1] }}" style="color:#b4580a;font-size:9px;margin-left:1px;">{{ m[0] }}</sup>{% endif %}{%- endmacro -%}
-{%- macro best(r, key, text) -%}{% if key in r.best %}<b style="color:#1e7d4f;background:#e8f5ec;padding:0 3px;border-radius:3px;">{{ text }}</b>{% else %}{{ text }}{% endif %}{{ mk(r, key) }}{%- endmacro -%}
-{#- 規格比較表。電腦版：一排一個選配、固定欄寬、置中。手機版（600px 以下）：一個選配兩排、每排 4 格，上下排欄位固定。
-    兩版都是「一格一項規格、單位在表頭、沒資料顯示淡灰 –」。 -#}
-{%- macro cell(r, c, mobile=False) -%}{% set txt = c.mtext if mobile else c.text %}{% if txt %}{% if c.best and c.best in r.best %}<b style="color:#1e7d4f;background:#e8f5ec;padding:0 3px;border-radius:3px;">{{ txt }}</b>{% else %}{{ txt }}{% endif %}{% if c.mark %}{{ mk(r, c.mark) }}{% endif %}{% else %}<span style="color:#c9ced6;">–</span>{% endif %}{%- endmacro -%}
-{%- macro cmp_name(r, n) -%}
-<tr style="background:#eef2f7;border-top:2px solid #cfd6df;">
-  <td colspan="{{ n }}" style="padding:7px 8px 5px;font-size:13px;line-height:1.4;text-align:left;">
-    <b>{% if r.source_url %}<a href="{{ r.source_url|href }}" style="color:#1a1a1a;text-decoration:none;">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}</b>
-    <span style="font-size:11px;white-space:nowrap;color:{% if r.score_pct >= 70 %}#1e7d4f{% elif r.score_pct >= 40 %}#8a6100{% else %}#b42318{% endif %};">　規格 {{ r.score }}</span>
-    {% if r.updated %}<span style="font-size:11px;color:#1e7d4f;white-space:nowrap;">　● {{ period_label }}有更新</span>{% endif %}
-    {% for tg in r.tags or [] %}<span style="font-size:11px;color:#a16207;white-space:nowrap;">　★ {{ tg }}</span>{% endfor %}
-    {% if r.price %}<span style="font-size:11px;color:#52514e;white-space:nowrap;">　{{ r.price }}</span>{% endif %}
-  </td>
-</tr>
-{%- endmacro -%}
+{%- macro mk(r, key) -%}{% set m = (r.marks or {}).get(key) %}{% if m %}<sup title="{{ m[1] }}">{{ m[0] }}</sup>{% endif %}{%- endmacro -%}
+{#- 規格比較表：一個選配兩排、每排 6 格（電腦、手機同一份）。一格一項規格、單位在表頭、沒資料顯示淡灰 – -#}
+{%- macro cell(r, c, wide=False) -%}{% set txt = c.text if wide else c.mtext %}{% if txt %}{% if c.best and c.best in r.best %}<b class="best">{{ txt }}</b>{% else %}{{ txt }}{% endif %}{% if c.mark %}{{ mk(r, c.mark) }}{% endif %}{% else %}<span class="na">–</span>{% endif %}{%- endmacro -%}
 {%- macro cmp_table(rows) -%}
-<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;table-layout:fixed;background:#fff;border:1px solid #d5dae1;">
-  <colgroup>{% for c in spec_cols %}<col width="{{ c.width }}%">{% endfor %}</colgroup>
-  <tr style="background:#1f3a5f;color:#fff;font-size:11px;line-height:1.3;">
-    {% for c in spec_cols %}<th style="padding:6px 2px;font-weight:600;text-align:center;">{{ c.head }}<br><span style="font-weight:normal;color:#c7d2e0;">{{ c.unit or "&nbsp;"|safe }}</span></th>{% endfor %}
-  </tr>
-  {% for r in rows %}{% if r.label %}{{ cmp_name(r, spec_cols|length) }}{% endif %}
-  <tr style="border-top:1px solid #edf0f3;">
-    {% for c in spec_cols %}<td style="padding:6px 2px;font-size:12px;line-height:1.35;text-align:center;font-variant-numeric:tabular-nums;">{{ cell(r, r.cells[c.key]) }}</td>{% endfor %}
-  </tr>
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" class="cmp">
+  {% for row in mail_grid %}<tr class="hd{{ loop.index }}">{% for c in row %}<th{% if c.span > 1 %} colspan="{{ c.span }}"{% endif %}>{{ c.head }}{% if c.unit %} <span>{{ c.unit }}</span>{% endif %}</th>{% endfor %}</tr>{% endfor %}
+  {% for r in rows %}{% if r.label %}
+  <tr class="nm"><td colspan="6"><b>{% if r.source_url %}<a href="{{ r.source_url|href }}" class="k">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}</b>
+    <span class="nt sc{{ 2 if r.score_pct >= 70 else 1 if r.score_pct >= 40 else 0 }}">　規格 {{ r.score }}</span>{% if r.updated %}<span class="nt up">　● {{ period_label }}有更新</span>{% endif %}
+    {% for tg in r.tags or [] %}<span class="nt tgc">　★ {{ tg }}</span>{% endfor %}{% if r.price %}<span class="nt">　{{ r.price }}</span>{% endif %}</td></tr>{% endif %}
+  {% for row in mail_grid %}<tr class="r{{ loop.index }}">{% for c in row %}<td{% if c.span > 1 %} colspan="{{ c.span }}"{% endif %}>{{ cell(r, r.cells[c.key], c.span > 1) }}</td>{% endfor %}</tr>{% endfor %}
   {% endfor %}
 </table>
-{%- endmacro -%}
-{%- macro cmp_table_m(rows) -%}
-<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;table-layout:fixed;background:#fff;border:1px solid #d5dae1;">
-  <colgroup><col width="30%"><col width="27%"><col width="19%"><col width="24%"></colgroup>
-  {% for row in mobile_grid %}{% set top = loop.first %}
-  <tr style="background:{{ '#1f3a5f' if top else '#34557d' }};color:#fff;font-size:11px;line-height:1.3;">
-    {% for c in row %}<th style="padding:{{ '6px 2px 3px' if top else '3px 2px 6px' }};font-weight:600;text-align:center;">{{ c.head }}{% if c.unit %} <span style="font-weight:normal;color:#c7d2e0;">{{ c.unit }}</span>{% endif %}</th>{% endfor %}
-  </tr>
-  {% endfor %}
-  {% for r in rows %}{% if r.label %}{{ cmp_name(r, 4) }}{% endif %}
-  {% for row in mobile_grid %}{% set top = loop.first %}
-  <tr style="{% if top %}border-top:1px solid #dfe4ea;{% else %}border-top:1px dotted #edf0f3;{% endif %}">
-    {% for c in row %}<td style="padding:{{ '7px 2px 3px' if top else '3px 2px 7px' }};font-size:12.5px;line-height:1.35;text-align:center;vertical-align:middle;font-variant-numeric:tabular-nums;">{{ cell(r, r.cells[c.key], True) }}</td>{% endfor %}
-  </tr>
-  {% endfor %}
-  {% endfor %}
-</table>
-{%- endmacro -%}
-{%- macro cmp_block(rows) -%}
-<div class="d-only">{{ cmp_table(rows) }}</div>
-<div class="m-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;">{{ cmp_table_m(rows) }}</div>
 {%- endmacro -%}
 <!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ subject }}</title>
 <style>
-/* 手機版（寬度 600px 以下）：比較表改成精簡列表、附錄只留前幾款。不支援的郵件程式會照舊顯示電腦版。 */
-@media only screen and (max-width:600px) {
-  .d-only { display:none !important; }
-  .m-only { display:block !important; max-height:none !important; overflow:visible !important; }
-  .wrap { padding:14px 10px !important; }
-}
+body{margin:0;padding:0;background:#f2f4f7;font-family:-apple-system,'Segoe UI','PingFang TC','Microsoft JhengHei',sans-serif;color:#222}
+.wrap{max-width:720px;margin:0 auto;padding:20px 14px;background:#f7f8fa}
+a{color:#1f5fa8;text-decoration:none}a.k{color:#1a1a1a}
+h2{font-size:17px;margin:28px 0 10px;padding-left:10px;border-left:4px solid #1f5fa8}
+h2.gr{border-left-color:#1e7d4f}h2.te{border-left-color:#0f766e}h2.pu{border-left-color:#5b3fa8}h2.or{border-left-color:#b4580a}h2.sl{border-left-color:#64748b}h2.gy{border-left-color:#999}h2.am{border-left-color:#d08a00}h2.ht{border-left-color:#475569}
+h3{font-size:14px;margin:16px 0 6px}
+.top{color:#777;font-size:13px;margin-bottom:14px}.hd{font-size:13px;margin:-8px 0 14px;color:#555}
+.box{border:1px solid #e3e6ea;border-radius:10px;padding:12px 14px;margin:0 0 10px;background:#fff}
+.t{font-size:15px;font-weight:bold;line-height:1.4}.mb{margin:4px 0 6px}.mt{margin-top:6px}
+.ln{font-size:14px;line-height:1.6}.sm{font-size:12px;line-height:1.7}.nt{font-size:11px;color:#888}
+.g5{color:#555}.g9{color:#999}.up{color:#1e7d4f}.tgc{color:#a16207}
+.opt{border-top:1px dashed #e3e6ea;margin-top:8px;padding-top:8px}
+.chip{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;line-height:18px;color:#fff;background:#6b6b6b}
+.cA{background:#1e7d4f}.cB{background:#2f6fb0}.cD{background:#b4580a}.cE{background:#999}
+.chip.tg{margin:2px 4px 0 0;color:#7a4b00;background:#fff1d6}.chip.sc0,.chip.sc1,.chip.sc2{background:#f1f3f5}
+.sc2{color:#1e7d4f}.sc1{color:#8a6100}.sc0{color:#b42318}
+.lv-ok{color:#1e7d4f}.lv-warn{color:#a16207}.lv-bad{color:#c62828}
+ul.l{font-size:14px;line-height:1.75;padding-left:20px;margin:0}
+.kp{background:#fff;border:1px solid #e3e6ea;border-radius:10px;padding:10px 12px;vertical-align:top}
+.kp div{font-size:12px;color:#777}.kp b{display:block;font-size:22px;line-height:1.3;color:#222}.kp i{font-style:normal;font-size:11px;color:#999}
+table.tb{border-collapse:collapse;width:100%;font-size:13px;background:#fff;border:1px solid #e3e6ea}
+table.tb th{background:#eef0f6;text-align:left;padding:6px}table.tb td{border-top:1px solid #e3e6ea;padding:6px;vertical-align:top}
+table.tb td.r,table.tb th.r{text-align:right}table.tb td.c,table.tb th.c{text-align:center}
+table.cmp{border-collapse:collapse;table-layout:fixed;width:100%;background:#fff;border:1px solid #d5dae1}
+table.cmp th{background:#1f3a5f;color:#fff;font-size:11px;line-height:1.3;padding:5px 2px;font-weight:600;text-align:center}
+table.cmp tr.hd2 th{background:#34557d}table.cmp th span{font-weight:normal;color:#c7d2e0}
+table.cmp td{padding:5px 2px;font-size:12px;line-height:1.35;text-align:center;font-variant-numeric:tabular-nums}
+table.cmp tr.nm td{background:#eef2f7;border-top:2px solid #cfd6df;text-align:left;padding:7px 8px 5px;font-size:13px;line-height:1.4}
+table.cmp tr.r2 td{border-top:1px dotted #edf0f3}
+.best{color:#1e7d4f;background:#e8f5ec;padding:0 3px;border-radius:3px}.na{color:#c9ced6}sup{color:#b4580a;font-size:9px;margin-left:1px}
+.more{font-size:13px;margin:6px 0 0;color:#555}
+.foot{font-size:12px;color:#888;line-height:1.7}hr{border:none;border-top:1px solid #e3e6ea;margin:24px 0 12px}
+@media only screen and (max-width:600px){.wrap{padding:14px 10px!important}table.cmp td{font-size:11px!important}table.cmp th{font-size:10px!important}}
 </style></head>
-<body style="margin:0;padding:0;background:#f2f4f7;font-family:-apple-system,'Segoe UI','PingFang TC','Microsoft JhengHei',sans-serif;color:#222;">
-<div class="wrap" style="max-width:720px;margin:0 auto;padding:20px 14px;background:#f7f8fa;">
+<body>
+<div class="wrap">
 
   <div style="font-size:21px;font-weight:bold;margin:0 0 2px;">{{ title }}</div>
-  <div style="color:#777;font-size:13px;margin-bottom:14px;">{{ date }}（週{{ weekday }}）・{{ period }}</div>
-  {% if health %}<div style="font-size:13px;margin:-8px 0 14px;color:#555;">系統狀態：{{ lv(health.level) }} {{ health.summary }}{% if health.level != "ok" %}（見文末「系統健康與資料查核」）{% endif %}</div>{% endif %}
-  {% if web_url %}<div style="font-size:13px;margin:-8px 0 14px;color:#555;">網頁版（查歷期、更正、分析、沒看過的趨勢）：<a href="{{ web_url }}" style="color:#0b6bcb;">打開 NAS 網頁版</a>（只有你的 Tailscale 裝置連得到）</div>{% endif %}
+  <div class="top">{{ date }}（週{{ weekday }}）・{{ period }}</div>
+  {% if health %}<div class="hd">系統狀態：{{ lv(health.level) }} {{ health.summary }}{% set bad = (health.ops + health.quality)|rejectattr("level", "equalto", "ok")|list %}{% if bad %}：{% for c in bad %}{{ c.name }}{% if not loop.last %}、{% endif %}{% endfor %}（細節在文末「系統健康與資料查核」）{% endif %}</div>{% endif %}
+  {% if web_url %}<div class="hd">網頁版（查歷期、更正、分析、沒看過的趨勢）：<a href="{{ web_url }}">打開 NAS 網頁版</a>（只有你的 Tailscale 裝置連得到）</div>{% endif %}
 
   {#- 關鍵數字：2 欄 × 2 列，手機也排得下 -#}
   <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:separate;border-spacing:6px;">
-    {% for row in kpis|batch(2) %}
-    <tr>
-      {% for k in row %}
-      <td width="50%" style="background:#fff;border:1px solid #e3e6ea;border-radius:10px;padding:10px 12px;vertical-align:top;">
-        <div style="font-size:12px;color:#777;">{{ k.label }}</div>
-        <div style="font-size:22px;font-weight:bold;line-height:1.3;">{{ k.value }}</div>
-        <div style="font-size:11px;color:#999;">{{ k.note }}</div>
-      </td>
-      {% endfor %}
-    </tr>
-    {% endfor %}
+    {% for row in kpis|batch(2) %}<tr>{% for k in row %}<td width="50%" class="kp"><div>{{ k.label }}</div><b>{{ k.value }}</b><i>{{ k.note }}</i></td>{% endfor %}</tr>{% endfor %}
   </table>
 
   {{ h2(period_label ~ "重點") }}
-  <ul style="font-size:14px;line-height:1.75;padding-left:20px;margin:0;">
-    {% for h in highlights %}<li>{{ h }}</li>{% endfor %}
-  </ul>
+  <ul class="l">{% for h in highlights %}<li>{{ h }}</li>{% endfor %}</ul>
 
   {% if standouts %}
-  {{ h2("亮點", "#d08a00") }}
-  <ul style="font-size:14px;line-height:1.75;padding-left:20px;margin:0;">
-    {% for s in standouts %}<li>{{ s }}</li>{% endfor %}
-  </ul>
+  {{ h2("亮點", "am") }}
+  <ul class="l">{% for s in standouts %}<li>{{ s }}</li>{% endfor %}</ul>
   {% endif %}
 
   {% if compare_new %}
   {{ h2("新機規格比較（" ~ new_panels|length ~ " 款）") }}
-  <div style="font-size:11px;color:#888;margin:-4px 0 8px;">依尺寸分組；<b style="color:#1e7d4f;background:#e8f5ec;padding:0 3px;border-radius:3px;">綠底</b> 為組內最佳值；* 表示由面板型號推算；小字 <span style="color:#b4580a;">傳</span>＝傳聞、<span style="color:#b4580a;">面</span>＝面板原廠規格、<span style="color:#b4580a;">✎</span>＝人工更正；規格＝13 項重點規格已知幾項。點機型名稱可看來源。</div>
-  {% for seg in compare_new %}
-  <div style="font-size:13px;font-weight:bold;color:#1f3a5f;margin:12px 0 4px;">{{ seg.name }}（{{ seg.rows|selectattr("label")|list|length }} 款）</div>
-  {{ cmp_block(seg.rows) }}
+  <div class="nt" style="margin:-4px 0 8px;">依尺寸分組；<b class="best">綠底</b> 為組內最佳值；* 表示由面板型號推算；小字 <sup>傳</sup>＝傳聞、<sup>面</sup>＝面板原廠規格、<sup>✎</sup>＝人工更正；規格＝13 項重點規格已知幾項。點機型名稱可看來源。{% if compare_mail_n < new_panels|length %}信裡列有亮點、資料最完整的 {{ compare_mail_n }} 款。{% endif %}</div>
+  {% for seg in compare_mail %}
+  <h3>{{ seg.name }}（{{ seg.shown }}{% if seg.shown < seg.total %}／{{ seg.total }}{% endif %} 款）</h3>
+  {{ cmp_table(seg.rows) }}
   {% endfor %}
+  {% if compare_mail_n < new_panels|length %}{{ more("比較表", new_panels|length, "#new") }}{% endif %}
   {% endif %}
 
   {% if updates %}
   {{ h2("規格更新（" ~ updates|length ~ "）") }}
-  {% for c in updates %}{{ card(c, True) }}{% endfor %}
+  <ul class="l" style="font-size:13px;">{% for c in updates[:mail_max_updates] %}<li><b>{{ c.brand }} {{ c.model }}</b>：{% for o in c.options %}{% if o.changes %}{{ o.changes }}{% if not loop.last %}；{% endif %}{% endif %}{% endfor %}</li>{% endfor %}</ul>
+  {% if updates|length > mail_max_updates %}{{ more("本週摘要」「" ~ period_label ~ "明細", updates|length, "#updated") }}{% endif %}
   {% endif %}
 
   {% if confirmed %}
-  {{ h2("傳聞已證實（" ~ confirmed|length ~ "）", "#1e7d4f") }}
+  {{ h2("傳聞已證實（" ~ confirmed|length ~ "）", "gr") }}
   {% for c in confirmed %}{{ card(c, True) }}{% endfor %}
   {% endif %}
 
   {% if watch_cmp and (watch_cmp.rows or watch_cmp.pending) %}
-  {{ h2("關注機型比較（" ~ (watch_cmp.rows|length) ~ " 款已建檔）", "#0f766e") }}
-  <div style="font-size:11px;color:#888;margin:-4px 0 8px;">不論有沒有新聞都會追蹤，每月回查；每款顯示資料最完整的選配，完整清單見 Excel。</div>
-  {% if watch_cmp.rows %}{{ cmp_block(watch_cmp.rows) }}{% endif %}
-  {% if watch_cmp.pending %}<div class="m-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:11px;color:#999;margin-top:6px;">另有 {{ watch_cmp.pending|length }} 款尚未建檔，系統會陸續補上（清單見 Excel「關注機型」或電腦版）。</div>
-  <div class="d-only" style="font-size:11px;color:#999;margin-top:6px;">尚未建檔：{% for p in watch_cmp.pending %}{{ p.name }}（{{ p.status }}）{% if not loop.last %}、{% endif %}{% endfor %}</div>{% endif %}
+  {{ h2("關注機型比較（" ~ (watch_cmp.rows|length) ~ " 款已建檔）", "te") }}
+  {% set wrows = watch_cmp.rows|selectattr("updated")|list %}
+  <div class="nt" style="margin:-4px 0 8px;">不論有沒有新聞都會追蹤，每月回查；每款顯示資料最完整的選配。{% if wrows|length < watch_cmp.rows|length %}信裡只列{{ period_label }}有更新的 {{ wrows|length }} 款，其餘 {{ watch_cmp.rows|length - wrows|length }} 款沒變動。{% endif %}</div>
+  {% if wrows %}{{ cmp_table(wrows) }}{% elif watch_cmp.rows %}<p class="sm g5">{{ period_label }}關注機型都沒有變動。</p>{% endif %}
+  {% if watch_cmp.pending %}<div class="nt mt">尚未建檔：{% for p in watch_cmp.pending %}{{ p.name }}（{{ p.status }}）{% if not loop.last %}、{% endif %}{% endfor %}</div>{% endif %}
+  {% if wrows|length < watch_cmp.rows|length %}{{ more("關注機型") }}{% endif %}
   {% endif %}
 
   {% if platform %}
   {{ h2("平台技術動態（" ~ platform|length ~ "）") }}
   {% for r in platform %}
-  <div style="border:1px solid #e3e6ea;border-radius:10px;padding:12px 14px;margin:0 0 10px;background:#fff;">
-    <div style="font-size:15px;font-weight:bold;">{{ r.vendor }}｜{{ r.tech }}</div>
-    <div style="margin:4px 0;">{{ badge(r.conf_code, r.confidence) }} <span style="font-size:12px;color:#777;">{{ r.category }}</span></div>
-    <div style="font-size:14px;line-height:1.6;">{{ r.summary }}</div>
-    {% if r.affected %}<div style="font-size:12px;color:#777;margin-top:4px;">影響規格：{{ r.affected }}</div>{% endif %}
-    <div style="font-size:12px;margin-top:6px;">{{ src(r) }}</div>
-  </div>
+  <div class="box"><div class="t">{{ r.vendor }}｜{{ r.tech }}</div>
+    <div class="mb">{{ badge(r.conf_code, r.confidence) }} <span class="sm g5">{{ r.category }}</span></div>
+    <div class="ln">{{ r.summary }}</div>{% if r.affected %}<div class="sm g5">影響規格：{{ r.affected }}</div>{% endif %}
+    <div class="sm mt">{{ src(r) }}</div></div>
   {% endfor %}
   {% endif %}
 
   {% if fabs or industry %}
   {{ h2("面板廠與產業動態") }}
   {% for r in fabs %}
-  <div style="border:1px solid #e3e6ea;border-radius:10px;padding:12px 14px;margin:0 0 10px;background:#fff;">
-    <div style="font-size:15px;font-weight:bold;">{{ r.maker }} {{ r.site }} {{ r.gen }} {{ r.tech }}</div>
-    <div style="font-size:12px;color:#777;margin:4px 0;">狀態：{{ r.status }}{% if r.milestone %}・{{ r.milestone }}{% endif %}{% if r.capacity %}・月產能 {{ "{:,}".format(r.capacity) }} 片{% endif %}</div>
-    <div style="font-size:14px;line-height:1.6;">{{ r.summary }}</div>
-    <div style="font-size:12px;margin-top:6px;">{{ src(r) }}</div>
-  </div>
+  <div class="box"><div class="t">{{ r.maker }} {{ r.site }} {{ r.gen }} {{ r.tech }}</div>
+    <div class="sm g5">狀態：{{ r.status }}{% if r.milestone %}・{{ r.milestone }}{% endif %}{% if r.capacity %}・月產能 {{ "{:,}".format(r.capacity) }} 片{% endif %}</div>
+    <div class="ln">{{ r.summary }}</div><div class="sm mt">{{ src(r) }}</div></div>
   {% endfor %}
-  {% for r in industry %}
-  <p style="font-size:14px;line-height:1.6;margin:8px 0;">・{{ r.note }} {{ src(r) }}</p>
-  {% endfor %}
+  {% for r in industry %}<p class="ln" style="margin:8px 0;">・{{ r.note }} {{ src(r) }}</p>{% endfor %}
   {% endif %}
 
-  {{ h2("市場分析", "#5b3fa8") }}
+  {{ h2("市場分析", "pu") }}
   {% if wow %}
-  <div style="font-size:14px;font-weight:bold;margin:4px 0 6px;">與{{ prev_label }}比較</div>
-  <table role="presentation" cellpadding="6" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #e3e6ea;">
-    <tr style="background:#eef0f6;text-align:left;"><th>指標</th><th>{{ prev_label }}</th><th>{{ period_label }}</th><th>變化</th></tr>
-    {% for w in wow %}
-    <tr style="border-top:1px solid #e3e6ea;"><td>{{ w.metric }}</td><td>{{ w.prev }}</td><td><b>{{ w.now }}</b></td>
-      <td style="color:{% if w.arrow == '▲' %}#1e7d4f{% elif w.arrow == '▼' %}#b42318{% else %}#777{% endif %};">{{ w.arrow }} {{ w.delta }}</td></tr>
-    {% endfor %}
+  <h3>與{{ prev_label }}比較</h3>
+  <table role="presentation" cellpadding="6" cellspacing="0" width="100%" class="tb">
+    <tr><th>指標</th><th>{{ prev_label }}</th><th>{{ period_label }}</th><th>變化</th></tr>
+    {% for w in wow %}<tr><td>{{ w.metric }}</td><td>{{ w.prev }}</td><td><b>{{ w.now }}</b></td><td class="{% if w.arrow == '▲' %}up{% elif w.arrow == '▼' %}sc0{% else %}g9{% endif %}">{{ w.arrow }} {{ w.delta }}</td></tr>{% endfor %}
   </table>
   {% else %}
-  <p style="font-size:13px;color:#888;margin:4px 0;">與{{ prev_label }}比較：資料累積中，下期開始顯示。</p>
+  <p class="sm g9">與{{ prev_label }}比較：資料累積中，下期開始顯示。</p>
   {% endif %}
 
   {% if mentions %}
-  <div style="font-size:14px;font-weight:bold;margin:16px 0 6px;">技術提及率</div>
-  <table role="presentation" cellpadding="6" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #e3e6ea;">
-    <tr style="background:#eef0f6;text-align:left;"><th>技術</th><th>{{ period_label }}</th><th>前 30 天</th></tr>
-    {% for m in mentions %}
-    <tr style="border-top:1px solid #e3e6ea;"><td>{{ m.feature }}<div style="font-size:11px;color:#999;">{{ m.desc }}</div></td><td><b>{{ m.share }}</b>（{{ m.count }} 款）</td><td>{{ m.base_share }}</td></tr>
-    {% endfor %}
+  <h3>技術提及率</h3>
+  <table role="presentation" cellpadding="6" cellspacing="0" width="100%" class="tb">
+    <tr><th>技術</th><th>{{ period_label }}</th><th>前 30 天</th></tr>
+    {% for m in mentions %}<tr><td>{{ m.feature }}<div class="nt">{{ m.desc }}</div></td><td><b>{{ m.share }}</b>（{{ m.count }} 款）</td><td>{{ m.base_share }}</td></tr>{% endfor %}
   </table>
-  <div style="font-size:11px;color:#999;margin-top:4px;">提及率＝新機型報導中有提到該技術的比例；報導沒提到不代表沒有。</div>
+  <div class="nt mt">提及率＝新機型報導中有提到該技術的比例；報導沒提到不代表沒有。</div>
   {% endif %}
 
   {% if matrix %}
-  <div style="font-size:14px;font-weight:bold;margin:16px 0 6px;">品牌 × 面板廠（累計 {{ matrix.total }} 款）</div>
-  <div style="overflow-x:auto;">
-  <table role="presentation" cellpadding="5" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:12.5px;background:#fff;border:1px solid #e3e6ea;">
-    <tr style="background:#eef0f6;text-align:left;"><th>品牌</th>{% for m in matrix.makers %}<th style="text-align:center;">{{ m|replace("Samsung Display", "SDC")|replace("LG Display", "LGD") }}</th>{% endfor %}</tr>
-    {% for r in matrix.rows %}
-    <tr style="border-top:1px solid #e3e6ea;"><td>{{ r.brand }}</td>{% for v in r.cells %}<td style="text-align:center;{% if v %}font-weight:bold;{% else %}color:#ccc;{% endif %}">{{ v if v else "·" }}</td>{% endfor %}</tr>
-    {% endfor %}
+  <h3>品牌 × 面板廠（累計 {{ matrix.total }} 款）</h3>
+  <table role="presentation" cellpadding="5" cellspacing="0" width="100%" class="tb" style="font-size:12.5px;">
+    <tr><th>品牌</th>{% for m in matrix.makers %}<th class="c">{{ m|replace("Samsung Display", "SDC")|replace("LG Display", "LGD") }}</th>{% endfor %}</tr>
+    {% for r in matrix.rows %}<tr><td>{{ r.brand }}</td>{% for v in r.cells %}<td class="c{% if not v %} na{% endif %}">{% if v %}<b>{{ v }}</b>{% else %}·{% endif %}</td>{% endfor %}</tr>{% endfor %}
   </table>
-  </div>
-  {% if matrix.inferred %}<div style="font-size:11px;color:#999;margin-top:4px;">SDC＝Samsung Display、LGD＝LG Display。</div>{% endif %}
-  {% if matrix.inferred %}<div style="font-size:11px;color:#999;margin-top:4px;">其中 {{ matrix.inferred }} 款的面板廠由面板型號推算。</div>{% endif %}
+  {% if matrix.inferred %}<div class="nt mt">SDC＝Samsung Display、LGD＝LG Display。其中 {{ matrix.inferred }} 款的面板廠由面板型號推算。</div>{% endif %}
   {% else %}
-  <p style="font-size:13px;color:#888;margin:12px 0 4px;">品牌 × 面板廠：目前報導中提到面板廠的機型還不多，資料累積中。</p>
+  <p class="sm g9">品牌 × 面板廠：目前報導中提到面板廠的機型還不多，資料累積中。</p>
   {% endif %}
 
   {% if to_fill %}
-  <div style="font-size:14px;font-weight:bold;margin:16px 0 6px;">規格待補清單</div>
-  <table role="presentation" cellpadding="6" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #e3e6ea;">
-    <tr style="background:#eef0f6;text-align:left;"><th>機型</th><th>完整度</th></tr>
-    {% for t in to_fill %}
-    <tr style="border-top:1px solid #e3e6ea;"><td>{{ t.name }}<div style="font-size:11px;color:#999;">缺：{{ t.missing }}</div></td><td>{{ t.score }}</td></tr>
-    {% endfor %}
+  <h3>規格待補清單</h3>
+  <table role="presentation" cellpadding="6" cellspacing="0" width="100%" class="tb">
+    <tr><th>機型</th><th>完整度</th></tr>
+    {% for t in to_fill %}<tr><td>{{ t.name }}<div class="nt">缺：{{ t.missing }}</div></td><td>{{ t.score }}</td></tr>{% endfor %}
   </table>
-  <div style="font-size:11px;color:#999;margin-top:4px;">系統會自動回頭補查這些機型的官方規格頁與評測；面板廠與型號通常要等評測或拆機才會公開。</div>
+  <div class="nt mt">系統會自動回頭補查這些機型的官方規格頁與評測；面板廠與型號通常要等評測或拆機才會公開。</div>
   {% endif %}
 
   {% if price_matrix %}
-  <div style="font-size:14px;font-weight:bold;margin:16px 0 6px;">價位帶 × 規格（{{ price_matrix.priced }} 款有標價）</div>
-  <div style="overflow-x:auto;">
-  <table role="presentation" cellpadding="5" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:12px;background:#fff;border:1px solid #e3e6ea;">
-    <tr style="background:#eef0f6;text-align:left;"><th>價位帶（起價）</th><th style="text-align:right;">款數</th><th style="text-align:right;">OLED</th>
-      <th style="text-align:right;">≥120Hz</th><th style="text-align:right;">≥2.5K</th><th style="text-align:right;">觸控</th><th style="text-align:right;">SDR 中位數</th></tr>
-    {% for r in price_matrix.rows %}
-    <tr style="border-top:1px solid #e3e6ea;vertical-align:top;"><td style="white-space:nowrap;">{{ r.band }}<div style="font-size:10.5px;color:#999;white-space:normal;">{{ r.examples }}</div></td>
-      <td style="text-align:right;">{{ r.n }}</td>
-      {% for v in [r.oled, r.hz120, r.res25, r.touch] %}<td style="text-align:right;">{% if v[0] is not none %}{{ v[0] }}%<div style="font-size:10px;color:#aaa;">n={{ v[1] }}</div>{% else %}<span style="color:#bbb;">—</span>{% endif %}</td>{% endfor %}
-      <td style="text-align:right;">{{ r.sdr ~ " nits" if r.sdr else "—" }}</td></tr>
-    {% endfor %}
+  <h3>價位帶 × 規格（{{ price_matrix.priced }} 款有標價）</h3>
+  <table role="presentation" cellpadding="5" cellspacing="0" width="100%" class="tb" style="font-size:12px;">
+    <tr><th>價位帶（起價）</th><th class="r">款數</th><th class="r">OLED</th><th class="r">≥120Hz</th><th class="r">≥2.5K</th><th class="r">觸控</th><th class="r">SDR 中位數</th></tr>
+    {% for r in price_matrix.rows %}<tr><td>{{ r.band }}<div class="nt">{{ r.examples }}</div></td><td class="r">{{ r.n }}</td>
+      {% for v in [r.oled, r.hz120, r.res25, r.touch] %}<td class="r">{% if v[0] is not none %}{{ v[0] }}%<div class="nt">n={{ v[1] }}</div>{% else %}<span class="na">—</span>{% endif %}</td>{% endfor %}
+      <td class="r">{{ r.sdr ~ " nits" if r.sdr else "—" }}</td></tr>{% endfor %}
   </table>
-  </div>
-  <div style="font-size:11px;color:#999;margin-top:4px;">以機型為單位、取最低起價，非美元以概略匯率換算（config.yaml 的 price 可調整）；比例只計算有標示該規格的機型（n）。</div>
+  <div class="nt mt">以機型為單位、取最低起價，非美元以概略匯率換算（config.yaml 的 price 可調整）；比例只計算有標示該規格的機型（n）。</div>
   {% endif %}
 
   {% if quarterly and quarterly.dims %}
-  <div style="font-size:14px;font-weight:bold;margin:16px 0 6px;">季度趨勢（新機規格分布）</div>
-  <div style="font-size:11px;color:#999;margin-bottom:6px;">
-    各季機型數：{% for q in quarterly.quarters %}{{ q }} {{ quarterly.models[q] }} 款{% if not loop.last %}、{% endif %}{% endfor %}。
-    {% if not quarterly.comparable %}目前可比較的季度不足（每季需 5 款以上），季對季變化待資料累積後顯示。{% endif %}
-  </div>
-  {% for d in quarterly.dims %}
-  {#- 100% 堆疊橫條：每季一條；顏色跟著類別走，圖例在上，數字表在下 -#}
-  <div style="background:#fff;border:1px solid #e3e6ea;border-bottom:0;padding:8px 8px 4px;">
-    <div style="font-size:12.5px;font-weight:bold;color:#222;margin-bottom:4px;">{{ d.name }}</div>
-    <div style="font-size:11px;color:#52514e;line-height:1.9;">{% for l in d.legend %}<span style="white-space:nowrap;margin-right:10px;"><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:{{ l.color }};vertical-align:-1px;margin-right:3px;"></span>{{ l.name }}</span>{% endfor %}</div>
-    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:11px;margin-top:2px;">
-      {% for row in d.rows %}
-      <tr>
-        <td style="width:64px;white-space:nowrap;color:#52514e;padding:3px 6px 3px 0;">{{ row.quarter }}</td>
-        <td style="padding:3px 0;">
-          {% if row.segments %}
-          <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;table-layout:fixed;"><tr>
-            {% for s in row.segments %}<td width="{{ s.pct }}%" title="{{ s.name }} {{ '%.0f'|format(s.pct) }}%" style="background:{{ s.color }};height:18px;border-right:2px solid #fff;{% if loop.first %}border-radius:4px 0 0 4px;{% endif %}{% if loop.last %}border-right:0;border-radius:0 4px 4px 0;{% endif %}color:{{ s.ink }};font-size:10px;text-align:center;overflow:hidden;white-space:nowrap;">{% if s.pct >= 14 %}{{ '%.0f'|format(s.pct) }}%{% endif %}</td>{% endfor %}
-          </tr></table>
-          {% else %}<span style="color:#999;">無資料</span>{% endif %}
-        </td>
-        <td style="width:38px;text-align:right;color:#999;padding-left:6px;white-space:nowrap;">n={{ row.n }}</td>
-      </tr>
-      {% endfor %}
-    </table>
-  </div>
-<div style="overflow-x:auto;margin-bottom:10px;">
-  <table role="presentation" cellpadding="5" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:12px;background:#fff;border:1px solid #e3e6ea;">
-    <tr style="background:#eef0f6;text-align:left;"><th>{{ d.name }}</th>{% for b in d.buckets %}<th style="text-align:right;">{{ b }}</th>{% endfor %}</tr>
-    {% for row in d.rows %}
-    <tr style="border-top:1px solid #e3e6ea;"><td style="white-space:nowrap;">{{ row.quarter }} <span style="color:#999;">n={{ row.n }}</span></td>
-      {% for b in d.buckets %}<td style="text-align:right;">{% if row.share[b] is not none %}{{ "%.0f"|format(row.share[b] * 100) }}%{% else %}—{% endif %}</td>{% endfor %}</tr>
-    {% endfor %}
-    {% if d.shift %}
-    <tr style="border-top:1px solid #e3e6ea;background:#fafbfc;"><td>季變化</td>
-      {% for b in d.buckets %}{% set v = d.shift[b] %}<td style="text-align:right;color:{% if v > 0 %}#1e7d4f{% elif v < 0 %}#b42318{% else %}#999{% endif %};">{% if v > 0 %}▲{{ v }}{% elif v < 0 %}▼{{ -v }}{% else %}＝{% endif %}</td>{% endfor %}</tr>
-    {% endif %}
+  <h3>季度趨勢（新機規格分布）</h3>
+  <div class="nt">各季機型數：{% for q in quarterly.quarters %}{{ q }} {{ quarterly.models[q] }} 款{% if not loop.last %}、{% endif %}{% endfor %}。{% if not quarterly.comparable %}目前可比較的季度不足（每季需 5 款以上），季對季變化待資料累積後顯示。{% endif %}</div>
+  {#- DI-106：信裡每一項列最近一季的占比和變化大的分類（季變化 ±8 個百分點以上），每季占比的表和堆疊圖在 Excel「季度趨勢」「季度趨勢圖」 -#}
+  <table role="presentation" cellpadding="5" cellspacing="0" width="100%" class="tb" style="font-size:12px;">
+    <tr><th>項目</th><th>最近一季（n）</th><th>季變化（百分點）</th></tr>
+    {% for d in quarterly.dims %}{% set last = d.rows[-1] if d.rows else none %}<tr><td>{{ d.name }}</td>
+      <td>{% if last %}{{ last.quarter }}（n={{ last.n }}）：{% for b in d.buckets %}{% if last.share[b] %}{{ b }} {{ "%.0f"|format(last.share[b] * 100) }}%　{% endif %}{% endfor %}{% endif %}</td>
+      <td>{% set big = [] %}{% for b in d.buckets %}{% set v = (d.shift or {}).get(b) %}{% if v and (v >= 8 or v <= -8) %}{% set _ = big.append(1) %}<span class="{{ 'up' if v > 0 else 'sc0' }}">{{ b }} {% if v > 0 %}▲{{ v }}{% else %}▼{{ -v }}{% endif %}</span> {% endif %}{% endfor %}{% if not big %}<span class="g9">變化都在 8 以內</span>{% endif %}</td></tr>{% endfor %}
   </table>
-  </div>
-  {% endfor %}
-  {% if backfill %}<div style="font-size:11px;color:#999;margin-top:2px;">歷史回溯進度：{% for q, v in backfill.quarters.items() %}{{ q }} {{ v }}{% if not loop.last %}、{% endif %}{% endfor %}{% if backfill.added %}；{{ period_label }}回溯補進 {{ backfill.added }} 款（不列入上方新機）{% endif %}{% if backfill.done == 0 %}；{{ backfill.start_on }} 起自動執行{% endif %}。</div>{% endif %}
-  <div style="font-size:11px;color:#999;margin-top:2px;">占比只計算有標示該規格的機型；季變化單位為百分點。季度依發表／上市時間判斷，沒寫則用新聞日期；關注清單的既有機型若無時間不計入。</div>
+  {% if backfill %}<div class="nt mt">歷史回溯進度：{% for q, v in backfill.quarters.items() %}{{ q }} {{ v }}{% if not loop.last %}、{% endif %}{% endfor %}{% if backfill.added %}；{{ period_label }}回溯補進 {{ backfill.added }} 款（不列入上方新機）{% endif %}{% if backfill.done == 0 %}；{{ backfill.start_on }} 起自動執行{% endif %}。</div>{% endif %}
+  <div class="nt">占比只計算有標示該規格的機型；季度依發表／上市時間判斷，沒寫則用新聞日期；關注清單的既有機型若無時間不計入。</div>
+  {{ more("季度趨勢」「季度趨勢圖") }}
   {% endif %}
 
   {% if trend %}
-  <div style="font-size:14px;font-weight:bold;margin:16px 0 6px;">近 30 天分布（{{ trend.count }} 款）</div>
-  <p style="font-size:13px;line-height:1.75;margin:0;">
-    面板技術：{% for k, v in trend.tech %}{{ k }} {{ v }}{% if not loop.last %}、{% endif %}{% endfor %}<br>
+  <h3>近 30 天分布（{{ trend.count }} 款）</h3>
+  <p class="sm" style="margin:0;">面板技術：{% for k, v in trend.tech %}{{ k }} {{ v }}{% if not loop.last %}、{% endif %}{% endfor %}<br>
     {% if trend.refresh %}常見刷新率：{% for k, v in trend.refresh %}{{ k }}（{{ v }}）{% if not loop.last %}、{% endif %}{% endfor %}<br>{% endif %}
-    {% if trend.makers %}面板廠：{% for k, v in trend.makers %}{{ k }}（{{ v }}）{% if not loop.last %}、{% endif %}{% endfor %}{% endif %}
-  </p>
+    {% if trend.makers %}面板廠：{% for k, v in trend.makers %}{{ k }}（{{ v }}）{% if not loop.last %}、{% endif %}{% endfor %}{% endif %}</p>
   {% endif %}
 
   {% if rumor_panels or platform_rumors or fab_rumors or rumor_tracker %}
-  {{ h2("傳聞與爆料（未經證實）", "#b4580a") }}
-  {% for c in rumor_panels %}{% if loop.index > 5 %}<div class="d-only">{{ card(c) }}</div>{% else %}{{ card(c) }}{% endif %}{% endfor %}
-  {% if rumor_panels|length > 5 %}<div class="m-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:12px;color:#888;margin:0 0 8px;">手機版只顯示 5 則，其餘 {{ rumor_panels|length - 5 }} 則見電腦版。</div>{% endif %}
-  {% for r in platform_rumors %}<p style="font-size:14px;margin:8px 0;">・<b>{{ r.vendor }} {{ r.tech }}</b>：{{ r.summary }} {{ src(r) }}</p>{% endfor %}
-  {% for r in fab_rumors %}<p style="font-size:14px;margin:8px 0;">・<b>{{ r.maker }} {{ r.gen }}</b>：{{ r.summary }} {{ src(r) }}</p>{% endfor %}
+  {{ h2("傳聞與爆料（未經證實）", "or") }}
+  {% for c in rumor_panels[:5] %}{{ card(c) }}{% endfor %}
+  {% if rumor_panels|length > 5 %}{{ more(period_label ~ "明細", rumor_panels|length, "#rumor") }}{% endif %}
+  {% for r in platform_rumors %}<p class="ln" style="margin:8px 0;">・<b>{{ r.vendor }} {{ r.tech }}</b>：{{ r.summary }} {{ src(r) }}</p>{% endfor %}
+  {% for r in fab_rumors %}<p class="ln" style="margin:8px 0;">・<b>{{ r.maker }} {{ r.gen }}</b>：{{ r.summary }} {{ src(r) }}</p>{% endfor %}
   {% if rumor_tracker %}
-  <div style="font-size:14px;font-weight:bold;margin:12px 0 6px;">傳聞追蹤（近 90 天尚未證實）</div>
-  <table role="presentation" cellpadding="6" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #e3e6ea;">
-    <tr style="background:#fdf3e7;text-align:left;"><th>傳聞</th><th>首次出現</th><th>已過</th></tr>
-    {% for t in rumor_tracker %}
-    <tr style="border-top:1px solid #e3e6ea;"><td>{% if t.source_url %}<a href="{{ t.source_url|href }}" style="color:#1f5fa8;text-decoration:none;">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}<div style="font-size:11px;color:#999;">{{ t.detail }}</div></td><td>{{ t.first_seen }}</td><td>{{ t.days }} 天</td></tr>
-    {% endfor %}
+  <h3>傳聞追蹤（近 90 天尚未證實）</h3>
+  <table role="presentation" cellpadding="6" cellspacing="0" width="100%" class="tb">
+    <tr><th>傳聞</th><th>首次出現</th><th>已過</th></tr>
+    {% for t in rumor_tracker %}<tr><td>{% if t.source_url %}<a href="{{ t.source_url|href }}">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}<div class="nt">{{ t.detail }}</div></td><td>{{ t.first_seen }}</td><td>{{ t.days }} 天</td></tr>{% endfor %}
   </table>
   {% endif %}
   {% endif %}
 
   {% if new_panels %}
-  {{ h2("新機詳細規格（" ~ new_panels|length ~ "）", "#64748b") }}
-  <div style="font-size:12px;color:#888;margin:-4px 0 8px;">{{ panel_known }} 款已知面板來源。</div>
-  {% for c in appendix %}{% if loop.index > mobile_cards %}<div class="d-only">{{ card(c) }}</div>{% else %}{{ card(c) }}{% endif %}{% endfor %}
-  {% if appendix|length > mobile_cards %}<div class="m-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:12px;color:#888;margin:4px 0 0;">手機版只顯示有亮點、資料最完整的前 {{ mobile_cards }} 款；其餘 {{ appendix|length - mobile_cards }} 款的詳細規格見 Excel 附件或電腦版。</div>{% endif %}
+  {{ h2("新機詳細規格（" ~ new_panels|length ~ "）", "sl") }}
+  <div class="nt" style="margin:-4px 0 8px;">{{ panel_known }} 款已知面板來源。{% if appendix|length > mail_cards %}信裡列有亮點、資料最完整的 {{ mail_cards }} 款。{% endif %}</div>
+  {% for c in appendix[:mail_cards] %}{{ card(c) }}{% endfor %}
+  {% if appendix|length > mail_cards %}{{ more(period_label ~ "明細", appendix|length, "#new") }}{% endif %}
   {% endif %}
 
   {% if ongoing %}
-  {{ h2("持續討論中", "#999") }}
+  {{ h2("持續討論中", "gy") }}
   {% for group in ongoing %}
-  <p style="font-size:14px;margin:8px 0 4px;"><b>{{ group.label }}</b>（{{ period_label }}無新消息）</p>
-  {% if group.entries %}
-  <ul style="font-size:13px;line-height:1.6;padding-left:20px;margin-top:0;">
-    {% for it in group.entries %}<li>{{ it.title }} <span style="color:#777;">最後出現 {{ it.date }}</span>{% if it.source_url %} <a href="{{ it.source_url|href }}" style="color:#1f5fa8;text-decoration:none;">來源</a>{% endif %}</li>{% endfor %}
-  </ul>
-  {% else %}<p style="font-size:13px;color:#777;margin-top:0;">近期也沒有相關紀錄。</p>{% endif %}
+  <p class="ln" style="margin:8px 0 4px;"><b>{{ group.label }}</b>（{{ period_label }}無新消息）</p>
+  {% if group.entries %}<ul class="l" style="font-size:13px;line-height:1.6;">{% for it in group.entries %}<li>{{ it.title }} <span class="g9">最後出現 {{ it.date }}</span>{% if it.source_url %} <a href="{{ it.source_url|href }}">來源</a>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="sm g9" style="margin-top:0;">近期也沒有相關紀錄。</p>{% endif %}
   {% endfor %}
   {% endif %}
 
   {% if health %}
-  {{ h2("系統健康與資料查核（" ~ health.label ~ "）", "#475569") }}
-  <div style="font-size:12px;color:#888;margin:-4px 0 8px;">程式檢查，不用 AI 額度。</div>
+  {{ h2("系統健康與資料查核（" ~ health.label ~ "）", "ht") }}
+  <div class="nt" style="margin:-4px 0 8px;">程式檢查，不用 AI 額度。</div>
   {% for title, rows in [("運作狀況", health.ops), ("資料正確性", health.quality)] %}
-  <div style="font-size:14px;font-weight:bold;margin:10px 0 4px;">{{ title }}{% set n_ok = rows|selectattr("level", "equalto", "ok")|list|length %}{% if n_ok %}<span class="m-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:12px;font-weight:normal;color:#888;">　另 {{ n_ok }} 項正常</span>{% endif %}</div>
-  <table role="presentation" cellpadding="5" cellspacing="0" width="100%" style="font-size:13px;line-height:1.5;border-collapse:collapse;">
-    {% for c in rows %}
-    <tr {% if c.level == "ok" %}class="d-only" {% endif %}style="border-bottom:1px solid #eef0f2;">
-      <td style="width:52px;vertical-align:top;white-space:nowrap;">{{ lv(c.level) }}</td>
-      <td style="width:84px;vertical-align:top;font-weight:bold;white-space:nowrap;">{{ c.name }}</td>
-      <td style="vertical-align:top;">{{ c.detail }}
-        {% if c.notes %}<ul style="margin:4px 0 0;padding-left:18px;color:#666;font-size:12px;">{% for it in c.notes %}<li {% if loop.index > 3 %}class="d-only"{% endif %}>{{ it }}</li>{% endfor %}{% if c.notes|length > 3 %}<li class="m-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;list-style:none;margin-left:-18px;color:#999;">…另 {{ c.notes|length - 3 }} 項見電腦版或 Excel「資料查核」</li>{% endif %}</ul>{% endif %}
-      </td>
-    </tr>
-    {% endfor %}
+  <h3>{{ title }}</h3>
+  <table role="presentation" cellpadding="5" cellspacing="0" width="100%" class="tb">
+    {% for c in rows %}<tr><td style="width:52px;white-space:nowrap;">{{ lv(c.level) }}</td><td style="width:84px;font-weight:bold;white-space:nowrap;">{{ c.name }}</td>
+      <td>{{ c.detail }}{% if c.notes %}<ul class="nt" style="margin:4px 0 0;padding-left:18px;">{% for it in c.notes[:5] %}<li>{{ it }}</li>{% endfor %}{% if c.notes|length > 5 %}<li>…另 {{ c.notes|length - 5 }} 項見 Excel「資料查核」</li>{% endif %}</ul>{% endif %}</td></tr>{% endfor %}
   </table>
   {% endfor %}
   {% if health.audit %}
-  <div class="m-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:12px;color:#888;margin-top:10px;">抽樣稽核（{{ health.audit|length }} 款）見電腦版或 Excel「資料查核」。</div>
-  <div class="d-only">
-  <div style="font-size:14px;font-weight:bold;margin:14px 0 4px;">抽樣稽核（本週隨機 {{ health.audit|length }} 款，點來源 1 分鐘可核對）</div>
+  <h3>抽樣稽核（本週隨機 {{ health.audit|length }} 款，點來源 1 分鐘可核對）</h3>
   {% for a in health.audit %}
-  <div style="border-left:3px solid #cbd5e1;padding:4px 10px;margin:0 0 8px;font-size:13px;line-height:1.6;">
-    <b>{{ a.model }}</b> <span style="color:#888;font-size:12px;">{{ a.confidence }}</span>
-    {% for ln in a.lines %}<div>{{ ln.field }}＝<b>{{ ln.value }}</b>　<span style="color:#777;">原文：「{{ ln.quote }}」</span></div>{% endfor %}
-    <a href="{{ a.source_url|href }}" style="color:#1f5fa8;text-decoration:none;font-size:12px;">{{ a.source_name or "來源" }} ›</a>
-  </div>
+  <div class="sm" style="border-left:3px solid #cbd5e1;padding:4px 10px;margin:0 0 8px;"><b>{{ a.model }}</b> <span class="nt">{{ a.confidence }}</span>
+    {% for ln in a.lines %}<div>{{ ln.field }}＝<b>{{ ln.value }}</b>　<span class="g9">原文：「{{ ln.quote }}」</span></div>{% endfor %}
+    <a href="{{ a.source_url|href }}">{{ a.source_name or "來源" }} ›</a></div>
   {% endfor %}
-  </div>
   {% endif %}
   {% endif %}
 
   {% if glossary %}
-  <div class="d-only">
-  {{ h2("名詞小辭典", "#999") }}
-  <table role="presentation" cellpadding="4" cellspacing="0" width="100%" style="font-size:12px;line-height:1.6;color:#555;">
-    {% for term, desc in glossary %}<tr><td style="white-space:nowrap;vertical-align:top;font-weight:bold;padding-right:8px;">{{ term }}</td><td>{{ desc }}</td></tr>{% endfor %}
-  </table>
-  </div>
+  {#- DI-111：名詞解釋不再整段附在信尾，列出這期用到的名詞，解釋在 Excel「名詞」與網頁版「怎麼用」 -#}
+  <p class="sm g5" style="margin-top:18px;">這期用到的名詞：{% for term, desc in glossary %}{{ term }}{% if not loop.last %}、{% endif %}{% endfor %}。解釋在附件 Excel「名詞」{% if web_howto %}、<a href="{{ web_howto|href }}">網頁版「怎麼用」</a>{% endif %}。</p>
   {% endif %}
 
-  <hr style="border:none;border-top:1px solid #e3e6ea;margin:24px 0 12px;">
-  <p style="font-size:12px;color:#888;line-height:1.7;">
+  <hr>
+  <p class="foot">
     可信度：{{ badge("A", "官方") }} 品牌或廠商公布　{{ badge("B", "實測") }} 評測或拆機　{{ badge("C", "媒體報導") }} 媒體或彙整　{{ badge("D", "傳聞") }} 社群爆料<br>
     每個數值都經過原文比對；PPI、長寬比、像素密度由程式計算；標示「推算」的面板廠與尺寸由面板型號推得。<br>
     完整規格表見附件 Excel（第一頁「本週摘要」、兩項規格交叉看在「交叉分析」）。發現錯誤：填 Excel 的「人工更正」頁，<b>直接回覆這封信並附上檔案</b>，下次蒐集會套用並回信確認。本報告由 Display Intel agent 自動產生。

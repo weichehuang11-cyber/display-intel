@@ -291,3 +291,75 @@ def test_di111_model_terms_folded(site):
     key = next(iter(app.snap.records))
     _, _, page = _req(base, "/model?k=" + urllib.parse.quote(key, safe=""), c)
     assert '<details class="termsbox"><summary><h2 id="terms">這頁用到的名詞' in page and "點一下看解釋" not in page
+
+
+# ---------- DI-106：信瘦到 Gmail 不截斷（約 102 KB），完整清單在 Excel／網頁版 ----------
+
+def _big_db(path, n=150):
+    db = DB(path)
+    items = []
+    for i in range(n):
+        a = _art(f"https://fake.example/big/{i}", f"Fakebrand Big{i} laptop",
+                 f"Fakebrand Big{i} has a 16-inch OLED 2560x1600 panel at 240Hz, 500 nits, DCI-P3 100%.")
+        sp = PanelSpec(brand=f"Brand{i % 9}", model=f"Big {i}", size_inch=[13.3, 14, 15.6, 16, 18][i % 5], panel_tech="OLED",
+                       res_w=2560, res_h=1600, refresh_hz=240, sdr_nits=500, dci_p3_pct=100,
+                       evidence={"refresh_hz": "240Hz", "res_w": "2560x1600", "res_h": "2560x1600", "sdr_nits": "500 nits",
+                                 "dci_p3_pct": "DCI-P3 100%"})
+        items.append((a, Extraction(relevant=True, panels=[sp]), []))
+    verify.ingest(db, items)
+    for i in range(30):
+        db.add_event("industry", "announcement", {"title": f"虛構產業消息 {i}", "note": f"某虛構面板廠的消息 {i}，" * 3}, "C",
+                     f"https://news.example/{i}", "虛構新聞")
+    db.conn.commit()
+    return db
+
+
+def test_di106_mail_under_gmail_clip_and_nothing_lost(tmp_path):
+    import openpyxl
+    from display_intel import report
+    db = _big_db(tmp_path / "big.sqlite", 150)
+    ctx, html, xlsx, ids = report.build_report(db, {"schedule": {"timezone": "Asia/Taipei", "cadence": "weekly"},
+                                                    "report": {"output_dir": str(tmp_path)}})
+    size = len(html.encode("utf-8"))
+    assert size < 100_000, size  # Gmail 約 102 KB 截斷
+    assert 'class="d-only"' not in html and 'class="m-only"' not in html  # 電腦、手機同一份
+    assert html.count('style="') < 120  # 樣式改成 class，不再每一格 inline
+    assert len(ctx["new_panels"]) == 150 and ctx["compare_mail_n"] == 12
+    assert "全部 150 筆：附件 Excel「比較表」" in html and "全部 150 筆：附件 Excel「本週明細」" in html
+    # 收起來的都還在：Excel 比較表有全部機型、本週明細全部選配都在
+    wb = openpyxl.load_workbook(xlsx)
+    cmp_text = " ".join(str(c.value) for row in wb["比較表"].iter_rows() for c in row if c.value)
+    assert all(f"Big {i}" in cmp_text for i in range(150))
+    detail = [r for r in wb["本週明細"].iter_rows(min_row=2, values_only=True) if r[0] == "新機"]
+    assert len(detail) == 150
+    assert "名詞" in wb.sheetnames and wb["名詞"].max_row - 1 >= 27
+    # 信頭直接列出要注意的項目，不用捲到文末
+    h = ctx["health"]
+    bad = [c["name"] for c in h["ops"] + h["quality"] if c["level"] != "ok"]
+    head = html.split("系統狀態：")[1].split("</div>")[0]
+    assert all(b in head for b in bad)
+    db.close()
+
+
+def test_di106_more_links_use_web_issue(tmp_path, monkeypatch):
+    from display_intel import report
+    monkeypatch.setenv("WEB_URL", "https://nas.example.ts.net:8447")
+    db = _big_db(tmp_path / "big.sqlite", 30)
+    ctx, html, _, _ = report.build_report(db, {"schedule": {"timezone": "Asia/Taipei"}, "report": {"output_dir": str(tmp_path)}})
+    assert ctx["web_issue"] == f"https://nas.example.ts.net:8447/issue/{ctx['date']}"
+    assert f'href="https://nas.example.ts.net:8447/issue/{ctx["date"]}#new"' in html
+    assert 'href="https://nas.example.ts.net:8447/howto#glossary"' in html or not ctx["glossary"]
+    db.close()
+
+
+def test_di111_mail_glossary_is_a_line_and_excel_sheet(tmp_path):
+    from display_intel import report
+    db = _big_db(tmp_path / "big.sqlite", 5)
+    ctx, html, xlsx, _ = report.build_report(db, {"schedule": {"timezone": "Asia/Taipei"}, "report": {"output_dir": str(tmp_path)}})
+    assert ctx["glossary"] and "名詞小辭典" not in html and "這期用到的名詞：" in html and "Excel「名詞」" in html
+    import openpyxl
+    ws = openpyxl.load_workbook(xlsx)["名詞"]
+    rows = list(ws.iter_rows(min_row=2, values_only=True))
+    used = {t for t, _ in ctx["glossary"]}
+    assert {r[0] for r in rows if r[2] == "本期"} == used and len(rows) == len(__import__("display_intel.analytics").analytics.TERMS)
+    db.close()
