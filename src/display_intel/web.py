@@ -645,8 +645,91 @@ def git_head(repo: Path) -> str:
     return out if code == 0 and re.fullmatch(r"[0-9a-f]{7,40}", out) else ""
 
 
+REBUILD_FILES = ("nas/web/Dockerfile", "nas/web/docker-compose.yml")
+REBUILD_NOTE = ("這次更新改了 {files}：要在 NAS 執行 cd /volume1/homes/display-intel/repo/nas/web && "
+                "sudo docker compose up -d --build 才會生效（自動重開只會用舊的映像和設定）")
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def image_outdated(repo: Path) -> list[str]:
+    """DI-069：容器映像是用哪一版 Dockerfile／compose 建的（Dockerfile 把兩個檔複製到 DI_BUILD_DIR），
+    和 repo 現在的不同就回傳檔名。不在容器裡（沒有 DI_BUILD_DIR）回空的。"""
+    d = os.environ.get("DI_BUILD_DIR", "")
+    if not d:
+        return []
+    out = []
+    for f in REBUILD_FILES:
+        built, now = Path(d) / Path(f).name, repo / f
+        try:
+            if built.read_bytes() != now.read_bytes():
+                out.append(Path(f).name)
+        except OSError:
+            out.append(Path(f).name)
+    return out
+
+
+def startup_notes(repo: Path, state_root: Path) -> list[str]:
+    """啟動時要讓 Freddy 在狀態頁看到的事：自動退版（DI-061）、套件沒裝成（DI-061）、映像要重 build（DI-069）。"""
+    notes = []
+    rb = _read_json(state_root / "rollback.json", {}) or {}
+    if rb.get("bad"):
+        notes.append(f"{tw(rb.get('at'))} 版本 {str(rb['bad'])[:7]} 連續啟動失敗，已自動退回上一版 {str(rb.get('to', ''))[:7]}")
+    pe = _read_text(state_root / "pydeps-error")
+    if pe:
+        notes.append(f"{tw(pe)} Python 套件沒有裝成功，先用上次裝好的套件在跑；requirements.txt 或網路修好後重開就會重裝")
+    stale = image_outdated(repo)
+    pending = _read_json(state_root / REBUILD_STATE, {}) or {}
+    if os.environ.get("DI_BUILD_DIR"):  # 映像記得自己用哪一版建的：以它為準，舊提醒不再需要
+        if pending:
+            _unlink(state_root / REBUILD_STATE)
+        pending = {}
+    files = list(dict.fromkeys(stale + list(pending.get("files") or [])))
+    if files:
+        notes.append(REBUILD_NOTE.format(files="、".join(files)))
+    return notes
+
+
+def _unlink(path: Path):
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+REBUILD_STATE = "rebuild-needed.json"  # DI-069（12-29）：要重 build 的提醒存獨立檔，重開或下一次同步都不會蓋掉
+
+
+def _remember_rebuild(state_root: Path, files: list[str], commit: str):
+    old = _read_json(state_root / REBUILD_STATE, {}) or {}
+    names = list(dict.fromkeys(list(old.get("files") or []) + [Path(f).name for f in files]))
+    _write_json(state_root / REBUILD_STATE, {"files": names, "commit": commit, "at": now_utc().isoformat()}, mode=0o644)
+
+
+def _is_code(f: str) -> bool:
+    return f.startswith(CODE_PATHS)
+
+
+def _head_confirmed(repo: Path, state_root: Path) -> bool:
+    """現在的 HEAD 是不是確定能跑：沒有啟動失敗紀錄（boot-fails 是 0 或沒有），或就是 refs/keep/good。"""
+    raw = _read_text(state_root / "boot-fails")
+    if not raw or raw == "0":
+        return True
+    c1, head = _git(repo, "rev-parse", "-q", "--verify", "HEAD", timeout=20)
+    c2, good = _git(repo, "rev-parse", "-q", "--verify", "refs/keep/good", timeout=20)
+    return c1 == 0 and c2 == 0 and head == good
+
+
 def git_sync(repo: Path, state_root: Path) -> dict:
-    """從 GitHub 拉最新 main（公開 repo，不用權杖）。回傳 changed / code_changed / files / error。"""
+    """從 GitHub 拉最新 main（公開 repo，不用權杖）。回傳 changed / code_changed / files / error。
+
+    DI-083（12-29）：有一版程式在這台啟動失敗（bad-commit）時，GitHub 上之後的 commit 如果跟壞版比只多了資料
+    （Actions 每天的蒐集），程式維持現在這版、只更新資料檔；等有改程式的新 commit 才換程式。"""
     state_root.mkdir(parents=True, exist_ok=True)
     with open(state_root / ".git.lock", "w") as lockf:
         fcntl.flock(lockf, fcntl.LOCK_EX)
@@ -657,16 +740,52 @@ def git_sync(repo: Path, state_root: Path) -> dict:
         code, remote = _git(repo, "rev-parse", "--short=7", "FETCH_HEAD", timeout=20)
         if code != 0 or remote == before:
             return {"changed": False, "code_changed": False, "commit": before, "error": "" if code == 0 else remote}
+        bad = _read_text(state_root / "bad-commit")
+        if bad and bad.startswith(remote):  # DI-061：這版啟動失敗、已退回上一版，等 GitHub 上有新的 commit
+            return {"changed": False, "code_changed": False, "commit": before,
+                    "error": f"GitHub 上最新的 {remote} 在這台啟動失敗，已退回上一版 {before}；等修好的新版本再更新"}
+        if bad:
+            c1, since_bad = _git(repo, "diff", "--name-only", bad, "FETCH_HEAD", timeout=60)
+            if c1 == 0 and not any(_is_code(f) for f in since_bad.splitlines()):
+                return _sync_data_only(repo, state_root, before, remote, bad)
         code, names = _git(repo, "diff", "--name-only", "HEAD", "FETCH_HEAD", timeout=60)
         files = names.splitlines() if code == 0 else []
+        if _head_confirmed(repo, state_root):  # DI-083：只有確定能跑的版本才記成「上一版」，壞版不會被當退路
+            _git(repo, "update-ref", "refs/keep/previous", "HEAD", timeout=20)  # DI-061：留住上一版，啟動失敗時 entry.sh 退回
         code, out = _git(repo, "reset", "--hard", "FETCH_HEAD")
         if code != 0:
             return {"changed": False, "code_changed": False, "error": "git reset 失敗：" + out[-300:], "commit": before}
+        _git(repo, "update-ref", "-d", "refs/keep/bad", timeout=20)
         _git(repo, "reflog", "expire", "--expire=now", "--all", timeout=60)
-        _git(repo, "gc", "--prune=now", "--quiet", timeout=600)  # 只留最新一版，資料夾不會越來越大
-        code_changed = (not files) or any(f.startswith(CODE_PATHS) for f in files)
-        return {"changed": True, "code_changed": code_changed, "files": files[:50], "commit": git_head(repo),
-                "before": before, "error": ""}
+        _git(repo, "gc", "--prune=now", "--quiet", timeout=600)  # 只留最新一版、上一版和確定能跑的那版
+        code_changed = (not files) or any(_is_code(f) for f in files)
+        res = {"changed": True, "code_changed": code_changed, "files": files[:50], "commit": git_head(repo),
+               "before": before, "error": ""}
+        for f in ("bad-commit", "rollback.json", "data-only.json"):  # 新版本拉下來了，之前的退版紀錄不再適用
+            _unlink(state_root / f)
+        rebuild = [f for f in files if f in REBUILD_FILES]
+        if rebuild:  # DI-069：這兩個檔改了，docker restart 不會套用
+            _remember_rebuild(state_root, rebuild, res["commit"])
+            res["note"] = REBUILD_NOTE.format(files="、".join(Path(f).name for f in rebuild))
+        return res
+
+
+def _sync_data_only(repo: Path, state_root: Path, before: str, remote: str, bad: str) -> dict:
+    """DI-083：程式留在確定能跑的這版，只把資料檔換成 GitHub 上最新的。"""
+    info = _read_json(state_root / "data-only.json", {}) or {}
+    if info.get("remote") == remote:
+        return {"changed": False, "code_changed": False, "commit": before, "error": "",
+                "note": f"程式停在 {before}（{bad[:7]} 啟動失敗），資料已是 GitHub 上最新的 {remote}"}
+    code, names = _git(repo, "diff", "--name-only", "HEAD", "FETCH_HEAD", timeout=60)
+    data_files = [f for f in names.splitlines() if f and not _is_code(f)] if code == 0 else []
+    if data_files:
+        code, out = _git(repo, "checkout", "--no-overlay", "FETCH_HEAD", "--", *data_files, timeout=120)
+        if code != 0:
+            return {"changed": False, "code_changed": False, "commit": before, "error": "只更新資料失敗：" + out[-300:]}
+    _write_json(state_root / "data-only.json", {"remote": remote, "bad": bad, "at": now_utc().isoformat()}, mode=0o644)
+    return {"changed": bool(data_files), "code_changed": False, "files": data_files[:50], "commit": before,
+            "before": before, "error": "",
+            "note": f"程式停在 {before}（{bad[:7]} 啟動失敗），只更新資料到 GitHub 上最新的 {remote}；有改程式的新版本才會換程式"}
 
 
 # ---------------------------------------------------------------- 快照（每次同步或更正後重建）
@@ -3295,6 +3414,9 @@ class App:
             except Exception as exc:
                 res = {"changed": False, "code_changed": False, "error": f"同步失敗：{type(exc).__name__}"}
         res.update(at=now_utc().isoformat(), reason=reason)
+        notes = [n for n in [res.get("note", "")] + startup_notes(self.settings.repo_dir, self.state.root) if n]
+        if notes:
+            res["note"] = "；".join(dict.fromkeys(notes))
         self.state.save_sync(res)
         if res.get("code_changed"):
             self.restart_requested = True
@@ -3320,6 +3442,7 @@ class App:
                     self.sync()
                 if self.restart_requested:
                     log.info("程式有新版，重新啟動網頁服務")
+                    mark_boot_ok(self.state.root, repo=None)  # 自己要求的重開不算啟動失敗（DI-083）
                     time.sleep(1)
                     os._exit(3)  # docker 的 restart: unless-stopped 會用新程式重開
             except Exception:
@@ -4057,7 +4180,8 @@ def make_handler(app: App):
                 msg = ("已是最新版" if not res.get("changed") else
                        ("有新程式，網頁會在幾秒內重開，請稍後重新整理" if res.get("code_changed") else "資料已更新"))
                 return self._json(200 if not res.get("error") else 502,
-                                  {"ok": not res.get("error"), "message": res.get("error") or msg, "commit": res.get("commit")})
+                                  {"ok": not res.get("error"), "message": res.get("error") or msg, "commit": res.get("commit"),
+                                   "note": res.get("note", "")})
             return self._json(404, {"ok": False, "error": "沒有這個動作"})
 
         def _watch_form(self, path: str):
@@ -4178,10 +4302,39 @@ def _json_script(obj) -> str:
     return json.dumps(obj, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
+GOOD_AFTER_SECONDS = 60
+
+
+def mark_boot_ok(state_root: Path, repo: Path | None):
+    """entry.sh 的連續失敗次數歸零；給 repo 時把現在的 HEAD 記成確定能跑的版本（refs/keep/good）。"""
+    try:
+        (state_root / "boot-fails").write_text("0\n", encoding="utf-8")
+    except OSError:
+        pass
+    if repo is not None:
+        _git(repo, "update-ref", "refs/keep/good", "HEAD", timeout=20)
+
+
+def uncount_boot(state_dir: Path):
+    p = Path(state_dir) / "boot-fails"
+    try:
+        n = int(p.read_text(encoding="utf-8").strip() or 0)
+        p.write_text(f"{max(0, n - 1)}\n", encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def _confirm_good_later(app, seconds: float):
+    time.sleep(seconds)
+    if app.snap is not None and not app.restart_requested:
+        mark_boot_ok(app.state.root, app.settings.repo_dir)
+
+
 def serve(cfg: dict, settings: Settings | None = None) -> int:
     settings = settings or Settings.from_env()
     if not settings.password:
         log.error("沒有設定 WEB_PASSWORD（放在 web-state/.env）；為了只讓你看得到，沒有密碼不啟動")
+        uncount_boot(settings.state_dir)  # DI-083：設定錯誤不是程式壞掉，不算進自動退版的失敗次數
         return 2
     app = App(settings, cfg)
     if settings.git_sync:
@@ -4191,6 +4344,8 @@ def serve(cfg: dict, settings: Settings | None = None) -> int:
     threading.Thread(target=app.background, daemon=True).start()
     srv = ThreadingHTTPServer((settings.host, settings.port), make_handler(app))
     srv.daemon_threads = True
+    # DI-083：開始服務、而且 60 秒後健康檢查還是好的，才算這版能跑：失敗次數歸零、記成 refs/keep/good（退版目標）
+    threading.Thread(target=_confirm_good_later, args=(app, GOOD_AFTER_SECONDS), daemon=True).start()
     log.info("周報網頁版 %s 在 http://%s:%d（commit %s）", WEB_VERSION, settings.host, settings.port, app.snap.commit or "—")
     srv.serve_forever()
     return 0
