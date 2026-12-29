@@ -363,3 +363,12 @@ def test_di111_mail_glossary_is_a_line_and_excel_sheet(tmp_path):
     used = {t for t, _ in ctx["glossary"]}
     assert {r[0] for r in rows if r[2] == "本期"} == used and len(rows) == len(__import__("display_intel.analytics").analytics.TERMS)
     db.close()
+
+
+# ---------- DI-118、DI-119（自己找到的）：拿掉口號、信尾寫清楚哪些是 AI 寫的 ----------
+
+def test_di118_119_plain_words():
+    howto = (PKG / "templates/web/howto.html").read_text(encoding="utf-8")
+    assert "2 分鐘" not in howto and "15 分鐘" not in howto and "<b>每天：</b>" in howto
+    mail = (PKG / "templates/report.html.j2").read_text(encoding="utf-8")
+    assert "agent" not in mail and "由 AI 依本期資料寫成" in mail

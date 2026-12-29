@@ -568,7 +568,7 @@ def test_redesign_nav_desktop_and_mobile_layouts(site):
     for h in hrefs:
         assert req(base + h, headers={"Cookie": c})[0] == 200, h
     _, _, howto = req(base + "/howto", headers={"Cookie": c})
-    assert "每天早上 2 分鐘" in howto and "每週 15 分鐘" in howto
+    assert "<b>每天：</b>" in howto and "<b>每週：</b>" in howto  # DI-118：拿掉「2 分鐘」「15 分鐘」這類口號
     _, _, js = req(base + "/static/app.js")
     assert "'/howto'" in js and "details.more[open]" in js
 
