@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block title %}設定・顯示器情報{% endblock %}{% block body %}
+<h1>設定</h1>
+<p class="muted">可以自己調的東西都在這裡。版本、立即更新、資料查核在<a href="/status">狀態與更新</a>。</p>
+<h2 id="display">顯示</h2>
+<p class="row">字級 <button type="button" class="small uiset" data-k="fs" data-v="s" aria-pressed="false">小</button><button type="button" class="small uiset" data-k="fs" data-v="m" aria-pressed="true">標準</button><button type="button" class="small uiset" data-k="fs" data-v="l" aria-pressed="false">大</button>
+・密度 <button type="button" class="small uiset" data-k="dn" data-v="n" aria-pressed="true">標準</button><button type="button" class="small uiset" data-k="dn" data-v="d" aria-pressed="false">緊湊</button></p>
+<p class="muted">每頁最下面也可以切換。</p>
+<h2 id="nav">選單</h2>
+<div id="navcfgbox"></div>
+<h2 id="mute">靜音品牌的訊號</h2><p class="muted">靜音後，這個品牌的訊號不出現在首頁、沒看過的、市場訊號頁；資料不會刪。</p>
+<form method="post" action="/watch/mute" class="row"><input type="hidden" name="on" value="1"><input type="hidden" name="back" value="/settings#mute">
+<select name="brand" aria-label="要靜音的品牌">{% for b in mute_brands %}{% if b not in muted %}<option>{{ b }}</option>{% endif %}{% endfor %}</select><button>靜音</button></form>
+{% if muted %}<ul class="list" id="muted">{% for b in muted %}<li>{{ b }} <form method="post" action="/watch/mute" class="row"><input type="hidden" name="brand" value="{{ b }}"><input type="hidden" name="on" value="0"><input type="hidden" name="back" value="/settings#mute"><button class="small">取消靜音</button></form></li>{% endfor %}</ul>{% else %}<p class="muted">還沒有靜音的品牌。</p>{% endif %}
+<h2 id="myprefs">我的設定</h2>
+<p class="muted">選單、字級、儀表板、存的條件、欄位、來源權重都存在 NAS，換一台裝置打開也一樣。想讓某一項只在這台不同（例如手機用大字），勾「只用在這台裝置」。</p>
+<div id="prefsbox"></div>
+<p class="row"><a href="/api/prefs?download=1" id="prefsexport">匯出我的設定（JSON）</a> <label>匯入設定檔 <input type="file" id="prefsimport" accept="application/json,.json"></label></p>
+<h2 id="account">登入</h2>
+<form method="post" action="/logout-all" class="inline"><button type="submit" class="small">全部登出</button></form> <span class="muted">懷疑密碼外流時：先在 NAS 改 WEB_PASSWORD（改了以後舊的登入都會失效），或按這個讓所有裝置重新登入。</span>{% endblock %}

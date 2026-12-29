@@ -335,4 +335,7 @@ ol.navlist li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:
 ol.navlist .navname{flex:1 1 7em;color:var(--fg,inherit)}ol.navlist label{display:inline-flex;align-items:center;gap:4px;min-height:44px}
 ol.navlist input[type=checkbox]{width:20px;height:20px}
 @media (pointer:coarse){button.small,.uiopt button.small{min-height:44px;min-width:44px}footer a{display:inline-flex;align-items:center;min-height:44px}}
+/* DI-116（12-29）：頂端「跳轉」按鈕也要 44px 好按（以前 36px） */
+@media (pointer:coarse),(max-width:640px){.palbtn{min-height:44px;min-width:44px}}
+.mutebox summary{cursor:pointer;padding:6px 0}
 @media print{details.navcfg{display:none!important}}

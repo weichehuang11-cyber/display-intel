@@ -305,7 +305,7 @@ def test_di113_prefs_api_set_get_import_undo(tmp_path):
         after = _j.loads(_get(base, "/api/prefs", c)[2])["prefs"]
         assert after["di-ui"]["v"] == '{"fs":"l","dn":"d"}' and after["di-dash"]["v"] is None  # 原本沒有的寫成 None（各裝置刪掉）
         assert after["di-ui"]["at"] > got["di-ui"]["at"]  # 復原用新的時間，各裝置才會換回來
-        _, _, st = _get(base, "/status", c)
+        _, _, st = _get(base, "/settings", c)  # DI-116 起在設定頁
         assert 'id="prefsbox"' in st and 'href="/api/prefs?download=1"' in st and 'id="prefsimport"' in st
     finally:
         srv.shutdown()

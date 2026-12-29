@@ -138,7 +138,7 @@ def test_logout_all_route(site):
 def test_status_page_has_logout_all(site):
     app, port = site
     tok, _ = app.auth.login(PW, "127.0.0.1")
-    assert 'action="/logout-all"' in _req(port, "GET", "/status", headers={"Cookie": "di_s=" + tok})[2]
+    assert 'action="/logout-all"' in _req(port, "GET", "/settings", headers={"Cookie": "di_s=" + tok})[2]  # DI-116 起在設定頁
 
 
 # ---------------------------------------------------------------- 12-29 交互攻擊後補修（DI-063、072、073、098、101）

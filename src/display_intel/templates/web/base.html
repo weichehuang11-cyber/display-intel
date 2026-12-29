@@ -4,14 +4,14 @@
 <body><header class="top"><a class="brand" href="/">顯示器情報</a>
 <nav class="desk" aria-label="主要頁面">{% for n in nav_main %}<a href="{{ n.href }}">{{ n.label }}{% if n.href == "/unseen" and unseen_count %}<span class="badge">{{ unseen_count }}</span>{% endif %}</a>{% endfor %}
 <details class="more"><summary>更多</summary><div class="menu">{% for n in nav_more %}<a href="{{ n.href }}">{{ n.label }}{% if n.href == "/unseen" and unseen_count %}<span class="badge">{{ unseen_count }}</span>{% endif %}</a>{% endfor %}</div></details></nav>
-<button type="button" id="palbtn" class="palbtn" aria-label="快速跳轉（Ctrl+K）" title="快速跳轉（Ctrl+K）">⌕</button></header>
+<button type="button" id="palbtn" class="palbtn" aria-label="快速跳轉（Ctrl+K）" title="快速跳轉（Ctrl+K）">跳轉</button></header>
 <a id="cmpbar" class="cmpbar" href="/compare" hidden>比較（<span id="cmpn">0</span>）</a>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <main>{% block body %}{% endblock %}</main>
 <footer class="muted">網頁版 {{ version }}{% if snap %}・程式 {{ snap.commit or "—" }}・資料 {{ snap.data_at or "—" }}{% endif %}{% if sync_at %}・上次同步 {{ sync_at }}{% endif %}
 <span class="uiopt">・字級 <button type="button" class="small uiset" data-k="fs" data-v="s" aria-pressed="false">小</button><button type="button" class="small uiset" data-k="fs" data-v="m" aria-pressed="true">標準</button><button type="button" class="small uiset" data-k="fs" data-v="l" aria-pressed="false">大</button>・密度 <button type="button" class="small uiset" data-k="dn" data-v="n" aria-pressed="true">標準</button><button type="button" class="small uiset" data-k="dn" data-v="d" aria-pressed="false">緊湊</button></span>
 ・<button type="button" class="small printbtn" title="用瀏覽器的列印，可選「另存為 PDF」">列印／存成 PDF</button>・<a href="/logout" class="logout">登出</a>
-{% if nav_all %}<details class="navcfg" id="navcfg"><summary>自訂選單</summary><div id="navcfgbox"></div></details><script id="navall" type="application/json">{{ nav_all|safe }}</script>{% endif %}</footer>
+・<a href="/settings" id="navcfg">設定（選單、靜音、同步）</a>{% if nav_all %}<script id="navall" type="application/json">{{ nav_all|safe }}</script>{% endif %}</footer>
 <nav class="tabbar" aria-label="手機分頁">{% for n in nav_tabs %}<a href="{{ n.href }}"><span class="ic" aria-hidden="true">{{ n.icon }}</span><span>{{ n.short }}</span>{% if n.href == "/unseen" and unseen_count %}<span class="badge">{{ unseen_count }}</span>{% endif %}</a>{% endfor %}
 <details class="more tabmore"><summary><span class="ic" aria-hidden="true">☰</span><span>更多</span></summary><div class="menu">{% for n in nav_tab_more %}<a href="{{ n.href }}">{{ n.label }}</a>{% endfor %}</div></details></nav>
 {% if user_prefs is defined %}<script id="di-prefs" type="application/json">{{ user_prefs()|safe }}</script>{% endif %}

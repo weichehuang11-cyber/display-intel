@@ -60,7 +60,8 @@ NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label"
             {"href": "/search", "label": "查找"}]
 NAV_MORE = [{"href": "/analysis", "label": "分析"}, {"href": "/unseen", "label": "沒看過的"}, {"href": "/issues", "label": "歷期週報"}, {"href": "/rank", "label": "排行榜"},
             {"href": "/compare", "label": "並排比較"}, {"href": "/corrections", "label": "更正"}, {"href": "/submit", "label": "面板填報"},
-            {"href": "/howto", "label": "怎麼用"}, {"href": "/status", "label": "狀態與更新"}]
+            {"href": "/howto", "label": "怎麼用"}, {"href": "/status", "label": "狀態與更新"},
+            {"href": "/settings", "label": "設定"}]  # DI-116：可以自己調的東西都在這一頁
 NAV_TABS = [{"href": "/", "short": "重點", "icon": "★"}, {"href": "/signals", "short": "訊號", "icon": "◆"},
             {"href": "/search", "short": "查找", "icon": "⌕"}, {"href": "/unseen", "short": "沒看過", "icon": "●"}]
 # 手機「更多」＝桌機「更多」加上沒有放進分頁列的主要頁面
@@ -68,7 +69,7 @@ NAV_TAB_MORE = [n for n in NAV_MAIN if n["href"] not in {t["href"] for t in NAV_
 # 12-29 瘦身：選單可以自己排（footer「自訂選單」，只記在這台裝置）。上面是預設；這裡是全部頁面＋手機分頁列用的短名
 _TAB_INFO = {t["href"]: t for t in NAV_TABS}
 _SHORT = {"/strategy": "策略", "/innovation": "發想", "/analysis": "分析", "/issues": "歷期", "/rank": "排行",
-          "/compare": "比較", "/corrections": "更正", "/submit": "填報", "/howto": "怎麼用", "/status": "狀態"}
+          "/compare": "比較", "/corrections": "更正", "/submit": "填報", "/howto": "怎麼用", "/status": "狀態", "/settings": "設定"}
 NAV_ALL = [{"href": n["href"], "label": n["label"], "short": _TAB_INFO.get(n["href"], {}).get("short") or _SHORT.get(n["href"], n["label"]),
             "icon": _TAB_INFO.get(n["href"], {}).get("icon", "")} for n in NAV_MAIN + NAV_MORE]
 NAV_DEFAULT = {"main": [n["href"] for n in NAV_MAIN], "tabs": [t["href"] for t in NAV_TABS]}
@@ -3896,6 +3897,10 @@ def make_handler(app: App):
                 return self._json(200, issue_models(snap))
             if path == "/api/palette":
                 return self._json(200, palette_items(snap))
+            if path == "/settings":  # DI-116（12-29）：設定集中一頁
+                muted = app.state.muted_brands()
+                return self._send(200, app.render("settings.html", muted=muted,
+                                                  mute_brands=sorted({r["b"] for r in snap.rows if r["b"]}, key=str.casefold)))
             if path == "/status":
                 return self._send(200, app.render("status.html", external=self._external(), client=self._client(),
                                                   broken_files=broken_state_files()))

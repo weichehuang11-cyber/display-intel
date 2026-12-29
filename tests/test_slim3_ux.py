@@ -193,3 +193,44 @@ def test_di095_no_note_when_same(tmp_path):
         assert "（寄出時" not in page.split("<h2>每一期</h2>")[1].split("</ul>")[0]
     finally:
         srv.shutdown()
+
+
+# ---------- DI-116：設定集中一頁；跳轉鈕和查找分開、44px；指令面板跟著選單 ----------
+
+def test_di116_settings_page_collects_everything(site):
+    app, base, c, _ = site
+    assert any(n["href"] == "/settings" for n in web.NAV_ALL)
+    code, _, page = _req(base, "/settings", c)
+    assert code == 200
+    body = page.split("<main>")[1].split("</main>")[0]
+    for need in ('class="small uiset" data-k="fs"', 'data-k="dn"', 'id="navcfgbox"', 'action="/watch/mute"',
+                 'id="prefsbox"', 'id="prefsimport"', 'href="/api/prefs?download=1"', 'action="/logout-all"'):
+        assert need in body, need
+    _, _, home = _req(base, "/", c)
+    assert '<details class="mutebox" id="mute">' in home and 'href="/settings#mute"' in home  # 首頁留捷徑、收起來
+    foot = home.split("<footer")[1].split("</footer>")[0]
+    assert 'href="/settings"' in foot and 'data-k="fs"' in foot and 'id="navall"' in foot  # 頁尾字級照舊可切換
+    _, _, st = _req(base, "/status", c)
+    assert 'id="to-settings"' in st and 'id="update"' in st and 'action="/logout-all"' not in st
+    # 靜音後回到設定頁
+    code, h, _ = _req(base, "/watch/mute", c, b"brand=Fakebrand&on=1&back=/settings%23mute",
+                      {"Content-Type": "application/x-www-form-urlencoded"})
+    assert code == 303 and h["Location"].startswith("/settings") and app.state.muted_brands() == ["Fakebrand"]
+
+
+def test_di116_palette_button_and_pages():
+    base_html = (PKG / "templates/web/base.html").read_text(encoding="utf-8")
+    btn = base_html.split('id="palbtn"')[1].split("</button>")[0]
+    assert "跳轉" in btn and "⌕" not in btn  # 不再和「⌕ 查找」同一個符號
+    css = (PKG / "web_static/app.css").read_text(encoding="utf-8")
+    assert ".palbtn{min-height:44px;min-width:44px}" in css
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "NAVCFG.get();base=o.order.map" in js and "PAGE_EXTRA" in js and "['設定','/settings']" in js
+
+
+@pytest.mark.skipif(not __import__("shutil").which("node"), reason="沒有 node")
+def test_di116_settings_js_runs():
+    import subprocess
+    out = subprocess.run(["node", str(ROOT / "tests/js/fake_dom_run.js"), str(APP_JS), "toast", "navall", "navcfgbox", "prefsbox"],
+                         capture_output=True, text=True, timeout=60).stdout
+    assert out.startswith("OK"), out

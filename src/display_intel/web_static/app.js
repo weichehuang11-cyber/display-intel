@@ -206,7 +206,12 @@ cmpShow();
 
 // ---------- Ctrl+K 指令面板 ----------
 // 任何一頁按 Ctrl+K／⌘K 或右上角「⌕」：打字找頁面、機型（品牌、機型、尺寸、技術）、期數（日期），Enter 打開。
-var PAGES=[['本週重點（首頁）','/'],['市場訊號','/signals'],['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['策略分析','/strategy'],['發想室','/innovation'],['新增點子','/innovation/new'],['面板填報','/submit'],['新增面板填報','/submit/new'],['趨勢雷達','/strategy#radar'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
+// DI-116（12-29）：指令面板的頁面清單由選單（navall）產生，選單排的順序就是這裡的順序；底下另外加幾個常用的子頁。
+var PAGE_EXTRA=[['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['新增點子','/innovation/new'],['新增面板填報','/submit/new'],['趨勢雷達','/strategy#radar'],['字級、選單、靜音','/settings']];
+var PAGES=(function(){var base=[['本週重點（首頁）','/'],['市場訊號','/signals'],['策略分析','/strategy'],['發想室','/innovation'],['面板填報','/submit'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status'],['設定','/settings']];
+  var ALIAS={'/':'本週重點（首頁）','/search':'查找機型'};
+  if(typeof NAVCFG!=='undefined'&&NAVCFG){var o=NAVCFG.get();base=o.order.map(function(h){return [ALIAS[h]||NAVCFG.BY[h].label,h]})}
+  return base.concat(PAGE_EXTRA)})();
 var pal=null,palData=null,palSel=0,palHits=[];
 function palLoad(){if(palData)return Promise.resolve(palData);
   return fetch('/api/palette',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){palData=j;return j})}
@@ -916,7 +921,7 @@ var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
   window.addEventListener('beforeprint',function(){each(function(d){d.open=true})});
 })();
 
-// 自訂選單的設定框（每頁最下面「自訂選單」）：勾「上方」「手機分頁」、↑ ↓ 排順序、還原預設
+// 自訂選單的設定框（「設定」頁）：勾「上方」「手機分頁」、↑ ↓ 排順序、還原預設
 (function(){var box=document.getElementById('navcfgbox');if(!box||!NAVCFG)return;
   function draw(msg){var o=NAVCFG.get();while(box.firstChild)box.removeChild(box.firstChild);
     var p=document.createElement('p');p.className='muted';p.textContent=msg||('上方＝電腦的上方選單；手機分頁＝手機下方那一列（最多 '+NAVCFG.MAXTAB+' 個）。沒勾的都在「更多」裡。');box.appendChild(p);
@@ -941,5 +946,5 @@ var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
     var mv=b.getAttribute('data-mv');if(!mv)return;var o=NAVCFG.get(),i=+b.getAttribute('data-i'),j=mv==='up'?i-1:i+1;if(j<0||j>=o.order.length)return;
     var x=o.order[i];o.order[i]=o.order[j];o.order[j]=x;o.main=o.order.filter(function(h){return o.main.indexOf(h)>=0});o.tabs=o.order.filter(function(h){return o.tabs.indexOf(h)>=0});
     save(o);var nb=box.querySelector('button[data-mv="'+mv+'"][data-i="'+j+'"]');if(nb&&!nb.disabled)nb.focus()});
-  var d=document.getElementById('navcfg');if(d)d.addEventListener('toggle',function(){if(d.open)draw()});
+  draw();  // DI-116：自訂選單在「設定」頁，打開就畫好
 })();

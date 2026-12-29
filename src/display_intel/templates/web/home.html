@@ -49,10 +49,10 @@
 <a class="stat" href="/corrections"><b>{{ snap.overlay.pending }}</b><span>待送更正</span></a></section>
 <h2>查找</h2><form action="/search" method="get" class="row"><input type="search" name="q" placeholder="例如 ASUS OLED 120" aria-label="查找"><button>查</button></form>
 <p><a href="/innovation/new">有點子？記到發想室</a></p>
-<h2 id="mute">靜音品牌的訊號</h2><p class="muted">靜音後，這個品牌的訊號不出現在訊號列表（首頁、沒看過的、市場訊號頁）；資料不會刪。</p>
+<details class="mutebox" id="mute"><summary>靜音品牌的訊號{% if muted %}（{{ muted|length }}）{% endif %}</summary><p class="muted">靜音後這個品牌的訊號不出現在訊號列表；資料不會刪。全部清單在<a href="/settings#mute">設定</a>。</p>
 <form method="post" action="/watch/mute" class="row"><input type="hidden" name="on" value="1"><input type="hidden" name="back" value="/#mute">
 <select name="brand" aria-label="要靜音的品牌">{% for b in mute_brands %}{% if b not in muted %}<option>{{ b }}</option>{% endif %}{% endfor %}</select><button>靜音</button></form>
-{% if muted %}<ul class="list" id="muted">{% for b in muted %}<li>{{ b }} <form method="post" action="/watch/mute" class="row"><input type="hidden" name="brand" value="{{ b }}"><input type="hidden" name="on" value="0"><input type="hidden" name="back" value="/#mute"><button class="small">取消靜音</button></form></li>{% endfor %}</ul>{% endif %}
+{% if muted %}<ul class="list" id="muted">{% for b in muted %}<li>{{ b }} <form method="post" action="/watch/mute" class="row"><input type="hidden" name="brand" value="{{ b }}"><input type="hidden" name="on" value="0"><input type="hidden" name="back" value="/#mute"><button class="small">取消靜音</button></form></li>{% endfor %}</ul>{% endif %}</details>
 <h2>最近幾期</h2><ul class="list">{% for i in snap.issues[:5] %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>
 <span class="muted">新機 {{ i.counts.new }}{% if i.sent_new is not none and i.sent_new != i.counts.new %}<span class="muted small-note sentnew" title="現在用新的資料和規則重算是 {{ i.counts.new }}，當時寄出的信寫 {{ i.sent_new }}">（寄出時 {{ i.sent_new }}）</span>{% endif %}・更新 {{ i.counts.updated }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}</span></li>{% else %}<li>還沒有寄出過的週報。</li>{% endfor %}</ul>
 </aside>
