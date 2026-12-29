@@ -15,18 +15,26 @@ main() {
   fails=$((fails + 1))
   echo "$fails" > "$S/boot-fails"
   if [ "$fails" -ge 3 ]; then
+    # DI-083（12-29）：優先退到「確定能跑」的版本 refs/keep/good（serve 成功並健康 60 秒才記），
+    # 沒有才退到上一版 refs/keep/previous；壞版記在 refs/keep/bad，物件不會被 gc 清掉，之後拿來比對「只多了資料」
+    good=$(git -C "$R" rev-parse -q --verify refs/keep/good 2>/dev/null || true)
     prev=$(git -C "$R" rev-parse -q --verify refs/keep/previous 2>/dev/null || true)
     cur=$(git -C "$R" rev-parse -q --verify HEAD 2>/dev/null || true)
+    what="上一版"
+    if [ -n "$good" ] && [ "$good" != "$cur" ]; then prev=$good; what="上一版（最近確定能跑的那版）"; fi
     if [ -n "$prev" ] && [ -n "$cur" ] && [ "$prev" != "$cur" ]; then
-      echo "⚠ 連續 $((fails - 1)) 次沒有啟動成功：退回上一版 $(echo "$prev" | cut -c1-7)，這版 $(echo "$cur" | cut -c1-7) 先不用"
+      echo "⚠ 連續 $((fails - 1)) 次沒有啟動成功：退回$what $(echo "$prev" | cut -c1-7)，這版 $(echo "$cur" | cut -c1-7) 先不用"
       echo "$cur" > "$S/bad-commit"
+      git -C "$R" update-ref refs/keep/bad "$cur" || true
       git -C "$R" reset -q --hard "$prev"
       printf '{"at": "%s", "bad": "%s", "to": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$cur" "$prev" > "$S/rollback.json"
       echo 0 > "$S/boot-fails"
     fi
   fi
   want=$(sha256sum "$R/requirements.txt" | cut -c1-64)
-  if [ "$(cat "$S/pydeps/.hash" 2>/dev/null)" != "$want" ]; then
+  if [ "$(cat "$S/pydeps/.hash" 2>/dev/null)" = "$want" ]; then
+    rm -f "$S/pydeps-error"  # 退版後套件和這版的 requirements 對得上，之前「沒裝成」的提醒不再適用
+  else
     echo "安裝 Python 套件到 $S/pydeps"
     rm -rf "$S/pydeps.new"
     if pip install --no-cache-dir --disable-pip-version-check -q --target "$S/pydeps.new" -r "$R/requirements.txt"; then

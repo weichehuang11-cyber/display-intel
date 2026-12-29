@@ -140,3 +140,118 @@ def test_entry_fails_when_pip_fails_without_old_pydeps(repos, tmp_path):
     (work / "requirements.txt").write_text("fake-package==1.0\n", encoding="utf-8")
     r = run_entry(tmp_path, work, state, pip_ok=False)
     assert r.returncode != 0 and not (state / "python.log").exists()
+
+
+# ---------------------------------------------------------------- 12-29 交互攻擊後補修（DI-083、DI-069）
+
+
+@pytest.fixture()
+def shallow(tmp_path):
+    """和手冊一樣的淺 clone：好版 G（程式＋資料）。"""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git(origin, "init", "-q", "-b", "main")
+    (origin / "requirements.txt").write_text("", encoding="utf-8")
+    commit(origin, "src/app.txt", "GOOD\n")
+    g = commit(origin, "data/intel.sqlite", "data-1\n")
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", "--depth", "1", "file://" + str(origin), str(work))
+    state = tmp_path / "state"
+    (state / "pydeps").mkdir(parents=True)
+    import hashlib
+    (state / "pydeps" / ".hash").write_text(hashlib.sha256(b"").hexdigest() + "\n", encoding="utf-8")
+    return origin, work, state, g
+
+
+def test_data_commit_after_bad_code_keeps_good_code_and_updates_data(shallow, tmp_path):
+    """DI-083：壞程式 X 之後 Actions 又加資料 commit D：退回的好版 G 不被換掉，只換資料；G 物件 gc 後還在。"""
+    origin, work, state, g = shallow
+    web.mark_boot_ok(state, work)  # G 健康 60 秒 → refs/keep/good
+    x = commit(origin, "src/app.txt", "BROKEN\n")
+    assert web.git_sync(work, state)["code_changed"]
+    # 啟動失敗三次（假 python 一律失敗），entry.sh 退回 good
+    for _ in range(3):
+        run_entry(tmp_path, work, state, python_ok=False)
+    assert git(work, "rev-parse", "HEAD") == g
+    assert (state / "bad-commit").read_text().strip() == x
+    commit(origin, "data/intel.sqlite", "data-2\n")  # GitHub 上 main 在壞版上多了資料
+    res = web.git_sync(work, state)
+    assert not res["error"] and res["changed"] and not res["code_changed"]
+    assert git(work, "rev-parse", "HEAD") == g
+    assert (work / "src/app.txt").read_text() == "GOOD\n" and (work / "data/intel.sqlite").read_text() == "data-2\n"
+    assert "只更新資料" in res["note"]
+    again = web.git_sync(work, state)  # 同一個 commit 不重做
+    assert not again["changed"] and not again["error"]
+    git(work, "cat-file", "-e", g + "^{commit}")
+    # 有改程式的新版本才換程式，退版紀錄清掉
+    y = commit(origin, "src/app.txt", "FIXED\n")
+    res = web.git_sync(work, state)
+    assert res["code_changed"] and git(work, "rev-parse", "HEAD") == y
+    assert not (state / "bad-commit").exists() and not (state / "data-only.json").exists()
+
+
+def test_rollback_prefers_known_good_over_previous(shallow, tmp_path):
+    """DI-083 情境二：壞版 X 上又來 D，同步把 previous 記成 X；退版要退到 refs/keep/good（G），不是 X。"""
+    origin, work, state, g = shallow
+    web.mark_boot_ok(state, work)
+    commit(origin, "src/app.txt", "BROKEN\n")
+    web.git_sync(work, state)
+    run_entry(tmp_path, work, state, python_ok=False)
+    d = commit(origin, "data/intel.sqlite", "data-2\n")
+    web.git_sync(work, state)  # serve() 先同步才建快照：這時 HEAD 是沒啟動成功過的 X，不能記成「上一版」
+    assert git(work, "rev-parse", "refs/keep/previous") == g
+    git(work, "update-ref", "refs/keep/previous", "HEAD^0")  # 就算 previous 已經是壞的（舊版程式記的），也要退到 good
+    run_entry(tmp_path, work, state, python_ok=False)
+    r = run_entry(tmp_path, work, state, python_ok=False)
+    assert "最近確定能跑" in r.stdout
+    assert git(work, "rev-parse", "HEAD") == g and (state / "bad-commit").read_text().strip() == d
+
+
+def test_config_error_and_requested_restart_do_not_count(tmp_path):
+    """DI-083：沒設密碼（serve 回 2）、自己要求的重開，都不算進自動退版的失敗次數。"""
+    (tmp_path / "boot-fails").write_text("2\n", encoding="utf-8")
+    web.uncount_boot(tmp_path)
+    assert (tmp_path / "boot-fails").read_text().strip() == "1"
+    web.uncount_boot(tmp_path)
+    web.uncount_boot(tmp_path)
+    assert (tmp_path / "boot-fails").read_text().strip() == "0"
+    (tmp_path / "boot-fails").write_text("2\n", encoding="utf-8")
+    web.mark_boot_ok(tmp_path, None)
+    assert (tmp_path / "boot-fails").read_text().strip() == "0"
+
+
+def test_serve_without_password_uncounts(tmp_path, monkeypatch):
+    (tmp_path / "boot-fails").write_text("1\n", encoding="utf-8")
+    s = web.Settings.from_env()
+    s.password, s.state_dir = "", tmp_path
+    assert web.serve({}, s) == 2
+    assert (tmp_path / "boot-fails").read_text().strip() == "0"
+
+
+def test_rebuild_note_survives_restart_until_rebuilt(repos, tmp_path, monkeypatch):
+    """DI-069：舊映像（沒有 DI_BUILD_DIR）拉到改了 Dockerfile 的版本：重開後的啟動同步不能把提醒蓋掉；
+    用新 Dockerfile 重 build（DI_BUILD_DIR 內容一致）後提醒才消失。"""
+    origin, work, state, a = repos
+    monkeypatch.delenv("DI_BUILD_DIR", raising=False)
+    commit(origin, "nas/web/Dockerfile", "FROM x:2\n")
+    web.git_sync(work, state)
+    again = web.git_sync(work, state)  # 重開後的啟動同步：沒有新 commit
+    assert not again["changed"]
+    notes = web.startup_notes(work, state)
+    assert any("Dockerfile" in n and "--build" in n for n in notes)
+    built = tmp_path / "built"
+    built.mkdir()
+    (built / "Dockerfile").write_bytes((work / "nas/web/Dockerfile").read_bytes())
+    (work / "nas/web/docker-compose.yml").parent.mkdir(parents=True, exist_ok=True)
+    (built / "docker-compose.yml").write_bytes(b"")
+    (work / "nas/web/docker-compose.yml").write_bytes(b"")
+    monkeypatch.setenv("DI_BUILD_DIR", str(built))
+    assert not any("--build" in n for n in web.startup_notes(work, state))
+    assert not (state / web.REBUILD_STATE).exists()
+
+
+def test_entry_clears_stale_pydeps_error(shallow, tmp_path):
+    origin, work, state, g = shallow
+    (state / "pydeps-error").write_text("2026-12-28T00:00:00Z", encoding="utf-8")
+    r = run_entry(tmp_path, work, state)
+    assert r.returncode == 0 and not (state / "pydeps-error").exists()
