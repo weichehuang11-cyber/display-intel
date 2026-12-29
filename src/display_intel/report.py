@@ -311,6 +311,44 @@ def backfill_status(db: DB, cfg: dict, added: int) -> dict | None:
             "start_on": cfg["backfill"].get("start_on")}
 
 
+def report_boundaries(db: DB, before: datetime) -> list[datetime]:
+    """之前每一次真的寄出週報的時間（runs 表 report 紀錄，有主旨的才算；dry-run 不寫）。由舊到新、只取 before 之前的。"""
+    from datetime import timezone
+    b = before if before.tzinfo else before.replace(tzinfo=timezone.utc)
+    out = []
+    try:
+        rows = db.conn.execute("SELECT finished, stats FROM runs WHERE stage = 'report' ORDER BY id").fetchall()
+    except Exception:
+        return out
+    for fin, stats in rows:
+        if not fin or '"subject"' not in (stats or ""):
+            continue
+        try:
+            t = datetime.fromisoformat(fin)
+        except ValueError:
+            continue
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        if t < b:
+            out.append(t)
+    return sorted(out)
+
+
+def report_periods(db: DB, today: datetime, days: int) -> tuple[datetime, datetime]:
+    """DI-089（12-29）：本期＝上次寄出之後；上一期＝再上一次到上一次。以前用「今天往前 7 天的 0 點」，
+    會把上一期週日完整蒐集（上一期已經報過）又算進本期。還沒寄過的時候照舊。回傳（本期起點, 上一期起點）。"""
+    bounds = report_boundaries(db, today)
+    fallback = (today - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+    if not bounds:
+        return fallback, fallback - timedelta(days=days)
+    start = bounds[-1]
+    if not today.tzinfo:
+        start = start.replace(tzinfo=None)
+    prev = bounds[-2] if len(bounds) > 1 else start - timedelta(days=days)
+    if not today.tzinfo:
+        prev = prev.replace(tzinfo=None)
+    return start, prev
+
+
 def ctx_label(weekly: bool) -> str:
     return "本週" if weekly else "今日"
 
@@ -323,7 +361,7 @@ def _issue_day(cfg: dict, today: datetime):
 def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dict:
     weekly = (cfg.get("schedule") or {}).get("cadence", "daily") == "weekly"
     analytics.configure_price(cfg)
-    period_start = (today - timedelta(days=7 if weekly else 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    period_start, prev_start = report_periods(db, today, 7 if weekly else 1)
 
     # 同一款機型在本期可能有多個事件（新增後又補規格），合併成一張卡片
     priority = {"rumor_confirmed": 3, "new": 2, "updated": 1}
@@ -395,7 +433,7 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
         "kpis": analytics.kpis(new_panels),
         "new_options": len(new_panels),
         "standouts": standout_lines,
-        "wow": analytics.week_over_week(all_records, period_start, 7 if weekly else 1),
+        "wow": analytics.week_over_week(all_records, period_start, 7 if weekly else 1, prev_start=prev_start),
         "mentions": analytics.tech_mentions(all_records, period_start),
         "matrix": analytics.brand_maker_matrix(all_records),
         "rumor_tracker": analytics.rumor_tracker(all_records, today),
