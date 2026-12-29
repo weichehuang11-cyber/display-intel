@@ -609,9 +609,19 @@ window.addEventListener('pagehide',function(){try{sessionStorage.setItem('di-scr
   var go=function(){if((window.scrollY||0)<5)window.scrollTo(0,s.y)};go();window.addEventListener('load',go)})();
 
 // ---------- 立即更新 ----------
+// DI-114（12-29）：立即更新的結果講清楚。message 一行；note（要在 NAS 重 build、已退回上一版、這台沒開同步）另起一行警告樣式；
+// 失敗用錯誤樣式。有新程式時每 3 秒看 /version.json（最多 2 分鐘），換了就自動重新整理並說換到哪一版。更新流程本身不變。
 var up=$('#update');
-if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m.textContent='更新中，最多幾分鐘…';
-  post('/api/update',{}).then(function(j){m.textContent=j.message||j.error;up.disabled=false}).catch(function(){m.textContent='網頁正在重開，請過 30 秒重新整理';up.disabled=false})});
+function upWait(before,m){var t0=Date.now();m.className='muted';m.textContent='有新程式，等網頁重開…';
+  (function tick(){if(Date.now()-t0>120000){m.className='warn';m.textContent='網頁 2 分鐘內沒有重開，看下面「上次同步」或到 NAS 看容器狀態';up.disabled=false;return}
+    fetch('/version.json',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(v){
+      if(v&&v.commit&&before&&v.commit.indexOf(before)!==0&&before.indexOf(v.commit)!==0){toastLater('已更新到網頁版 '+v.version+'（'+v.commit+'）');location.reload()}
+      else setTimeout(tick,3000)}).catch(function(){setTimeout(tick,3000)})})()}
+if(up)up.addEventListener('click',function(){var m=$('#umsg'),nt=$('#unote');up.disabled=true;m.className='muted';m.textContent='更新中，最多幾分鐘…';if(nt)nt.hidden=true;
+  post('/api/update',{}).then(function(j){m.className=j.ok?'muted':'err';m.textContent=j.message||j.error||'';
+    if(nt&&j.note){nt.textContent=j.note;nt.hidden=false}
+    if(j.ok&&j.code_changed)upWait(j.before||up.getAttribute('data-commit')||'',m);else up.disabled=false})
+    .catch(function(){upWait(up.getAttribute('data-commit')||'',m)})});
 // DI-113（12-29）：我的設定。每一項可勾「只用在這台裝置」；匯出成 JSON、匯入前可復原（伺服器留一份原本的值）
 var pb=$('#prefsbox');
 if(pb&&DIPREFS){var lo=DIPREFS.localOnly(),srvp=DIPREFS.server();

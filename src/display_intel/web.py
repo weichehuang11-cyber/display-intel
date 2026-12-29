@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -52,7 +52,7 @@ from .web_charts import (  # noqa: F401
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.19.0"
+WEB_VERSION = "1.20.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -790,15 +790,16 @@ def git_sync(repo: Path, state_root: Path) -> dict:
             return {"changed": False, "code_changed": False, "error": "git fetch 失敗：" + out[-300:], "commit": before}
         code, remote = _git(repo, "rev-parse", "--short=7", "FETCH_HEAD", timeout=20)
         if code != 0 or remote == before:
-            return {"changed": False, "code_changed": False, "commit": before, "error": "" if code == 0 else remote}
+            return {"changed": False, "code_changed": False, "commit": before, "error": "" if code == 0 else remote,
+                    "remote": remote if code == 0 else ""}
         bad = _read_text(state_root / "bad-commit")
         if bad and bad.startswith(remote):  # DI-061：這版啟動失敗、已退回上一版，等 GitHub 上有新的 commit
-            return {"changed": False, "code_changed": False, "commit": before,
+            return {"changed": False, "code_changed": False, "commit": before, "remote": remote,
                     "error": f"GitHub 上最新的 {remote} 在這台啟動失敗，已退回上一版 {before}；等修好的新版本再更新"}
         if bad:
             c1, since_bad = _git(repo, "diff", "--name-only", bad, "FETCH_HEAD", timeout=60)
             if c1 == 0 and not any(_is_code(f) for f in since_bad.splitlines()):
-                return _sync_data_only(repo, state_root, before, remote, bad)
+                return _sync_data_only(repo, state_root, before, remote, bad) | {"remote": remote}
         code, names = _git(repo, "diff", "--name-only", "HEAD", "FETCH_HEAD", timeout=60)
         files = names.splitlines() if code == 0 else []
         if _head_confirmed(repo, state_root):  # DI-083：只有確定能跑的版本才記成「上一版」，壞版不會被當退路
@@ -811,7 +812,7 @@ def git_sync(repo: Path, state_root: Path) -> dict:
         _git(repo, "gc", "--prune=now", "--quiet", timeout=600)  # 只留最新一版、上一版和確定能跑的那版
         code_changed = (not files) or any(_is_code(f) for f in files)
         res = {"changed": True, "code_changed": code_changed, "files": files[:50], "commit": git_head(repo),
-               "before": before, "error": ""}
+               "before": before, "error": "", "remote": remote}
         for f in ("bad-commit", "rollback.json", "data-only.json"):  # 新版本拉下來了，之前的退版紀錄不再適用
             _unlink(state_root / f)
         rebuild = [f for f in files if f in REBUILD_FILES]
@@ -3645,10 +3646,20 @@ def make_handler(app: App):
             if path == "/signals":
                 r = signals.query(mute_signals(snap.market, app.state.muted_brands()), q)
                 back = "/signals" + (("?" + urlsplit(self.path).query) if urlsplit(self.path).query else "")
+                rv = signals.review_view(snap.market, app.state.rumor_reviews())
+                try:
+                    rvp = max(1, int(q.get("rvp", "1")))
+                except ValueError:
+                    rvp = 1
+                pages = max(1, -(-len(rv["overdue"]) // signals.REVIEW_PAGE))
+                rvp = min(rvp, pages)
+                keep = [(k, v) for k, v in parse_qsl(urlsplit(self.path).query) if k not in ("rvp", "rv", "rvo")]
+                rv_base = "/signals?" + urlencode(keep + [("rvo", "1")])
                 return self._send(200, app.render("signals.html", r=r, shown=r["items"][:300], cats=signals.CATS,
                                                   tags=signals.TAGS, tag_label=signals.TAG_LABEL,
                                                   conf_label=signals.CONF_LABEL, cat_tag=signals.CAT_TAG,
-                                                  rv=signals.review_view(snap.market, app.state.rumor_reviews()),
+                                                  rv=rv, rv_page=rvp, rv_pages=pages, rv_per=signals.REVIEW_PAGE,
+                                                  rv_base=rv_base[:600], rv_open=any(k in q for k in ("rv", "rvp", "rvo")),
                                                   review_label=signals.REVIEW_LABEL, back=back[:600],
                                                   rv_msg={"ok": "已記下標記", "clear": "已取消標記",
                                                           "bad": "只能標記目前列出的 D 傳聞"}.get(q.get("rv", ""), "")))
@@ -4077,9 +4088,11 @@ def make_handler(app: App):
                 res = app.sync("立即更新")
                 msg = ("已是最新版" if not res.get("changed") else
                        ("有新程式，網頁會在幾秒內重開，請稍後重新整理" if res.get("code_changed") else "資料已更新"))
+                # DI-114（12-29）：多回 code_changed、before、remote，按鈕才知道要不要等網頁重開、換到哪一版
                 return self._json(200 if not res.get("error") else 502,
                                   {"ok": not res.get("error"), "message": res.get("error") or msg, "commit": res.get("commit"),
-                                   "note": res.get("note", "")})
+                                   "note": res.get("note", ""), "code_changed": bool(res.get("code_changed")),
+                                   "before": res.get("before") or res.get("commit") or "", "remote": res.get("remote", "")})
             return self._json(404, {"ok": False, "error": "沒有這個動作"})
 
         def _watch_form(self, path: str):

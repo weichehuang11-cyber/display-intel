@@ -601,11 +601,11 @@ def test_signals_rules():
     assert signals.freshness(now - timedelta(days=20), now)[0] == "較舊"
     items = [{"id": 1, "age": 2, "cat": "fab", "tags": ["SupplyChain"], "conf": "A", "supplier": "BOE", "x": "boe oled"},
              {"id": 2, "age": 40, "cat": "panel", "tags": ["Competitor-Product"], "conf": "D", "supplier": "", "x": "asus"}]
-    assert signals.query(items, {})["total"] == 1  # 預設近 30 天
+    assert signals.query(items, {})["total"] == 1  # 預設近 7 天（DI-112 起，以前 30 天）
     assert signals.query(items, {"days": "0"})["total"] == 2
     assert signals.query(items, {"days": "0", "conf": "AB"})["total"] == 1
     assert signals.query(items, {"days": "0", "sup": "boe", "q": "OLED"})["total"] == 1
-    assert signals.query(items, {"days": "99", "cat": "nope"})["args"] == {"cat": "", "conf": "", "tag": "", "days": 30, "sup": "", "q": ""}
+    assert signals.query(items, {"days": "99", "cat": "nope"})["args"] == {"cat": "", "conf": "", "tag": "", "days": 7, "sup": "", "q": ""}
     assert signals.recent_count(items, 7) == 1
 
 
