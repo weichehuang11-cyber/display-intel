@@ -52,7 +52,7 @@ from .web_charts import (  # noqa: F401
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.23.0"
+WEB_VERSION = "1.24.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},

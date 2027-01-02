@@ -2,6 +2,7 @@
 
 用法：
   python -m display_intel collect          # 蒐集 → 萃取 → 查核 → 寫入資料庫
+  python -m display_intel backfill-titles  # 替舊的非中文產業標題補台灣繁中（可重跑）
   python -m display_intel report           # 產生報告，等到 09:30 寄出
   python -m display_intel run              # collect + report（NAS 或本機一次跑完）
   python -m display_intel check-sources    # 測試每個來源能否連線
@@ -163,6 +164,9 @@ def cmd_collect(cfg: dict, args) -> int:
             processed = ex_stats.pop("processed")
             stats["extract"] = ex_stats | {"llm_calls": llm.calls}
             stats["ingest"] = verify.ingest(db, results)
+            missing_zh = (stats["ingest"] or {}).get("title_zh_missing") or 0
+            if missing_zh:
+                log.info("新的非中文標題有 %d 則模型沒給 title_zh", missing_zh)
             for a in processed:
                 db.add_article(a.url, a.title, a.source)
             db.add_usage("tavily", run.get("tavily_used", 0))
@@ -184,6 +188,13 @@ def cmd_collect(cfg: dict, args) -> int:
             except Exception as exc:
                 log.exception("規格補完失敗（不影響已完成的蒐集）")
                 stats["enrich"] = {"error": f"{type(exc).__name__}：{exc}"}
+        # 舊的非中文產業標題：一般萃取與補完之後，額度還有才補譯
+        from .zh import backfill_title_zh
+        try:
+            stats["title_zh_backfill"] = backfill_title_zh(db, llm, should_stop)
+        except Exception as exc:
+            log.exception("舊標題補譯失敗（不影響已完成的蒐集）")
+            stats["title_zh_backfill"] = {"error": f"{type(exc).__name__}：{exc}"}
         # 人工更正最後套用，確保蓋過本次新抓到的資料；先收 email 寄來的更正（回覆週報附 Excel）
         from . import corrections, mailin
         stats["corrections_email"] = mailin.run(cfg)
@@ -240,7 +251,8 @@ def _print_stats(stats: dict):
         log.info("來源統計：共 %d 個，%d 個今天沒抓到文章%s", len(src), len(zero), f"（{', '.join(zero[:8])}）" if zero else "")
     for name, err in stats.get("source_errors", {}).items():
         log.info("來源失敗：%s → %s", name, err)
-    for k in ("profile", "llm_probe", "after_keyword_filter", "after_dedupe", "extract", "ingest", "backfill", "enrich"):
+    for k in ("profile", "llm_probe", "after_keyword_filter", "after_dedupe", "extract", "ingest", "backfill", "enrich",
+              "title_zh_backfill"):
         if k in stats:
             log.info("%s：%s", k, stats[k])
 
@@ -460,6 +472,31 @@ def cmd_preview_merge(cfg: dict, args) -> int:
     return 0
 
 
+def cmd_backfill_titles(cfg: dict, args) -> int:
+    """只補舊產業標題的 title_zh，不蒐集新聞、不寄信。"""
+    from .db import DB, utcnow
+    from .zh import backfill_title_zh
+
+    started = utcnow()
+    db = DB(cfg["report"]["database"])
+    stats: dict = {}
+    try:
+        llm = _working_llm(cfg, stats)
+        if llm is None:
+            log.error("AI 無法使用，這次不補譯標題。原因：%s", stats.get("llm_probe"))
+            return 1
+        stats["title_zh_backfill"] = backfill_title_zh(db, llm)
+        stats["llm_calls_total"] = llm.calls
+        if llm.switched:
+            stats["llm_switched"] = llm.switched
+        log.info("舊標題補譯完成：%s", stats["title_zh_backfill"])
+        return 0
+    finally:
+        db.log_run("backfill-titles", started, stats)
+        db.close()
+        _print_stats(stats)
+
+
 def cmd_web(cfg: dict, args) -> int:
     """NAS 網頁版：只有你連得到（Tailscale），要密碼登入。蒐集和週報照舊在 GitHub Actions。"""
     from .web import serve
@@ -478,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     p = argparse.ArgumentParser(prog="display_intel", description="筆電顯示器情報 agent")
     p.add_argument("command", choices=["collect", "report", "run", "check-sources", "test-email", "demo", "doctor", "archive", "web",
-                                        "web-update", "preview-merge"])
+                                        "web-update", "preview-merge", "backfill-titles"])
     p.add_argument("--config", default=None)
     p.add_argument("--out", default=None, help="archive：網頁存檔要寫到哪個資料夾（預設 output/archive）")
     p.add_argument("--db", default=None, help="preview-merge：要預覽的資料庫（預設設定檔裡的那份；只讀，不會改）")
@@ -493,7 +530,8 @@ def main(argv: list[str] | None = None) -> int:
     handler = {"collect": cmd_collect, "report": cmd_report, "run": cmd_run,
                "check-sources": cmd_check_sources, "test-email": cmd_test_email, "demo": cmd_demo,
                "doctor": cmd_doctor, "archive": cmd_archive,
-               "web": cmd_web, "web-update": cmd_web_update, "preview-merge": cmd_preview_merge}[args.command]
+               "web": cmd_web, "web-update": cmd_web_update, "preview-merge": cmd_preview_merge,
+               "backfill-titles": cmd_backfill_titles}[args.command]
     return handler(cfg, args)
 
 
