@@ -1,5 +1,5 @@
 """Wave 6B（I28、I29、I22、I44、193）：比較表備註、比較表匯出 Excel、我的查詢比兩期、兩期週報並排、來源權重。
-只用虛構的合成資料，不讀 data/intel.sqlite。前端邏輯用 node 直接跑 app.js 抽出的純函式。"""
+只用虛構的合成資料，不讀 data/panel-radar.sqlite。前端邏輯用 node 直接跑 app.js 抽出的純函式。"""
 from __future__ import annotations
 
 import io
@@ -13,7 +13,7 @@ import jinja2
 import pytest
 from openpyxl import load_workbook
 
-from display_intel import web, xlsx_views
+from panel_radar import web, xlsx_views
 
 STATIC = Path(web.__file__).parent / "web_static"
 APP_JS = STATIC / "app.js"

@@ -1,4 +1,4 @@
-"""display-intel Wave 1（DI-UI-01～04、07、08）：手機／桌機分版 UI。不需網路與金鑰，資料全是虛構的。
+"""panel-radar Wave 1（DI-UI-01～04、07、08）：手機／桌機分版 UI。不需網路與金鑰，資料全是虛構的。
 
 雙視口（390×844 手機、1440×900 桌機）檢查用 Playwright：Playwright 在另一個 venv（DI_PW_PYTHON，預設
 /workspace/felix-src/venv-fl/bin/python），瀏覽器用 DI_PW_CHROME（預設 /usr/bin/google-chrome）；兩個都找不到就 skip 並寫明原因。
@@ -20,9 +20,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from display_intel import verify, web
-from display_intel.db import DB
-from display_intel.schema import Confidence, Extraction, PanelRecord, PanelSpec, RawArticle
+from panel_radar import verify, web
+from panel_radar.db import DB
+from panel_radar.schema import Confidence, Extraction, PanelRecord, PanelSpec, RawArticle
 
 # 虛構機型：(品牌, 機型, 尺寸, 技術, 解析度寬, 高, SDR, P3, 面板廠, Hz)
 DEMO = [
@@ -152,7 +152,7 @@ def test_mobile_charts_have_half_ticks_and_fit():
 
 
 def _site(tmp_path):
-    db = DB(tmp_path / "intel.sqlite")
+    db = DB(tmp_path / "panel-radar.sqlite")
     for d in DEMO:
         a = RawArticle(url=f"https://example.com/{d[0].lower()}", title=f"{d[0]} {d[1]} laptop", source="S",
                        source_type="official", content=f"{d[0]} {d[1]} has a {d[2]}-inch {d[3]} panel.",
@@ -164,7 +164,7 @@ def _site(tmp_path):
     db.conn.commit()
     db.close()
     (tmp_path / "corr").mkdir()
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
     app = web.App(web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="demo pass 123",
                                cookie_secure=False), cfg)

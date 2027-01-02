@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% block title %}歷期週報・面板雷達{% endblock %}{% block body %}
+{% macro issues_chart(ic, w, h, pad, id, cls) %}<svg class="chart{% if cls %} {{ cls }}{% endif %}" id="{{ id }}" width="{{ w }}" height="{{ h }}" viewBox="0 0 {{ w }} {{ h }}" role="img" aria-label="每期新機款數長條圖，最近 {{ ic.rows|length }} 期">
+{% for t in ic.yt %}<line class="grid" x1="{{ pad }}" x2="{{ w - pad / 2 }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="ax" x="{{ pad - 6 }}" y="{{ t.y }}" text-anchor="end" dominant-baseline="middle">{{ t.v }}</text>{% endfor %}
+{% for b in ic.bars %}<a href="/issue/{{ b.date }}"><rect class="lcd" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.date }}：新機 {{ b.n }} 款</title></rect></a>{% if b.label %}<text class="ax" x="{{ b.lx }}" y="{{ h - pad + 16 }}" text-anchor="middle">{{ b.date[5:] }}</text>{% endif %}{% endfor %}
+</svg>{% endmacro %}
+<h1>歷期週報</h1><p class="muted"><a href="/feed.xml">訂閱（Atom／RSS）</a>：要先登入才看得到，適合放在已登入這個網站的瀏覽器或閱讀器；網址只在這台 NAS。</p><input type="search" id="iq" value="{{ q }}" placeholder="搜尋全部期數：品牌、機型、面板廠、技術、廠區" aria-label="搜尋全部期數">
+<p id="in" class="muted"></p><ul id="ihits" class="list"></ul>
+{% if ic.bars %}<h2 id="ic">每期新機數（最近 {{ ic.rows|length }} 期）</h2>
+<div class="scroll">{{ issues_chart(ic, ch_w, ch_h, ch_pad, "ch-issues", "dchart" if icm and icm.bars else "") }}{% if icm and icm.bars %}{{ issues_chart(icm, chm_w, chm_h, chm_pad, "ch-issues-m", "mchart") }}{% endif %}</div><p class="chartdl"><button type="button" class="small svgdl" data-for="ch-issues" data-name="new-models-per-issue">下載 SVG</button></p>
+<p class="chartnote">{{ ic.note }}</p>
+<details class="charttable"><summary>看成表格</summary><table class="data"><tr><th>期數</th><th>新機</th><th>更新</th></tr>{% for r in ic.rows %}<tr><td><a href="/issue/{{ r.date }}">{{ r.date }}</a></td><td>{{ r.n }}{% if r.sent is not none and r.sent != r.n %} <span class="muted small-note sentnew">（寄出時 {{ r.sent }}）</span>{% endif %}</td><td>{{ r.u }}</td></tr>{% endfor %}</table></details>{% endif %}
+{% if issues|length >= 2 %}<h2 id="pair">兩期並排比</h2>{# I44 #}
+<form method="get" action="/issues#pair" class="muted"><label>較新 <select name="a" aria-label="第一期">{% for i in issues %}<option value="{{ i.date }}"{% if (pa or issues[0].date) == i.date %} selected{% endif %}>{{ i.date }}</option>{% endfor %}</select></label>
+<label>較舊 <select name="b" aria-label="第二期">{% for i in issues %}<option value="{{ i.date }}"{% if (pb or issues[1].date) == i.date %} selected{% endif %}>{{ i.date }}</option>{% endfor %}</select></label>
+<button type="submit" class="small">並排比</button></form>
+{% if pa and pb and not pair %}<p class="notice warn">找不到這兩期，請從選單重選。</p>
+{% elif pair and pair.same %}<p class="notice warn" id="pairsame">選了同一期，請選兩期不同的週報。</p>
+{% elif pair %}<p class="muted" id="pairsum"><b>{{ pair.a }}</b> 對 <b>{{ pair.b }}</b>：只在 {{ pair.a }} {{ pair.only_a }} 款・只在 {{ pair.b }} {{ pair.only_b }} 款・兩期都有但內容不同 {{ pair.changed }} 款。
+<span class="tag new">只在這一期</span><span class="tag">內容不同</span>是差異，沒標的是兩期相同。</p>
+<div class="scroll"><table class="data" id="pairtable"><thead><tr><th>段落</th><th><a href="/issue/{{ pair.a }}">{{ pair.a }}</a></th><th><a href="/issue/{{ pair.b }}">{{ pair.b }}</a></th></tr></thead><tbody>
+{% macro plist(lst) %}{% for c in lst %}<div class="pair-{{ c.st }}">{% if c.key %}<a href="/model?k={{ c.key|urlencode }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}{% if c.st == "only" %} <span class="tag new">只在這一期</span>{% elif c.st == "changed" %} <span class="tag">內容不同</span>{% endif %}</div>{% else %}<span class="muted">—</span>{% endfor %}{% endmacro %}
+{% for s in pair.sections %}<tr><td>{{ s.label }}</td><td>{{ plist(s.a) }}</td><td>{{ plist(s.b) }}</td></tr>{% endfor %}
+{% for c in pair.counts %}<tr><td>{{ c.label }}</td><td>{{ c.a }} 筆</td><td>{{ c.b }} 筆{% if c.a != c.b %} <span class="tag">筆數不同</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}{% endif %}
+<h2>每一期</h2><p class="muted">數字是用現在的資料和規則重算的；和當時寄出的信不同時，小字寫「寄出時」的數字。</p><ul class="list">{% for i in issues %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>{% if ("issue:" ~ i.date) not in seen %} <span class="tag new">沒看過</span>{% endif %}
+<span class="muted">新機 {{ i.counts.new }}{% if i.sent_new is not none and i.sent_new != i.counts.new %}<span class="muted small-note sentnew" title="現在用新的資料和規則重算是 {{ i.counts.new }}，當時寄出的信寫 {{ i.sent_new }}">（寄出時 {{ i.sent_new }}）</span>{% endif %}・更新 {{ i.counts.updated }}・傳聞證實 {{ i.counts.rumor_confirmed }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}・產業 {{ i.counts.industry }}</span></li>
+{% else %}<li>還沒有寄出過的週報。</li>{% endfor %}</ul>
+<script id="data" type="application/json">{{ data|safe }}</script>{% endblock %}

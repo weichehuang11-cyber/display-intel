@@ -20,13 +20,13 @@ def _triggers(ev: dict, path: str) -> bool:
 
 
 @pytest.mark.parametrize("path", ["nas/web/entry.sh", "nas/web/Dockerfile", "nas/web/setup.sh", ".github/workflows/report.yml",
-                                  ".github/scripts/save-db.sh", "config/submission_schema.json", "src/display_intel/web.py",
+                                  ".github/scripts/save-db.sh", "config/submission_schema.json", "src/panel_radar/web.py",
                                   "tests/test_web.py", "requirements.txt", "config.yaml"])
 def test_code_changes_run_tests(path):
     on = _on()
     assert _triggers(on["push"], path) and _triggers(on["pull_request"], path)
 
 
-@pytest.mark.parametrize("path", ["data/intel.sqlite", "corrections/x.csv"])
+@pytest.mark.parametrize("path", ["data/panel-radar.sqlite", "corrections/x.csv"])
 def test_daily_data_commits_do_not_run_tests(path):
     assert not _triggers(_on()["push"], path)

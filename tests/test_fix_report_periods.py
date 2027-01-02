@@ -4,9 +4,9 @@ import json
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from display_intel import analytics, archive, report
-from display_intel.db import DB
-from display_intel.schema import Confidence, PanelRecord, PanelSpec
+from panel_radar import analytics, archive, report
+from panel_radar.db import DB
+from panel_radar.schema import Confidence, PanelRecord, PanelSpec
 
 TW = ZoneInfo("Asia/Taipei")
 
@@ -17,7 +17,7 @@ def _rec(key, seen, announced=None):
                        announced=announced)
 
 
-def _sent(db, at, subj="[顯示器情報週報] 虛構｜新機 2・更新 1"):
+def _sent(db, at, subj="[面板雷達週報] 虛構｜新機 2・更新 1"):
     db.conn.execute("INSERT INTO runs (stage, started, finished, stats) VALUES (?,?,?,?)",
                     ("report", at.isoformat(), at.isoformat(), json.dumps({"events": 1, "subject": subj}, ensure_ascii=False)))
 
@@ -62,7 +62,7 @@ def test_di094_dates_and_quarters_in_taipei():
 def test_di095_issue_keeps_sent_numbers(tmp_path):
     db = DB(tmp_path / "x.sqlite")
     at = datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc)
-    _sent(db, at + timedelta(seconds=3), "[顯示器情報週報] 2026-12-20｜新機 11・更新 40・平台 0・產線 0・傳聞 0")
+    _sent(db, at + timedelta(seconds=3), "[面板雷達週報] 2026-12-20｜新機 11・更新 40・平台 0・產線 0・傳聞 0")
     ev = [{"reported_at": at.isoformat(), "category": "industry", "payload": {}, "confidence": "B"}]
     assert archive.sent_summary(db, ev) == "新機 11・更新 40・平台 0・產線 0・傳聞 0"
     assert archive.sent_summary(db, [{"category": "industry"}]) == ""

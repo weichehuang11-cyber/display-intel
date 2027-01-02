@@ -11,9 +11,9 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from display_intel import corrections, signals, web
-from display_intel.db import DB
-from display_intel.schema import Confidence, PanelRecord, PanelSpec
+from panel_radar import corrections, signals, web
+from panel_radar.db import DB
+from panel_radar.schema import Confidence, PanelRecord, PanelSpec
 
 NOW = datetime.now(timezone.utc)
 
@@ -91,9 +91,9 @@ def _mark(base, cookie, sid, mark):
 
 
 def _make(tmp_path, repo_corr=None):
-    _db(tmp_path / "intel.sqlite")
+    _db(tmp_path / "panel-radar.sqlite")
     (tmp_path / "corr").mkdir(exist_ok=True)
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": repo_corr or [], "price": {}}
     app = web.App(web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="demo pass 123",
                                cookie_secure=False), cfg)
@@ -122,7 +122,7 @@ def _rumor_ids(app):
 
 def test_i55_mark_persists_and_original_untouched(site):
     app, cfg, base, c, tmp = site
-    before_src = _dump(tmp / "intel.sqlite")
+    before_src = _dump(tmp / "panel-radar.sqlite")
     before_sig = {s["id"]: (s["title"], s["summary"], s["conf"], s["src"]) for s in app.snap.market}
     ids = _rumor_ids(app)
     code, h, _ = _mark(base, c, ids["傳聞甲：某廠 Tandem OLED 筆電"], "refuted")
@@ -138,7 +138,7 @@ def test_i55_mark_persists_and_original_untouched(site):
     _, _, page = _req(base + "/signals?days=0", c)
     assert "已推翻" in page and "取消標記" in page and "傳聞對答案" in page
     # 不改寫原文：來源資料庫一字不差，訊號標題、摘要、可信度、來源不變
-    assert _dump(tmp / "intel.sqlite") == before_src
+    assert _dump(tmp / "panel-radar.sqlite") == before_src
     assert {s["id"]: (s["title"], s["summary"], s["conf"], s["src"]) for s in app.snap.market} == before_sig
     # 非傳聞不能標
     off = next(s["id"] for s in app.snap.market if s["conf"] == "A")

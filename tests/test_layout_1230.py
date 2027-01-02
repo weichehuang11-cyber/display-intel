@@ -1,15 +1,15 @@
 """web 1.23.0：常用頁桌機／手機排版。只讀 CSS 與模板，不需網路。"""
 from pathlib import Path
 
-from display_intel import web
+from panel_radar import web
 
 ROOT = Path(__file__).resolve().parents[1]
-CSS = (ROOT / "src" / "display_intel" / "web_static" / "app.css").read_text(encoding="utf-8")
-TPL = ROOT / "src" / "display_intel" / "templates" / "web"
+CSS = (ROOT / "src" / "panel_radar" / "web_static" / "app.css").read_text(encoding="utf-8")
+TPL = ROOT / "src" / "panel_radar" / "templates" / "web"
 
 
 def test_web_version_1230():
-    assert web.WEB_VERSION == "1.24.0"
+    assert web.WEB_VERSION == "1.25.0"
 
 
 def test_layout_desktop_and_mobile_css():

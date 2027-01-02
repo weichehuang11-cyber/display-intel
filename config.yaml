@@ -1,6 +1,6 @@
-# 顯示器情報 Agent 設定檔
+# 面板雷達 Agent 設定檔
 # 非工程人員也可以修改這個檔案：新增來源、關鍵字、調整時間。
-# 修改後先執行 `python -m display_intel check-sources` 確認來源可以連線。
+# 修改後先執行 `python -m panel_radar check-sources` 確認來源可以連線。
 
 schedule:
   # cadence：weekly = 每週寄一次週報；daily = 每天寄日報
@@ -283,14 +283,14 @@ keywords:
   fab: [fab, "gen 8.6", "8.6-gen", "8.6세대", "8.6代", "g8.6", "generation", capacity, 產線, 产线, 世代線, 代线, 量產, 量产]
 
 report:
-  subject_prefix: "[顯示器情報週報]"
+  subject_prefix: "[面板雷達週報]"
   ongoing_days: 30          # 「持續討論中」回看天數
   mobile_cards: 8           # 信裡「新機詳細規格」列前幾款（有亮點、資料最完整的優先；以前只管手機版）
   mail_cards: 8             # 同上；有寫這個就用這個（DI-106，12-29：信電腦、手機同一份，其他款在 Excel「本週明細」與網頁版）
   mail_max_models: 12       # 信裡「新機規格比較」列幾款（其他款在 Excel「比較表」與網頁版這一期）
   mail_max_updates: 15      # 信裡「規格更新」列幾款（其他款在 Excel「本週摘要」「本週明細」）
   output_dir: output
-  database: data/intel.sqlite
+  database: data/panel-radar.sqlite
 
 # 人工更正：你確認過的資訊寫在這裡，以「人工更正」為準，網路資料不能覆蓋
 # 改完存檔，下一次蒐集或週報就生效；週報「規格更新」會列出被更正的項目

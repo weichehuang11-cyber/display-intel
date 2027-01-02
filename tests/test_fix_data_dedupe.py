@@ -4,9 +4,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from display_intel import derive, enrich, verify, web
-from display_intel.db import DB
-from display_intel.schema import Confidence, PanelRecord, PanelSpec, RawArticle
+from panel_radar import derive, enrich, verify, web
+from panel_radar.db import DB
+from panel_radar.schema import Confidence, PanelRecord, PanelSpec, RawArticle
 
 
 def art(title, url):
@@ -41,7 +41,7 @@ def test_same_generation_still_merged(a, b):
 
 
 def test_second_generation_is_new_not_update(tmp_path):
-    db = DB(tmp_path / "intel.sqlite")
+    db = DB(tmp_path / "panel-radar.sqlite")
     e1 = verify.merge_panel(db, PanelSpec(brand="Apple", model="MacBook Air 13 (M4)", size_inch=13.6), Confidence.C,
                             art("虛構 M4", "https://fake-media.example/m4"), [])
     e2 = verify.merge_panel(db, PanelSpec(brand="Apple", model="MacBook Air 13 (M5)", size_inch=13.6), Confidence.B,
@@ -75,7 +75,7 @@ def _snap(recs, moves=None):
 
 
 def test_consolidate_records_moves_and_notes_follow(tmp_path):
-    db = DB(tmp_path / "intel.sqlite")
+    db = DB(tmp_path / "panel-radar.sqlite")
     old = _rec('apple|macbookair15"|15.3|?|?', 'MacBook Air 15"')
     keep = _rec("apple|macbookair15inch|15.3|?|?", "MacBook Air 15 inch").model_copy(update={"confidence": Confidence.B})
     db.put_panel(old)
@@ -165,7 +165,7 @@ def test_di060_same_model_different_wording_merged(a, b):
     ("Dell XPS 13", "XPS 13", ("Dell", "XPS 13")),
 ])
 def test_di091_brand_field_normalized(brand, model, want):
-    from display_intel.extract import normalize_identity
+    from panel_radar.extract import normalize_identity
     s = normalize_identity(PanelSpec(brand=brand, model=model or None))
     assert (s.brand, s.model) == want
 
@@ -200,7 +200,7 @@ def test_di080_store_and_review_sites(url, title, want):
 
 
 def test_di092_analysis_keeps_generations_apart():
-    from display_intel import analytics
+    from panel_radar import analytics
     t1, t2 = datetime(2025, 3, 5, tzinfo=timezone.utc), datetime(2026, 3, 5, tzinfo=timezone.utc)
 
     def rec(key, model, at, tech):
@@ -216,7 +216,7 @@ def test_di092_analysis_keeps_generations_apart():
 
 def test_di088_preview_merge_does_not_touch_db(tmp_path):
     import hashlib
-    from display_intel.__main__ import preview_merge
+    from panel_radar.__main__ import preview_merge
     p = tmp_path / "x.sqlite"
     db = DB(p)
     now = datetime.now(timezone.utc)

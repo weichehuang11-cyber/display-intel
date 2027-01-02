@@ -1,5 +1,5 @@
 """Wave 7A（36、I63、37、I66、142）：機型／料號／技術筆記與標籤、文章與訊號收藏、「已寫進報告」、只給自己的備註。
-只用虛構的合成資料，不讀 data/intel.sqlite，不連外。"""
+只用虛構的合成資料，不讀 data/panel-radar.sqlite，不連外。"""
 from __future__ import annotations
 
 import http.client
@@ -12,8 +12,8 @@ from urllib.parse import quote
 
 import pytest
 
-from display_intel import web
-from display_intel.schema import Confidence, PanelRecord, PanelSpec
+from panel_radar import web
+from panel_radar.schema import Confidence, PanelRecord, PanelSpec
 
 STATIC = Path(web.__file__).parent / "web_static"
 PW = "test-only-password-7a01"

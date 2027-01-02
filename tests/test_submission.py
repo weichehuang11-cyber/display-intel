@@ -4,7 +4,7 @@ import json
 from datetime import date
 from pathlib import Path
 
-from display_intel import submission as S
+from panel_radar import submission as S
 from test_web import api, login, req, site  # noqa: F401（site 是 fixture）
 
 EX_A = {"_example_note": "範例假資料", "core": {"panel_maker": "AUO", "case_alias": "EXAMPLE-A", "size_inch": 14,

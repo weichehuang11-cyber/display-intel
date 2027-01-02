@@ -51,7 +51,7 @@ main() {
     fi
   fi
   export PYTHONPATH="$R/src:$S/pydeps"
-  exec python -m display_intel web
+  exec python -m panel_radar web
 }
 main "$@"
 exit

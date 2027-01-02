@@ -1,5 +1,5 @@
 """Wave 7B（12、33、I38、I39、I41）：CIE 色域圖、分析頁分布圖、我的儀表板、點圖表看機型清單。
-只用虛構的合成資料，不讀 data/intel.sqlite，不連外。"""
+只用虛構的合成資料，不讀 data/panel-radar.sqlite，不連外。"""
 from __future__ import annotations
 
 import http.client
@@ -15,8 +15,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from display_intel import web
-from display_intel.schema import Confidence, PanelRecord, PanelSpec
+from panel_radar import web
+from panel_radar.schema import Confidence, PanelRecord, PanelSpec
 
 STATIC = Path(web.__file__).parent / "web_static"
 PW = "test-only-password-7b01"

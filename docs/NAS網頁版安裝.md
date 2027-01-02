@@ -3,7 +3,7 @@
 只有你看得到的周報網站：查找機型、歷期週報、分析、「沒看過的」、更正。放在 NAS，Tailscale **8447**，要密碼登入。
 蒐集和週報照舊在 GitHub Actions 跑，**週報信照舊每週日 22:00 寄出**；NAS 只負責每 2 小時拉一次 repo、顯示網頁。
 
-> 資安加強版（補丁 display-intel-0010，包含 0009 的內容）：容器改用非 root 使用者（UID 10001）執行；`.env` 搬到 `web-secrets/`，不掛進容器；「送到 GitHub」改成開 Pull Request，不直接寫 `main`。
+> 資安加強版（補丁 panel-radar-0010，包含 0009 的內容）：容器改用非 root 使用者（UID 10001）執行；`.env` 搬到 `web-secrets/`，不掛進容器；「送到 GitHub」改成開 Pull Request，不直接寫 `main`。
 > 已經照舊版裝過的 NAS，更新後要再跑一次第 2 步的 `setup.sh`（會自動搬 `.env`、改擁有者、重新 build）。NAS 上全部步驟【未實測】。
 
 每步標【在哪】：做什麼 → ✅ 成功的樣子 → ↩ 怎麼退回。NAS 指令都在 SSH 裡用管理員帳號跑，前面一律加 `sudo`，一框一行。
@@ -15,7 +15,7 @@
 | 更新到 0010 | 從 0010 以前的版本（包括 0009）更新到 0010 後，須重跑 `setup.sh`（第 2 步） |
 | 本機埠 | `127.0.0.1:8792`（不和 8080、18080、8088、8790、8765、8791 衝突） |
 | Tailscale | https **8447**（新專案從 8447 起的分配） |
-| 權杖 | 不需要（周報 repo 是公開的）。只有想用「送到 GitHub」才要一把只限 display-intel 的 fine-grained 權杖（`github_pat_` 開頭），開 Contents 讀寫和 Pull requests 讀寫（第 8 步，選用） |
+| 權杖 | 不需要（周報 repo 是公開的）。只有想用「送到 GitHub」才要一把只限 display-intel 的 fine-grained 權杖（`github_pat_` 開頭），開 Contents 讀寫和 Pull requests 讀寫（第 8 步，選用）。GitHub 把 repo 改名成 panel-radar 之後，權杖仍可用，畫面名稱會變成新名字 |
 | 家人 | 不開放（周報只給你） |
 
 ## 0. 安裝前確認 UID 10001 沒被使用【NAS SSH】
@@ -161,7 +161,7 @@ New repository secret：名稱 `WEB_URL`，值 `https://<你的 NAS>.ts.net:8447
    - 不勾「Allow deletions」（不允許刪除 `main`）。
    - 只有上面這些都開啟時，分支保護才會擋住直接寫入 `main`。如果漏掉其中一項，或有人可以略過規則，有寫入權限的權杖或帳號仍可能直接改 `main`。分支保護也不能防止權杖被拿去開惡意 PR，所以合併前要看內容。【未實測：畫面名稱】
 2. 【GitHub 網頁】Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token：
-   Repository access 選 **Only select repositories → display-intel**；Repository permissions 開 **Contents: Read and write** 和 **Pull requests: Read and write**，其他不給；到期日一年。只接受 `github_pat_` 開頭的權杖。
+   Repository access 選 **Only select repositories → display-intel**；Repository permissions 開 **Contents: Read and write** 和 **Pull requests: Read and write**，其他不給；到期日一年。只接受 `github_pat_` 開頭的權杖。GitHub 把 repo 改名之後，改選新名稱 panel-radar。
 3. 【NAS SSH】
 
 ```
@@ -178,7 +178,7 @@ cd /volume1/homes/display-intel/repo/nas/web && sudo sh set-token.sh
 
 - 自動：每 2 小時從 GitHub 拉一次程式和資料；NAS 開機也會先拉一次。
 - 一鍵：網頁版最下面「狀態與更新」→「立即更新」，或 NAS 維運頁按「更新」。
-- 手動：`sudo docker exec display-intel-web python -m display_intel web-update`。
+- 手動：`sudo docker exec display-intel-web python -m panel_radar web-update`。
 - `nas/web/Dockerfile` 改了要重 build（套件更新不用）：`cd /volume1/homes/display-intel/repo/nas/web && sudo docker compose up -d --build`。
 - 從 0010 以前的版本（包括 0009）更新到 0010 後：`git` 拉到新版後，須重跑第 2 步 `setup.sh`（搬 `.env`、改擁有者、重 build）。
 
@@ -210,3 +210,130 @@ cd /volume1/homes/display-intel/repo/nas/web && sudo sh set-token.sh
    - ✅ 手機關掉 Tailscale、用 5G 打開 `https://<你的 NAS>.ts.net:10000`，登入後「狀態與更新」頁寫「外網（Tailscale Funnel）」。
 3. ↩ 關掉外網：`sudo tailscale funnel --https=10000 off`（Tailscale 的 8447 不受影響）。
 - ⚠️ 網址（xxx.ts.net:10000）會出現在公開的憑證紀錄，等於別人找得到；安全靠的是密碼，所以第 1 步不能省。
+
+## 一次搬家（GitHub 把 repo 改名成 panel-radar 之後再做）
+
+這一段**現在先不要做**。等下面兩件事都完成再做：
+
+1. 這個改名的 Pull Request 已經合併到 `main`。
+2. GitHub 上的 repo 已經從 `display-intel` 改名成 `panel-radar`（舊網址會自動轉到新網址）。
+
+做完之後，NAS 資料夾會從 `display-intel` 改成 `panel-radar`。容器名稱暫時仍叫 `display-intel-web`，Tailscale 埠號仍是 **8447**，不必改。
+
+每一步都在 NAS 的 SSH 裡做。指令前面都有 `sudo`。一框只貼一行，按 Enter，看到成功再做下一步。
+
+### 搬家 1. 先確認網站現在打得開
+
+用手機或電腦打開 `https://<你的 NAS>.ts.net:8447`，要能登入。打不開就停下來，先不要搬家。
+
+### 搬家 2. 停掉網頁【NAS SSH】
+
+```
+cd /volume1/homes/display-intel/repo/nas/web && sudo docker compose stop
+```
+
+- ✅ 沒有出現錯誤。網站暫時打不開，這是正常的。
+
+### 搬家 3. 改資料夾名稱【NAS SSH】
+
+```
+sudo mv /volume1/homes/display-intel /volume1/homes/panel-radar
+```
+
+- ✅ `sudo ls /volume1/homes/panel-radar` 看得到 `repo`、`web-state`、`web-secrets`。
+- ⚠️ 如果說 `panel-radar` 已經存在：停下來回報，不要自己刪。
+
+### 搬家 4. 讓程式改去新的 GitHub 網址【NAS SSH】
+
+舊網址雖然會自動轉過去，還是改成新網址比較穩。
+
+```
+sudo git -C /volume1/homes/panel-radar/repo remote set-url origin https://github.com/weichehuang11-cyber/panel-radar.git
+```
+
+```
+sudo git -C /volume1/homes/panel-radar/repo remote -v
+```
+
+- ✅ 兩行都看得到 `https://github.com/weichehuang11-cyber/panel-radar.git`。
+
+### 搬家 5. 把檔案擁有者改回容器用的帳號【NAS SSH】
+
+容器用編號 10001 的帳號讀寫這些檔案。改完資料夾名稱後要再做一次。
+
+```
+sudo chown -R 10001:10001 /volume1/homes/panel-radar/repo /volume1/homes/panel-radar/web-state
+```
+
+```
+sudo chown -R root:root /volume1/homes/panel-radar/web-secrets
+```
+
+```
+sudo chmod 700 /volume1/homes/panel-radar/web-secrets /volume1/homes/panel-radar/web-state
+```
+
+```
+sudo chmod 600 /volume1/homes/panel-radar/web-secrets/.env
+```
+
+- ✅ `sudo ls -ld /volume1/homes/panel-radar/repo /volume1/homes/panel-radar/web-state` 的擁有者是 `10001`。
+- ✅ `sudo ls -ld /volume1/homes/panel-radar/web-secrets` 顯示 `drwx------`，擁有者 `root root`。
+
+### 搬家 6. 重新啟動並必要時重做映像【NAS SSH】
+
+```
+cd /volume1/homes/panel-radar/repo/nas/web && sudo docker compose up -d --build
+```
+
+第一次可能要幾分鐘。
+
+```
+sudo docker exec display-intel-web id -u
+```
+
+- ✅ 印出 `10001`。
+- ✅ 瀏覽器重新打開 `https://<你的 NAS>.ts.net:8447`，能登入。
+- ⚠️ 起不來：`sudo docker logs --tail 50 display-intel-web`，把畫面給 Claude。
+
+開機任務如果寫了舊路徑，到 DSM「控制台 → 任務排程表」把 `display-intel` 改成 `panel-radar`。
+
+### 搬家 7. 改 Hyper Backup 的來源【NAS・DSM 網頁】
+
+1. 打開 **Hyper Backup**。
+2. 選原本備份周報的那個任務 → **編輯**。
+3. 資料夾清單裡，取消勾選舊的 `display-intel`（或 `homes/display-intel`）。
+4. 改勾新的 `panel-radar`（或 `homes/panel-radar`）。
+5. 仍然**不要**備份 `web-secrets`。若可以排除單一檔案，繼續排除 `sessions.json`。
+6. 儲存。
+
+- ✅ 下次備份的來源是 `panel-radar`，不是 `display-intel`。
+
+### 搬家 8. 告訴 nas-logs／維運頁【NAS SSH】
+
+維運頁目前盯的是：
+
+- 服務名稱：`display-intel-web`（這次搬家**先不要改**容器名稱）
+- 資料夾：`/volume1/homes/display-intel`（搬家後要改成 `/volume1/homes/panel-radar`）
+- Tailscale 埠：`8447`（不必改）
+
+請依 nas-logs 自己的說明，把「周報網頁版」的資料夾改成 `/volume1/homes/panel-radar`。若維運頁是用下面這個指令登記服務，先拿掉再加回去（服務名稱維持 `display-intel-web`）：
+
+```
+sudo python3 /volume1/homes/nas-ops/nasops.py remove-service display-intel-web
+```
+
+```
+sudo python3 /volume1/homes/nas-ops/nasops.py add-service display-intel-web
+```
+
+若 `add-service` 會記住資料夾路徑，加回去之前要先確認它指向 `/volume1/homes/panel-radar`。不確定就停下來問 Claude，不要猜。
+
+- ✅ 維運頁「服務」裡周報網頁版是綠燈。
+- ✅ 「部署版本 vs GitHub」看的是新資料夾裡的 repo。
+
+### 搬家 9. 最後看一次
+
+- 手機打開 8447 能登入。
+- `sudo ls /volume1/homes/display-intel` 應該說找不到（已經改名）。
+- GitHub 權杖若寫死舊 repo 名稱，到 GitHub 把 fine-grained 權杖的 repository 改成 `panel-radar`。

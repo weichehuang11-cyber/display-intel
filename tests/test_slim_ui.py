@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from display_intel import health, web
+from panel_radar import health, web
 
 SRC = Path(web.__file__).parent
 APP_JS = SRC / "web_static" / "app.js"

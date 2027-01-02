@@ -1,8 +1,8 @@
 """DI-100（12-29 交互攻擊、裁判確認）：週報信和 Excel 的「出處」連結只收 http、https。全部用虛構網址。"""
 import pytest
 
-from display_intel import collect
-from display_intel.xlsx_safe import safe_href
+from panel_radar import collect
+from panel_radar.xlsx_safe import safe_href
 
 BAD = ["file://evil.example/share/x.html", "\\\\evil.example\\share\\x", "javascript:alert(1)", "data:text/html,x", ""]
 
@@ -20,7 +20,7 @@ def test_canonical_url_keeps_http_and_strips_tracking():
 
 def test_report_template_and_excel_links_filtered(tmp_path):
     from openpyxl import Workbook, load_workbook
-    from display_intel import xlsx_views
+    from panel_radar import xlsx_views
     wb = Workbook()
     ws = wb.active
     xlsx_views._link(ws.cell(row=1, column=1), "\\\\evil.example\\share\\x", "出處")

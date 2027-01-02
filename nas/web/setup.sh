@@ -22,9 +22,9 @@ while [ "$P" != "/" ] && [ -n "$P" ]; do
   P=$(dirname "$P")
 done
 case "$BASE" in
-  /volume1/homes/display-intel) ;;
+  /volume1/homes/display-intel|/volume1/homes/panel-radar) ;;
   *) if [ "${DI_SETUP_TEST:-}" = 1 ] && [ "$(id -u)" != 0 ]; then :   # 只給自動測試用（非 root）。用 sudo 或以 root 執行時 id -u 是 0，這個開關完全沒有作用
-     else echo "❌ 這個 repo 要放在 /volume1/homes/display-intel/repo（現在在 $BASE/repo），沒有動任何東西"; exit 1; fi ;;
+     else echo "❌ 這個 repo 要放在 /volume1/homes/display-intel/repo 或 /volume1/homes/panel-radar/repo（現在在 $BASE/repo），沒有動任何東西"; exit 1; fi ;;
 esac
 DOCKER=$(command -v docker || true)
 [ -z "$DOCKER" ] && [ -x /usr/local/bin/docker ] && DOCKER=/usr/local/bin/docker

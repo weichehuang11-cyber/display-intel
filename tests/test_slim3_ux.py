@@ -1,4 +1,4 @@
-"""瘦身 3（12-29 UX 攻擊 display-intel-0087、裁定 judge-0006）：功能一個不少，重排、合併、收起來。
+"""瘦身 3（12-29 UX 攻擊 panel-radar-0087、裁定 judge-0006）：功能一個不少，重排、合併、收起來。
 全部用虛構資料，不需網路與金鑰。"""
 import json
 import re
@@ -11,12 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from display_intel import signals, verify, web
-from display_intel.db import DB, utcnow
-from display_intel.schema import Extraction, PanelSpec, RawArticle
+from panel_radar import signals, verify, web
+from panel_radar.db import DB, utcnow
+from panel_radar.schema import Extraction, PanelSpec, RawArticle
 
 ROOT = Path(__file__).resolve().parents[1]
-PKG = ROOT / "src/display_intel"
+PKG = ROOT / "src/panel_radar"
 APP_JS = PKG / "web_static/app.js"
 
 
@@ -69,9 +69,9 @@ def _db(path, rumors=0):
 
 @pytest.fixture
 def site(tmp_path):
-    _db(tmp_path / "intel.sqlite", rumors=23)
+    _db(tmp_path / "panel-radar.sqlite", rumors=23)
     (tmp_path / "corr").mkdir()
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
     st = web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="fake-pass", cookie_secure=False)
     app = web.App(st, cfg)
@@ -152,13 +152,13 @@ def test_di112_default_period_is_7_days(site):
 # ---------- DI-095 補修：列表、表格、首頁也標「寄出時 N」 ----------
 
 def _site_with_sent(tmp_path, subject):
-    _db(tmp_path / "intel.sqlite")
-    db = DB(tmp_path / "intel.sqlite")
+    _db(tmp_path / "panel-radar.sqlite")
+    db = DB(tmp_path / "panel-radar.sqlite")
     db.conn.execute("INSERT INTO runs (stage, started, finished, stats) VALUES ('report', ?, ?, ?)",
                     (utcnow().isoformat(), utcnow().isoformat(), json.dumps({"subject": subject}, ensure_ascii=False)))
     db.conn.commit(); db.close()
     (tmp_path / "corr").mkdir()
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
     app = web.App(web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="fake-pass", cookie_secure=False), cfg)
     app.rebuild()
@@ -170,7 +170,7 @@ def _site_with_sent(tmp_path, subject):
 
 
 def test_di095_lists_show_sent_number(tmp_path):
-    from display_intel import archive
+    from panel_radar import archive
     assert archive.sent_new_count("新機 132・更新 57・平台 1") == 132 and archive.sent_new_count("") is None
     app, srv, base, c = _site_with_sent(tmp_path, "[T] 2026-12-28｜新機 9・更新 0・平台 0・產線 0・傳聞 0")
     try:
@@ -240,7 +240,7 @@ def test_di116_settings_js_runs():
 
 def test_di109_platform_sheet(tmp_path):
     import openpyxl
-    from display_intel import report
+    from panel_radar import report
     db = DB(tmp_path / "x.sqlite")
     items = []
     for i, (hz, gpu, vrr) in enumerate([(None, None, None), (165, "NVIDIA GeForce RTX 5070", ["G-SYNC"])]):
@@ -265,7 +265,7 @@ def test_di109_platform_sheet(tmp_path):
 # ---------- DI-111：名詞解釋只有一份；DI-117：平台縮寫在信裡列得出來 ----------
 
 def test_di111_one_glossary_nothing_lost():
-    from display_intel import analytics
+    from panel_radar import analytics
     assert web.GLOSSARY is analytics.TERMS and analytics.GLOSSARY == dict(analytics.TERMS)
     names = [t for t, _ in analytics.TERMS]
     old_web = ["OLED", "Tandem OLED（雙層 OLED）", "Mini LED", "LCD 與 IPS", "LTPO", "IGZO（氧化物背板）", "刷新率（Hz）",
@@ -279,7 +279,7 @@ def test_di111_one_glossary_nothing_lost():
 
 
 def test_di117_platform_terms_found_in_mail_text():
-    from display_intel import analytics
+    from panel_radar import analytics
     got = [t for t, _ in analytics.glossary_for("支援 Intel LRR、DPST 與 PSR，OLED 400 nits")]
     assert "LRR" in got and "DPST" in got and "PSR／Panel Replay" in got and "OLED" in got and "亮度（nits）" in got
     assert got == [t for t, _ in analytics.TERMS if t in got]  # 順序照名詞表
@@ -316,7 +316,7 @@ def _big_db(path, n=150):
 
 def test_di106_mail_under_gmail_clip_and_nothing_lost(tmp_path):
     import openpyxl
-    from display_intel import report
+    from panel_radar import report
     db = _big_db(tmp_path / "big.sqlite", 150)
     ctx, html, xlsx, ids = report.build_report(db, {"schedule": {"timezone": "Asia/Taipei", "cadence": "weekly"},
                                                     "report": {"output_dir": str(tmp_path)}})
@@ -342,7 +342,7 @@ def test_di106_mail_under_gmail_clip_and_nothing_lost(tmp_path):
 
 
 def test_di106_more_links_use_web_issue(tmp_path, monkeypatch):
-    from display_intel import report
+    from panel_radar import report
     monkeypatch.setenv("WEB_URL", "https://nas.example.ts.net:8447")
     db = _big_db(tmp_path / "big.sqlite", 30)
     ctx, html, _, _ = report.build_report(db, {"schedule": {"timezone": "Asia/Taipei"}, "report": {"output_dir": str(tmp_path)}})
@@ -353,7 +353,7 @@ def test_di106_more_links_use_web_issue(tmp_path, monkeypatch):
 
 
 def test_di111_mail_glossary_is_a_line_and_excel_sheet(tmp_path):
-    from display_intel import report
+    from panel_radar import report
     db = _big_db(tmp_path / "big.sqlite", 5)
     ctx, html, xlsx, _ = report.build_report(db, {"schedule": {"timezone": "Asia/Taipei"}, "report": {"output_dir": str(tmp_path)}})
     assert ctx["glossary"] and "名詞小辭典" not in html and "這期用到的名詞：" in html and "Excel「名詞」" in html
@@ -361,7 +361,7 @@ def test_di111_mail_glossary_is_a_line_and_excel_sheet(tmp_path):
     ws = openpyxl.load_workbook(xlsx)["名詞"]
     rows = list(ws.iter_rows(min_row=2, values_only=True))
     used = {t for t, _ in ctx["glossary"]}
-    assert {r[0] for r in rows if r[2] == "本期"} == used and len(rows) == len(__import__("display_intel.analytics").analytics.TERMS)
+    assert {r[0] for r in rows if r[2] == "本期"} == used and len(rows) == len(__import__("panel_radar.analytics").analytics.TERMS)
     db.close()
 
 

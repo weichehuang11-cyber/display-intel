@@ -1,0 +1,39 @@
+{% extends "base.html" %}{% block title %}面板填報・面板雷達{% endblock %}{% block body %}
+<h1>面板填報 <a class="btnlink" href="/submit/new">新增填報</a></h1>
+<p class="muted">資料只存在這台 NAS（不進 GitHub、資料庫、雲端）。預設只列「已核准」；新填報與匯入都先放進「待審核」。</p>
+<p class="views">{% for k, lbl in [("approved","已核准"),("pending","待審核"),("rejected","退回"),("all","全部")] %}<a href="/submit?view={{ k }}"{% if view == k %} aria-current="page"{% endif %}>{{ lbl }}{% if k != "all" %}（{{ counts[k] }}）{% endif %}</a>{% endfor %}</p>
+<div class="subwrap">
+<div class="submain">
+<details class="drawer" id="subfilter"><summary>篩選{% if active %}（已套用）{% endif %}</summary>
+<form method="get" action="/submit" class="filters"><input type="hidden" name="view" value="{{ view }}">
+<label>文字<input name="q" value="{{ q.q or "" }}" placeholder="案名、面板廠、來源…"></label>
+{% for path, label, opts in filters %}<label>{{ label }}<select name="{{ path }}"><option value="">全部</option>{% for o in opts %}<option{% if q.get(path) == o %} selected{% endif %}>{{ o }}</option>{% endfor %}</select></label>{% endfor %}
+<p class="row"><button>套用</button><a href="/submit?view={{ view }}">清除</a></p></form></details>
+<p class="row muted">{{ recs|length }} 筆・匯出目前篩選：<a href="/submit/export.csv?{{ qs }}">CSV</a>・<a href="/submit/export.json?{{ qs }}">JSON</a></p>
+<div class="scrollx deskonly"><table class="data subtbl"><thead><tr><th>狀態</th>{% for path, label, fd in cols if not fd.system %}<th>{{ label }}</th>{% endfor %}<th></th></tr></thead><tbody>
+{% for r in recs %}<tr><td>{{ {"approved":"已核准","pending":"待審核","rejected":"退回"}[r.core.status] }}</td>{% for path, label, fd in cols if not fd.system %}<td>{{ getp(r, path)|subcell }}</td>{% endfor %}<td><a href="/submit/edit?id={{ r.record_id }}">開</a></td></tr>
+{% else %}<tr><td colspan="{{ cols|length + 2 }}" class="muted">沒有資料。</td></tr>{% endfor %}</tbody></table></div>
+<ul class="list subcards mobonly">{% for r in recs %}<li><a href="/submit/edit?id={{ r.record_id }}"><b>{{ r.core.case_alias }}</b>・{{ r.core.panel_maker_other if r.core.panel_maker == "Other" else r.core.panel_maker }}</a>
+<span class="muted">{{ {"approved":"已核准","pending":"待審核","rejected":"退回"}[r.core.status] }}{% if r.core.size_inch is not none %}・{{ r.core.size_inch }} 吋{% endif %}{% if r.core.panel_tech %}・{{ r.core.panel_tech }}{% endif %}{% if r.core.refresh_rate_hz is not none %}・{{ r.core.refresh_rate_hz }} Hz{% endif %}</span></li>
+{% else %}<li class="muted">沒有資料。</li>{% endfor %}</ul>
+</div>
+<aside class="subside">
+<h2>審核佇列（{{ queue|length }}）</h2>
+<ul class="list queue">{% for r in queue[:50] %}<li><a href="/submit/edit?id={{ r.record_id }}"><b>{{ r.core.case_alias }}</b>・{{ r.core.panel_maker_other if r.core.panel_maker == "Other" else r.core.panel_maker }}</a>{% if r.core.review_note %} <span class="muted">{{ r.core.review_note }}</span>{% endif %}
+<span class="row"><button type="button" class="small subrev" data-id="{{ r.record_id }}" data-st="approved">核准</button><button type="button" class="small subrev" data-id="{{ r.record_id }}" data-st="rejected">退回</button></span></li>
+{% else %}<li class="muted">沒有待審核的。</li>{% endfor %}</ul>
+<h2>批次匯入（JSON）</h2>
+<p class="muted">先預覽、不寫入；確認後才存。匯入的一律待審核；重複（面板廠＋案名）跳過；不認得的欄位放進自訂欄位。</p>
+<p><input type="file" id="subimport" accept=".json,application/json"></p>
+<div id="subprev" class="subprev" hidden></div>
+{% if ev %}<h2>預測與對答案</h2>
+<ul class="list"><li>寫下預測 {{ ev.predicted }} 筆、已驗證 {{ ev.verified }} 筆</li>
+<li>命中率：{{ ev.hit_rate|pct if ev.hit_rate is not none else "還沒有已驗證的" }}</li>
+<li>量產季別平均誤差：{{ "%.2f 季"|format(ev.quarter_error) if ev.quarter_error is not none else "—" }}{% if ev.quarter_error_n %}（{{ ev.quarter_error_n }} 筆）{% endif %}</li>
+<li>到期待驗證：{{ ev.pending_verification }} 筆</li>
+{% if ev.late_entries %}<li>事後補登（驗證日期早於快照）{{ ev.late_entries }} 筆：不算進命中率和季別誤差</li>{% endif %}
+{% if ev.hindsight_entries %}<li>寫下時預測的季別已經到了 {{ ev.hindsight_entries }} 筆：不算預測，不進命中率和季別誤差</li>{% endif %}
+{% if ev.resnapshotted %}<li>有改過預測（新增快照）的 {{ ev.resnapshotted }} 筆：照第一次寫下的預測算</li>{% endif %}
+{% if ev.error_breakdown %}<li>誤差分類：{% for k, n in ev.error_breakdown.items() %}{{ k }} {{ n }}{% if not loop.last %}、{% endif %}{% endfor %}</li>{% endif %}</ul>{% endif %}
+</aside></div>
+{% endblock %}

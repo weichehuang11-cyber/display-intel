@@ -49,9 +49,9 @@ jobs:
           REPORT_RECIPIENTS: ${{ secrets.REPORT_RECIPIENTS }}
         run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            python -m display_intel collect --profile auto --skip-if-done
+            python -m panel_radar collect --profile auto --skip-if-done
           else
-            python -m display_intel collect --profile "${{ inputs.profile || 'auto' }}"
+            python -m panel_radar collect --profile "${{ inputs.profile || 'auto' }}"
           fi
       - name: 儲存資料庫
         if: always()

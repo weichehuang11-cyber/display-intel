@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "src/display_intel/web_static/app.js"
+APP = ROOT / "src/panel_radar/web_static/app.js"
 RUN = ROOT / "tests/js/fake_dom_run.js"
 ANALYSIS_IDS = ["toast", "mydash", "mydash-list", "mydash-empty", "mydash-guess", "navall", "navcfgbox"]
 

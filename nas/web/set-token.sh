@@ -1,6 +1,6 @@
 #!/bin/sh
 # 選用：讓網頁版的「送到 GitHub」能用（NAS SSH，sudo sh set-token.sh）。
-# 權杖：GitHub → Settings → Developer settings → Fine-grained tokens，只選 display-intel 這一個 repo，
+# 權杖：GitHub → Settings → Developer settings → Fine-grained tokens，只選 display-intel 這一個 repo（GitHub 改名後改選 panel-radar），
 #       Repository permissions 開 Contents: Read and write 和 Pull requests: Read and write，其他都不給；到期日設一年。
 #       只接受 github_pat_ 開頭的 fine-grained 權杖（ghp_ 開頭的 classic 權杖不收）。
 #       送出的更正會放上 corrections/web-* 分支並開 Pull Request，由 Wei Che 在 GitHub 手動合併；不會直接寫 main。

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from display_intel import web
+from panel_radar import web
 
 
 @pytest.fixture(autouse=True)

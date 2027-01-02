@@ -46,8 +46,8 @@
 
 **只回報、等核准（不在本分支自動執行）**
 1. 將公開 repo 改為 Private：近 30 天實際 Actions 用量約 350–400 分鐘／月，低於 GitHub Free 私有庫 2,000 分鐘額度。等待窗口已縮為 2 小時後，單次最差等待約 120 分鐘，轉 private 後月用量餘裕更大。
-2. 為 `main` 設分支保護時，不可只寫「require PR」而不給機器人放行：自動推送 `data/intel.sqlite` 的是 `github-actions[bot]`（git 作者顯示為 display-intel-bot）。建議：禁止 force push／刪除分支，若要要求 PR，必須讓 `github-actions[bot]` 可 bypass。
-3. `data/intel.sqlite` 與 `pre-audit/*`、`pre-change/*` 快照分支：轉 private 後會隨原庫一起變私有；但公開期間若已有 fork，副本仍會保持公開。轉 private 前請先確認 fork。快照分支建議先保留（稽核退回用），不要刪除。
+2. 為 `main` 設分支保護時，不可只寫「require PR」而不給機器人放行：自動推送 `data/panel-radar.sqlite` 的是 `github-actions[bot]`（git 作者顯示為 panel-radar-bot）。建議：禁止 force push／刪除分支，若要要求 PR，必須讓 `github-actions[bot]` 可 bypass。
+3. `data/panel-radar.sqlite` 與 `pre-audit/*`、`pre-change/*` 快照分支：轉 private 後會隨原庫一起變私有；但公開期間若已有 fork，副本仍會保持公開。轉 private 前請先確認 fork。快照分支建議先保留（稽核退回用），不要刪除。
 
 ## 2026-11-30（Excel 週報改版、14 維交叉分析、email 更正過濾）
 
@@ -56,7 +56,7 @@
 **修正（audit: 2026-11-30）**
 - 週報 Excel 新增第一頁「本週摘要」（數字卡片、新機重點規格、規格更新逐欄「原本→現在」）；明細表去掉本期空白欄；季度趨勢圖數值軸移到下方，並加季變化列與小樣本灰字（`612be72`）。
 - 人工更正改為回覆週報 email 附上 Excel／CSV：`mailin.py` 以 IMAP 讀未讀信，寄件人須為 SMTP_USER 或 REPORT_RECIPIENTS 且驗證通過，附件重寫成乾淨 CSV 存入 `corrections/`（不把原始 Excel 推進公開庫），並回信確認（`612be72`）。
-- email 更正只接受「回覆週報」（Re:／回覆：且主旨含顯示器情報）或主旨含「更正」的信，並排除系統自己寄出的週報副本，避免把週報本身當成更正（`3c9fc7a`）。
+- email 更正只接受「回覆週報」（Re:／回覆：且主旨含面板雷達）或主旨含「更正」的信，並排除系統自己寄出的週報副本，避免把週報本身當成更正（`3c9fc7a`）。
 - 交叉分析改成全部 14 種分類兩兩交叉（91 組）加上關聯總覽，並新增「綜合比較」工作表。14 維為：尺寸、面板技術、刷新率、解析度、長寬比、表面處理、SDR 亮度、色域、觸控、價格帶、品牌、面板廠、處理器平台、顯示卡。關聯強度用偏誤修正的 Cramér's V；口徑改為資料庫內 C 以上全部機型（當時 664 款）（`eab1d2c`）。
 
 **沒修什麼和原因**

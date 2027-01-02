@@ -1,5 +1,5 @@
 """更正頁建議清單（web 1.22.0）：datalist 依欄位列出、建議值轉義、仍可自由輸入。
-只用虛構資料，不讀 data/intel.sqlite、不需網路。"""
+只用虛構資料，不讀 data/panel-radar.sqlite、不需網路。"""
 
 import threading
 import urllib.error
@@ -10,9 +10,9 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from display_intel import verify, web
-from display_intel.db import DB
-from display_intel.schema import Extraction, PanelSpec, RawArticle
+from panel_radar import verify, web
+from panel_radar.db import DB
+from panel_radar.schema import Extraction, PanelSpec, RawArticle
 
 
 XSS_MAKER = '"><img src=x onerror=alert(1)>'
@@ -47,9 +47,9 @@ def _make_db(path):
 
 @pytest.fixture
 def site(tmp_path):
-    _make_db(tmp_path / "intel.sqlite")
+    _make_db(tmp_path / "panel-radar.sqlite")
     (tmp_path / "corr").mkdir()
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
     st = web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="correct horse", cookie_secure=False)
     app = web.App(st, cfg)

@@ -13,8 +13,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape  # noqa: E402
 
-from display_intel import analytics, archive, web  # noqa: E402
-from display_intel.schema import Confidence, PanelRecord, PanelSpec  # noqa: E402
+from panel_radar import analytics, archive, web  # noqa: E402
+from panel_radar.schema import Confidence, PanelRecord, PanelSpec  # noqa: E402
 
 TODAY = date(2026, 12, 28)
 
@@ -53,7 +53,7 @@ def snap_of(rs):
 
 
 def env():
-    e = Environment(loader=FileSystemLoader(str(ROOT / "src" / "display_intel" / "templates" / "web")),
+    e = Environment(loader=FileSystemLoader(str(ROOT / "src" / "panel_radar" / "templates" / "web")),
                     autoescape=select_autoescape(default=True, default_for_string=True))
     e.filters["pct"] = lambda v: "" if v is None else f"{v * 100:.0f}%"
     e.filters["num"] = web._num
