@@ -52,7 +52,7 @@ from .web_charts import (  # noqa: F401
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.22.0"
+WEB_VERSION = "1.23.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -711,7 +711,8 @@ def _read_text(path: Path) -> str:
 
 def image_outdated(repo: Path) -> list[str]:
     """DI-069：容器映像是用哪一版 Dockerfile／compose 建的（Dockerfile 把兩個檔複製到 DI_BUILD_DIR），
-    和 repo 現在的不同就回傳檔名。不在容器裡（沒有 DI_BUILD_DIR）回空的。"""
+    和 repo 現在的不同就回傳檔名。不在容器裡（沒有 DI_BUILD_DIR）回空的。
+    映像裡的複本讀不到（舊映像權限太嚴）當成不知道，不誤報要重 build；repo 裡的檔不見了仍列出。"""
     d = os.environ.get("DI_BUILD_DIR", "")
     if not d:
         return []
@@ -719,9 +720,15 @@ def image_outdated(repo: Path) -> list[str]:
     for f in REBUILD_FILES:
         built, now = Path(d) / Path(f).name, repo / f
         try:
-            if built.read_bytes() != now.read_bytes():
-                out.append(Path(f).name)
+            now_b = now.read_bytes()
         except OSError:
+            out.append(Path(f).name)
+            continue
+        try:
+            built_b = built.read_bytes()
+        except OSError:
+            continue
+        if built_b != now_b:
             out.append(Path(f).name)
     return out
 
