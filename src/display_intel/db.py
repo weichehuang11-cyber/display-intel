@@ -128,6 +128,22 @@ class DB:
         now = utcnow().isoformat()
         self.conn.executemany("UPDATE events SET reported_at = ? WHERE id = ?", [(now, i) for i in ids])
 
+    def set_event_title_zh(self, event_id: int, title_zh: str) -> bool:
+        """只寫入事件 payload 的 title_zh；已有值或其他欄位不動。"""
+        zh = (title_zh or "").strip()
+        if not zh:
+            return False
+        row = self.conn.execute("SELECT payload FROM events WHERE id = ?", (event_id,)).fetchone()
+        if not row:
+            return False
+        payload = json.loads(row[0])
+        if (payload.get("title_zh") or "").strip():
+            return False
+        payload["title_zh"] = zh
+        self.conn.execute("UPDATE events SET payload = ? WHERE id = ?",
+                          (json.dumps(payload, ensure_ascii=False, default=str), event_id))
+        return True
+
     # ---------- 回溯 ----------
     def backfill_done(self) -> set[str]:
         return {r[0] for r in self.conn.execute("SELECT unit FROM backfill_state")}

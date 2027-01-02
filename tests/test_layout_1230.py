@@ -9,7 +9,7 @@ TPL = ROOT / "src" / "display_intel" / "templates" / "web"
 
 
 def test_web_version_1230():
-    assert web.WEB_VERSION == "1.23.0"
+    assert web.WEB_VERSION == "1.24.0"
 
 
 def test_layout_desktop_and_mobile_css():

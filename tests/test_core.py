@@ -2568,15 +2568,117 @@ def test_old_simplified_title_converted_on_display(db):
     assert "華碩" in items[0]["summary"] and "灵耀" not in items[0]["summary"]
 
 
-def test_old_korean_title_stays_without_title_zh(db):
+def test_old_korean_title_backfill_shows_zh_keeps_original(db):
     from display_intel import signals
+    from display_intel.zh import backfill_title_zh, to_zh_tw
     ko = "노트북도 OLED 시대…K디스플레이 새 먹거리로 부상 - 이데일리"
     db.add_event("industry", "note", {"title": ko, "note": "笔电正全面迈向OLED时代，成为韩国显示器产业的新增长动力。"},
                  "C", "https://edaily.example/oled", "이데일리")
     items = signals.build(db, {}, datetime.now(timezone.utc))
-    assert items[0]["title"] == ko
-    assert items[0]["title_orig"] == ""
+    assert items[0]["title"] == ko and items[0]["title_orig"] == ""
+    eid = db.unreported_events()[0]["id"]
+    zh = "筆電也進入 OLED 時代…成為韓國顯示器新成長動力 - 이데일리"
+    llm = _TitleLLM({"items": [{"id": eid, "title_zh": zh}]})
+    assert backfill_title_zh(db, llm)["updated"] == 1
+    items = signals.build(db, {}, datetime.now(timezone.utc))
+    assert items[0]["title"] == to_zh_tw(zh)
+    assert items[0]["title_orig"] == ko
     assert "筆電" in items[0]["summary"]
+
+
+class _TitleLLM:
+    def __init__(self, reply=None, error=None):
+        self.reply = reply
+        self.error = error
+        self.calls = 0
+        self.max_calls = 30
+        self.users = []
+
+    def complete_json(self, system, user):
+        self.calls += 1
+        self.users.append(user)
+        if self.error:
+            raise self.error
+        if callable(self.reply):
+            return self.reply(user)
+        return self.reply
+
+
+def test_backfill_title_zh_korean_gets_zh_and_keeps_original(db):
+    from display_intel import signals
+    from display_intel.zh import backfill_title_zh, to_zh_tw
+    ko = "노트북도 OLED 시대…K디스플레이 새 먹거리로 부상 - 이데일리"
+    zh_raw = "笔电也进入OLED时代…成为韩国显示器新增长动力 - 이데일리"
+    db.add_event("industry", "note", {"title": ko, "note": "n"}, "C", "https://edaily.example/oled", "이데일리")
+    eid = db.unreported_events()[0]["id"]
+
+    def reply(user):
+        assert str(eid) in user and ko in user
+        return {"items": [{"id": eid, "title_zh": zh_raw}]}
+
+    llm = _TitleLLM(reply)
+    stats = backfill_title_zh(db, llm)
+    assert stats["updated"] == 1 and llm.calls == 1
+    ev = db.unreported_events()[0]
+    assert ev["payload"]["title"] == ko
+    assert ev["payload"]["title_zh"] == to_zh_tw(zh_raw)
+    assert "筆電" in ev["payload"]["title_zh"]
+    items = signals.build(db, {}, datetime.now(timezone.utc))
+    assert items[0]["title"] == to_zh_tw(zh_raw)
+    assert items[0]["title_orig"] == ko
+
+
+def test_backfill_title_zh_skips_chinese_and_is_idempotent(db):
+    from display_intel.zh import backfill_title_zh
+    db.add_event("industry", "note",
+                 {"title": "华硕预告新一代灵耀双屏笔记本，1月5日CES揭幕 - DoNews", "note": "n"},
+                 "C", "https://donews.example/asus", "DoNews")
+    db.add_event("industry", "note",
+                 {"title": "LG Display to Prioritize FLiPP OLEDs for Laptops", "note": "n",
+                  "title_zh": "LG Display 將優先把 FLiPP OLED 用於筆電"},
+                 "C", "https://thelec.example/lgd", "THE ELEC")
+    llm = _TitleLLM({"items": []})
+    stats = backfill_title_zh(db, llm)
+    assert stats["pending"] == 0 and llm.calls == 0
+    payloads = [e["payload"] for e in db.unreported_events()]
+    assert "title_zh" not in payloads[0]
+    assert payloads[1]["title_zh"].startswith("LG Display")
+
+
+def test_backfill_title_zh_second_run_makes_no_calls(db):
+    from display_intel.zh import backfill_title_zh
+    ko = "야스, 中 BOE OLED 장비 300억 수주 눈앞 - 디일렉"
+    db.add_event("industry", "note", {"title": ko, "note": "n"}, "C", "https://thelec.example/yas", "디일렉")
+    eid = db.unreported_events()[0]["id"]
+    llm = _TitleLLM({"items": [{"id": eid, "title_zh": "YAS 即將取得中國 BOE 約 300 億韓元 OLED 設備訂單"}]})
+    assert backfill_title_zh(db, llm)["updated"] == 1 and llm.calls == 1
+    llm2 = _TitleLLM({"items": [{"id": eid, "title_zh": "不該再寫"}]})
+    stats = backfill_title_zh(db, llm2)
+    assert stats["pending"] == 0 and llm2.calls == 0
+    assert db.unreported_events()[0]["payload"]["title_zh"].startswith("YAS")
+
+
+def test_backfill_title_zh_llm_failure_leaves_rows(db):
+    from display_intel.zh import backfill_title_zh
+    ko = "노트북도 OLED 시대…K디스플레이 새 먹거리로 부상 - 이데일리"
+    db.add_event("industry", "note", {"title": ko, "note": "原文摘要"}, "C", "https://edaily.example/oled", "이데일리")
+    before = db.unreported_events()[0]["payload"]
+    llm = _TitleLLM(error=RuntimeError("gemini down"))
+    stats = backfill_title_zh(db, llm)
+    assert stats["updated"] == 0 and stats["skipped"] == 1 and llm.calls == 1
+    after = db.unreported_events()[0]["payload"]
+    assert after == before
+    assert "title_zh" not in after
+
+
+def test_set_event_title_zh_only_touches_that_field(db):
+    db.add_event("industry", "note", {"title": "Hello OLED", "note": "keep-me"}, "C", "https://x.example/a", "X")
+    eid = db.unreported_events()[0]["id"]
+    assert db.set_event_title_zh(eid, "你好 OLED")
+    p = db.unreported_events()[0]["payload"]
+    assert p == {"title": "Hello OLED", "note": "keep-me", "title_zh": "你好 OLED"}
+    assert db.set_event_title_zh(eid, "第二次") is False
+    assert db.unreported_events()[0]["payload"]["title_zh"] == "你好 OLED"
 
 
 def test_extract_schema_and_prompt_require_zh_tw_title():

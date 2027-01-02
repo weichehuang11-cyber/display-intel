@@ -8,7 +8,7 @@ from difflib import SequenceMatcher
 
 from . import derive
 from .db import DB, utcnow
-from .zh import stored_title_zh, to_zh_tw
+from .zh import needs_title_zh, stored_title_zh, to_zh_tw
 from .panel_decode import canonical_maker, decode, laptop_vendor_panel_name, maker_supported
 from .schema import (SOURCE_TYPE_CONFIDENCE, Confidence, Extraction, FieldSource, PanelEvent,
                      PanelRecord, PanelSpec, RawArticle)
@@ -511,7 +511,8 @@ def _hash(*parts) -> str:
 
 def ingest(db: DB, results: list[tuple[RawArticle, Extraction, list[str]]], tag: str | None = None) -> dict:
     """把萃取結果寫入資料庫並產生報告事件。回傳統計。"""
-    stats = {"panel_new": 0, "panel_updated": 0, "rumor_confirmed": 0, "platform": 0, "fab": 0, "industry": 0, "merged": 0}
+    stats = {"panel_new": 0, "panel_updated": 0, "rumor_confirmed": 0, "platform": 0, "fab": 0, "industry": 0,
+             "merged": 0, "title_zh_missing": 0}
     for article, ex, flags in results:
         conf = confidence_for(article, ex.is_rumor)
         for spec in ex.panels:
@@ -549,5 +550,7 @@ def ingest(db: DB, results: list[tuple[RawArticle, Extraction, list[str]]], tag:
                     payload["title_zh"] = title_zh
                 db.add_event("industry", "note", payload, conf.value, article.url, article.source, key)
                 stats["industry"] += 1
+                if needs_title_zh(article.title) and not title_zh:
+                    stats["title_zh_missing"] += 1
     stats["merged"] = consolidate(db)
     return stats

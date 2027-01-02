@@ -263,6 +263,12 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 新值建議依所選欄位：允許值（觸控、面板技術等）在前，其餘用資料庫既有值、出現次數多的在前，最多 40 個，並附「清空」。改欄位時 app.js 換 datalist 與單位提示，不必重載。
 - 預覽在表單下顯示「目前值 → 新值」。建議值經 Jinja 轉義；更正 CSV 格式與驗證規則不變。測試 tests/test_corrections_suggest.py。
 
+## 2027-01-02 舊產業標題補台灣繁中（web 1.24.0）
+
+- PR #54 之後新蒐集的標題會寫 `title_zh`；更早的韓文／日文／英文產業標題因網址已看過不會重抓，畫面仍顯示原文。
+- `zh.backfill_title_zh`：挑出產業事件裡還沒有 `title_zh`、且標題含韓文／假名或幾乎是拉丁字母的，每 25 則一批請既有 Gemini 譯成台灣繁中，再經 OpenCC s2twp，最長 200 字。已有 `title_zh` 的跳過；失敗不中斷蒐集。算進當次 `max_ai_calls`，排在一般萃取與規格補完之後，額度不夠就留待下次。
+- 每次 `collect` 結束前跑一次；也可 `python -m display_intel backfill-titles`。合併後不必改金鑰：下次「1. 定期蒐集」排程或手動執行就會補。NAS 網頁會自己同步資料。
+
 ## 2027-01-02 狀態頁重 build 誤報與常用頁排版（web 1.23.0）
 
 - 狀態頁一直出現「Dockerfile／compose 改了要重 build」：NAS 上 `COPY` 保留 600，容器 UID 10001 讀 `/opt/di-build` 會 Permission denied，`image_outdated` 把 OSError 當成過期。映像內 `chmod 0644`；讀不到複本視為不知道、不提示；repo 檔不見了仍列出。合併後要再重 build 一次，提示會再出現最後一次。測試 `tests/test_fix_update_rollback.py`。
