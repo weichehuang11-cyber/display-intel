@@ -52,7 +52,7 @@ from .web_charts import (  # noqa: F401
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.21.0"
+WEB_VERSION = "1.22.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -2991,6 +2991,148 @@ def preview_csv(rec: PanelRecord, field_: str, value: str) -> tuple[str, list[st
     return correction_csv(rec, {field_: value}, False, "預覽（未送出）")
 
 
+# 更正頁建議清單（1.22.0）：原生 <datalist>，仍可自由輸入。建議值只從既有資料與允許值來，不改更正存檔格式。
+SUGGEST_VALUE_CAP = 40
+SUGGEST_MODEL_CAP = 1500
+SUGGEST_NOTE_CAP = 30
+SUGGEST_URL_CAP = 20
+SUGGEST_KW_CAP = 400
+COMMON_CORRECTION_NOTES = ["官網規格頁", "評測文章", "面板廠規格書", "供應商回覆", "實機量測"]
+FIELD_ENUMS = {
+    "touch": ["是", "否"],
+    "panel_tech": ["IPS LCD", "VA LCD", "Mini LED LCD", "OLED", "Tandem OLED"],
+    "surface": ["AG", "AGLR", "AR", "BV", "BV+AR"],
+    "dimming": ["DC", "PWM", "混合"],
+    "backplane": ["a-Si", "Oxide", "LTPS", "LTPO"],
+    "price_currency": ["USD", "TWD", "CNY", "EUR", "JPY", "GBP", "KRW", "INR"],
+}
+FIELD_PLACEHOLDERS = {
+    "panel_maker": "例如 BOE",
+    "panel_model": "例如面板料號",
+    "panel_tech": "例如 OLED",
+    "size_inch": "例如 14（吋）",
+    "res": "例如 2560x1600",
+    "refresh_hz": "例如 120（Hz）",
+    "response_ms": "例如 3（ms）",
+    "sdr_nits": "例如 400（nits）",
+    "hdr_peak_nits": "例如 600（nits）",
+    "dci_p3_pct": "例如 100（%）",
+    "srgb_pct": "例如 100（%）",
+    "adobe_rgb_pct": "例如 90（%）",
+    "ntsc_pct": "例如 72（%）",
+    "surface": "例如 AG",
+    "touch": "是／否",
+    "backplane": "例如 LTPS",
+    "color_depth_desc": "例如 10-bit",
+    "dimming": "例如 PWM",
+    "pwm_hz": "例如 1920（Hz）",
+    "price": "例如 1299",
+    "price_currency": "例如 USD",
+}
+
+
+def _suggest_ok(v, maxlen: int = 200) -> bool:
+    v = str(v or "").strip()
+    return bool(v) and len(v) <= maxlen and "\n" not in v and "\r" not in v and not v.startswith(_BAD_LEAD)
+
+
+def correction_model_options(snap: "Snapshot", limit: int = SUGGEST_MODEL_CAP) -> list[dict]:
+    """更正預覽「機型」建議：品牌＋機型當顯示文字，key 當送出值。E 不列。"""
+    recs = [r for r in snap.records.values() if r.confidence != Confidence.E]
+    recs.sort(key=lambda r: ((r.spec.brand or "").casefold(), (r.spec.model or "").casefold(), r.key))
+    out = []
+    for r in recs:
+        bits = []
+        if r.spec.size_inch:
+            bits.append(f'{_num(r.spec.size_inch)}"')
+        if r.spec.panel_tech:
+            bits.append(str(r.spec.panel_tech))
+        if r.spec.res_w and r.spec.res_h:
+            bits.append(f"{r.spec.res_w}x{r.spec.res_h}")
+        out.append({"key": r.key, "label": _rec_label(r), "screen": " ".join(bits)})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def correction_value_options(snap: "Snapshot", cap: int = SUGGEST_VALUE_CAP) -> dict[str, list[str]]:
+    """每個可更正欄位的新值建議：允許值在前，其餘依出現次數由多到少，最多 cap 個，最後一定有「清空」。"""
+    counts = {f: Counter() for _, f in EDIT_FIELDS}
+    for rec in snap.records.values():
+        for f, v in edit_values(rec).items():
+            v = str(v or "").strip()
+            if _suggest_ok(v):
+                counts[f][v] += 1
+    out = {}
+    for _, f in EDIT_FIELDS:
+        picked = []
+        for v in FIELD_ENUMS.get(f, []):
+            if _suggest_ok(v) and v not in picked:
+                picked.append(v)
+        for v, _n in counts[f].most_common():
+            if v not in picked:
+                picked.append(v)
+            if len(picked) >= cap:
+                break
+        picked = picked[:cap]
+        if "清空" not in picked:
+            picked.append("清空")
+        out[f] = picked
+    return out
+
+
+def correction_note_options(pending: list[dict], records, cap: int = SUGGEST_NOTE_CAP) -> list[str]:
+    """來源說明建議：常用來源＋先前用過的說明。"""
+    out, seen = [], set()
+
+    def add(v):
+        v = str(v or "").strip()
+        if _suggest_ok(v) and v not in seen:
+            seen.add(v)
+            out.append(v)
+
+    for n in COMMON_CORRECTION_NOTES:
+        add(n)
+    for p in pending or []:
+        add(p.get("note"))
+        if len(out) >= cap:
+            return out[:cap]
+    for rec in records:
+        for fs in (getattr(rec, "field_sources", None) or {}).values():
+            if getattr(fs, "kind", "") == "manual":
+                add(getattr(fs, "source", ""))
+        if len(out) >= cap:
+            break
+    return out[:cap]
+
+
+def correction_url_options(cmeta: dict, cap: int = SUGGEST_URL_CAP) -> list[str]:
+    out, seen = [], set()
+    for m in (cmeta or {}).values():
+        u = correction_source_url((m or {}).get("source_url"))
+        if u and u not in seen:
+            seen.add(u)
+            out.append(u)
+        if len(out) >= cap:
+            break
+    return out
+
+
+def correction_keyword_options(snap: "Snapshot", cap: int = SUGGEST_KW_CAP) -> list[str]:
+    seen, out = set(), []
+    recs = [r for r in snap.records.values() if r.confidence != Confidence.E]
+    recs.sort(key=lambda r: ((r.spec.brand or "").casefold(), (r.spec.model or "").casefold()))
+    for r in recs:
+        for v in (r.spec.model, _rec_label(r)):
+            v = str(v or "").strip()
+            if _suggest_ok(v, 80) and v not in seen:
+                seen.add(v)
+                out.append(v)
+            if len(out) >= cap:
+                return out
+    return out
+
+
 # ---------------------------------------------------------------- Wave 5B：更正來源（I47）、批次（I48）、還原（I49）、可信度原因（I52）、這筆抓錯（I96）
 
 SOURCE_URL_MAX = 500
@@ -3805,7 +3947,9 @@ def make_handler(app: App):
                     else:
                         text, errs = preview_csv(rec, pf, pval)
                         pv = ({"error": "；".join(errs), "key": pk} if errs else correction_impact(snap, rec, text))
-                        pv.update(key=pk, label=f"{rec.spec.brand} {rec.spec.model}", f=pf, v=pval)
+                        curmap = edit_values(rec)
+                        pv.update(key=pk, label=f"{rec.spec.brand} {rec.spec.model}", f=pf, v=pval,
+                                  cur=curmap.get(pf, ""), cur_txt=(curmap.get(pf, "") or "（空白）"), curmap=curmap)
                 # I48：批次更正（GET 只篩候選、產生預覽，不寫入；確認要 POST /corrections/batch）
                 bf = q.get("bf", "") if q.get("bf", "") in EDIT_LABEL else ""
                 bq_brand, bq_kw = q.get("bb", "")[:80], q.get("bq", "")[:80]
@@ -3816,12 +3960,23 @@ def make_handler(app: App):
                          "cands": batch_candidates(snap, bq_brand, bq_kw, bf), "pv": None}
                 if q.get("bstep") == "preview":
                     batch["pv"] = batch_preview(snap, bsel, bf, batch["v"], batch["note"])
-                return self._send(200, app.render("corrections.html", pending=list(reversed(app.state.pending())),
+                pending = list(reversed(app.state.pending()))
+                cmeta = app.state.correction_meta()
+                pf_sel = (pv.get("f") if pv and pv.get("f") in EDIT_LABEL else "") or (pf if pf in EDIT_LABEL else "") or EDIT_FIELDS[0][1]
+                bf_sel = bf or EDIT_FIELDS[0][1]
+                return self._send(200, app.render("corrections.html", pending=pending,
                                                   overlay=snap.overlay, can_push=bool(app.settings.github_token) and not self._external(),
                                                   hints=correction_hints(snap), pv=pv, edit_fields=EDIT_FIELDS,
                                                   pk_q=q.get("pk", "")[:200] if pk_cands else "", pk_cands=pk_cands, pf_q=pf, pv_q=pval,
-                                                  cmeta=app.state.correction_meta(), batch=batch,
-                                                  rs=q.get("rs", ""), bt=q.get("bt", ""), bcount=q.get("bc", "")))
+                                                  cmeta=cmeta, batch=batch,
+                                                  rs=q.get("rs", ""), bt=q.get("bt", ""), bcount=q.get("bc", ""),
+                                                  model_opts=correction_model_options(snap),
+                                                  value_opts=correction_value_options(snap),
+                                                  note_opts=correction_note_options(pending, snap.records.values()),
+                                                  url_opts=correction_url_options(cmeta),
+                                                  kw_opts=correction_keyword_options(snap),
+                                                  field_ph=FIELD_PLACEHOLDERS, pf_sel=pf_sel, bf_sel=bf_sel,
+                                                  pv_cur_json=_json_script(pv.get("curmap") or {}) if pv and pv.get("curmap") else ""))
             m = re.fullmatch(r"/corrections/([\w.-]+\.csv)", path)
             if m:
                 p = next((p for p in app.state.pending() if p.get("csv") == m.group(1)), None)

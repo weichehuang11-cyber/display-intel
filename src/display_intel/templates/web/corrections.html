@@ -20,12 +20,21 @@
 <p class="muted">「還原」：只在 NAS 的更正改成不再套用，欄位回到更正前的值；紀錄留著、標示「已還原」，不會刪掉。另外存檔後 30 分鐘內也可以用畫面下方提示的「復原」。</p>
 {% else %}<p>還沒有網頁更正。</p>{% endif %}
 <p class="muted">送到 GitHub 的更正要撤回：還沒合併就在 GitHub 關閉那個 PR 並刪除分支，再回這裡按「PR 沒合併，停止套用」；已經合併就在 GitHub 刪掉那個 CSV 檔（已改的數值要再更正一次才會換回來）。</p>
+<datalist id="dl-models">{% for m in model_opts %}<option value="{{ m.key }}" label="{{ m.label }}{% if m.screen %} · {{ m.screen }}{% endif %}">{{ m.label }}{% if m.screen %} · {{ m.screen }}{% endif %}</option>{% endfor %}</datalist>
+<datalist id="dl-brands">{% for x in batch.brands %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<datalist id="dl-kw">{% for x in kw_opts %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<datalist id="dl-notes">{% for x in note_opts %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<datalist id="dl-urls">{% for x in url_opts %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+{% for h, f in edit_fields %}<datalist id="dl-val-{{ f }}">{% for v in value_opts.get(f, []) %}<option value="{{ v }}"></option>{% endfor %}</datalist>
+{% endfor %}
 <section class="card" id="preview"><h2>更正預覽：會影響哪些統計</h2>
 <p class="muted">先看這筆更正會改到哪些頁面與統計，再決定要不要送出。預覽只在複本上試算，不存任何東西；不送出（或送出後撤回）統計就維持原樣。要真的更正，請到機型頁最下面「更正這個機型」。</p>
-<p class="muted">機型頁的更正表單也有「先預覽影響」，填好直接按就到這裡。</p>
-<form method="get" action="/corrections#preview" class="filters"><label>機型（名稱或 key）<input name="pk" value="{{ pk_q or (pv.key if pv else '') }}" placeholder="例如 ASUS Zenbook 14" aria-label="機型名稱或 key"></label>
-<label>欄位 <select name="pf">{% for h, f in edit_fields %}<option value="{{ f }}"{% if (pv and pv.f == f) or (not pv and pf_q == f) %} selected{% endif %}>{{ h }}</option>{% endfor %}</select></label>
-<label>新值 <input name="pv" value="{{ pv.v if pv else (pv_q or '') }}" aria-label="新值"></label><button>預覽</button></form>
+<p class="muted">機型頁的更正表單也有「先預覽影響」，填好直接按就到這裡。輸入框可從建議挑選，也可以自己打字。</p>
+<form method="get" action="/corrections#preview" class="filters" id="previewform"><label>機型（名稱或 key）<input name="pk" value="{{ pk_q or (pv.key if pv else '') }}" placeholder="例如 ASUS Zenbook 14" aria-label="機型名稱或 key" list="dl-models" maxlength="200" autocomplete="off"></label>
+<label>欄位 <select name="pf" id="pf">{% for h, f in edit_fields %}<option value="{{ f }}" data-ph="{{ field_ph.get(f, '') }}"{% if pf_sel == f %} selected{% endif %}>{{ h }}</option>{% endfor %}</select></label>
+<label>新值 <input name="pv" id="pv" value="{{ pv.v if pv else (pv_q or '') }}" aria-label="新值" list="dl-val-{{ pf_sel }}" placeholder="{{ field_ph.get(pf_sel, '') }}" maxlength="200" autocomplete="off"></label><button>預覽</button></form>
+{% if pv and pv.cur_txt is defined %}<p id="pv-cur">目前值：<span id="pv-cur-val">{{ pv.cur_txt }}</span> → 新值：{{ pv.v or "（未填）" }}</p>{% endif %}
+{% if pv_cur_json %}<script type="application/json" id="pv-curmap">{{ pv_cur_json|safe }}</script>{% endif %}
 {% if pk_cands %}<p id="pk-cands">「{{ pk_q }}」對到 {{ pk_cands|length }} 款{% if pk_cands|length >= 20 %}（只列前 20 款，可以多打幾個字）{% endif %}，選一款預覽：</p><ul class="list">{% for c in pk_cands %}
 <li><a href="/corrections?pk={{ c.key|urlencode }}&amp;pf={{ pf_q|urlencode }}&amp;pv={{ pv_q|urlencode }}#preview">{{ c.label }}</a> <span class="muted">{{ c.screen }}</span></li>{% endfor %}</ul>
 {% endif %}
@@ -40,12 +49,12 @@
 {% if bt == "ok" %}<p class="notice" id="bt-msg">已存 {{ bcount }} 筆 NAS 網頁更正，這個網站馬上套用。</p>{% elif bt == "cancel" %}<p class="notice" id="bt-msg">已取消，沒有寫入任何更正。</p>{% endif %}
 {% set b = batch %}{% if b %}
 <form method="get" action="/corrections#batch" class="filters" id="batchform">
-<label>品牌 <select name="bb"><option value="">（全部）</option>{% for x in b.brands %}<option value="{{ x }}"{% if x|lower == b.brand|lower %} selected{% endif %}>{{ x }}</option>{% endfor %}</select></label>
-<label>關鍵字 <input name="bq" value="{{ b.kw }}" placeholder="機型名稱的一部分" aria-label="關鍵字"></label>
-<label>欄位 <select name="bf">{% for h, f in edit_fields %}<option value="{{ f }}"{% if b.f == f %} selected{% endif %}>{{ h }}</option>{% endfor %}</select></label>
-<label>新值 <input name="bv" value="{{ b.v }}" maxlength="200" aria-label="批次新值"></label>
-<label>來源說明 <input name="bn" value="{{ b.note }}" maxlength="200" aria-label="批次來源說明"></label>
-<label>來源網址（選填） <input name="bu" value="{{ b.url }}" maxlength="500" placeholder="https://…" aria-label="批次來源網址"></label>
+<label>品牌 <input name="bb" value="{{ b.brand }}" list="dl-brands" maxlength="80" placeholder="全部品牌可留空" aria-label="品牌" autocomplete="off"></label>
+<label>關鍵字 <input name="bq" value="{{ b.kw }}" placeholder="機型名稱的一部分" aria-label="關鍵字" list="dl-kw" maxlength="80" autocomplete="off"></label>
+<label>欄位 <select name="bf" id="bf">{% for h, f in edit_fields %}<option value="{{ f }}" data-ph="{{ field_ph.get(f, '') }}"{% if bf_sel == f %} selected{% endif %}>{{ h }}</option>{% endfor %}</select></label>
+<label>新值 <input name="bv" id="bv" value="{{ b.v }}" maxlength="200" aria-label="批次新值" list="dl-val-{{ bf_sel }}" placeholder="{{ field_ph.get(bf_sel, '') }}" autocomplete="off"></label>
+<label>來源說明 <input name="bn" value="{{ b.note }}" maxlength="200" aria-label="批次來源說明" list="dl-notes" autocomplete="off"></label>
+<label>來源網址（選填） <input name="bu" value="{{ b.url }}" maxlength="500" placeholder="https://…" aria-label="批次來源網址" list="dl-urls" autocomplete="off"></label>
 <button type="submit" name="bstep" value="filter">篩出候選</button>
 {% if b.cands %}<div class="scroll"><table class="data" id="batch-cands"><tr><th>勾選</th><th>機型</th><th>目前值</th></tr>
 {% for c in b.cands %}<tr><td><input type="checkbox" name="bk" value="{{ c.key }}" aria-label="勾選 {{ c.label }}"{% if c.key in b.sel %} checked{% endif %}></td>
