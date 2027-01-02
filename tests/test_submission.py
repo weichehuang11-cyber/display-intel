@@ -124,11 +124,14 @@ def test_csv_formula_guard_and_eval(tmp_path):
     m = S.eval_metrics(st.records(), today=date(2026, 12, 28))
     assert m["pending_verification"] == 1 and m["predicted"] == 2
     recs = st.records()
-    recs[0]["modules"]["ground_truth_eval"].update(actual_outcome="as_predicted", verified_at="2026-04-01", actual_mp_quarter="2026Q1")
+    # 快照要早於驗證日期才算（DI-062）；這筆模擬「2025-12 寫下、2026-04 驗證」
+    recs[0]["modules"]["ground_truth_eval"].update(actual_outcome="as_predicted", verified_at="2026-04-01", actual_mp_quarter="2026Q1",
+                                                   prediction_snapshot_at="2025-12-01T00:00:00+00:00")
     recs[1]["modules"]["ground_truth_eval"].update(actual_outcome="delayed", verified_at="2028-01-01", actual_mp_quarter="2028Q4",
                                                    error_category="timing_error")
     m = S.eval_metrics(recs, today=date(2026, 12, 28))
-    assert m["hit_rate"] == 0.5 and m["quarter_error"] == 1.0 and m["error_breakdown"] == {"timing_error": 1, "（沒填）": 1}
+    # DI-093（12-29）：第二筆改過預測，照第一次寫下的 2027Q3 算（實際 2028Q4，差 5 季）→ 平均 (0 + 5) / 2
+    assert m["hit_rate"] == 0.5 and m["quarter_error"] == 2.5 and m["error_breakdown"] == {"timing_error": 1, "（沒填）": 1}
 
 
 def test_storage_only_in_state_with_backups(tmp_path):
@@ -183,5 +186,8 @@ def test_js_block_builds_nested_payload(site):  # noqa: F811
     _, base, _ = site
     _, _, js = req(base + "/static/app.js")
     block = js.split("// 面板填報：")[1]
-    assert "function post(" in block and "'X-DI':'1'" in block and "/api/submit/save" in block and "dry_run:true" in block
+    # 12-29 瘦身：post 改用檔案開頭共用的 DI.post（帶 X-DI 標頭），不再每個區塊各複製一份
+    shared = js.split("var DI=(function(){")[1].split("})();")[0]
+    assert "function post(" in shared and "'X-DI':'1'" in shared
+    assert "var post=DI.post" in block and "/api/submit/save" in block and "dry_run:true" in block
     assert "return v||null" in block  # 沒填的下拉、日期送 null

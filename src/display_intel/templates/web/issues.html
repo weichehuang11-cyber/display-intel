@@ -8,7 +8,7 @@
 {% if ic.bars %}<h2 id="ic">每期新機數（最近 {{ ic.rows|length }} 期）</h2>
 <div class="scroll">{{ issues_chart(ic, ch_w, ch_h, ch_pad, "ch-issues", "dchart" if icm and icm.bars else "") }}{% if icm and icm.bars %}{{ issues_chart(icm, chm_w, chm_h, chm_pad, "ch-issues-m", "mchart") }}{% endif %}</div><p class="chartdl"><button type="button" class="small svgdl" data-for="ch-issues" data-name="new-models-per-issue">下載 SVG</button></p>
 <p class="chartnote">{{ ic.note }}</p>
-<details class="charttable"><summary>看成表格</summary><table class="data"><tr><th>期數</th><th>新機</th><th>更新</th></tr>{% for r in ic.rows %}<tr><td><a href="/issue/{{ r.date }}">{{ r.date }}</a></td><td>{{ r.n }}</td><td>{{ r.u }}</td></tr>{% endfor %}</table></details>{% endif %}
+<details class="charttable"><summary>看成表格</summary><table class="data"><tr><th>期數</th><th>新機</th><th>更新</th></tr>{% for r in ic.rows %}<tr><td><a href="/issue/{{ r.date }}">{{ r.date }}</a></td><td>{{ r.n }}{% if r.sent is not none and r.sent != r.n %} <span class="muted small-note sentnew">（寄出時 {{ r.sent }}）</span>{% endif %}</td><td>{{ r.u }}</td></tr>{% endfor %}</table></details>{% endif %}
 {% if issues|length >= 2 %}<h2 id="pair">兩期並排比</h2>{# I44 #}
 <form method="get" action="/issues#pair" class="muted"><label>較新 <select name="a" aria-label="第一期">{% for i in issues %}<option value="{{ i.date }}"{% if (pa or issues[0].date) == i.date %} selected{% endif %}>{{ i.date }}</option>{% endfor %}</select></label>
 <label>較舊 <select name="b" aria-label="第二期">{% for i in issues %}<option value="{{ i.date }}"{% if (pb or issues[1].date) == i.date %} selected{% endif %}>{{ i.date }}</option>{% endfor %}</select></label>
@@ -22,7 +22,7 @@
 {% for s in pair.sections %}<tr><td>{{ s.label }}</td><td>{{ plist(s.a) }}</td><td>{{ plist(s.b) }}</td></tr>{% endfor %}
 {% for c in pair.counts %}<tr><td>{{ c.label }}</td><td>{{ c.a }} 筆</td><td>{{ c.b }} 筆{% if c.a != c.b %} <span class="tag">筆數不同</span>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>{% endif %}{% endif %}
-<h2>每一期</h2><ul class="list">{% for i in issues %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>{% if ("issue:" ~ i.date) not in seen %} <span class="tag new">沒看過</span>{% endif %}
-<span class="muted">新機 {{ i.counts.new }}・更新 {{ i.counts.updated }}・傳聞證實 {{ i.counts.rumor_confirmed }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}・產業 {{ i.counts.industry }}</span></li>
+<h2>每一期</h2><p class="muted">數字是用現在的資料和規則重算的；和當時寄出的信不同時，小字寫「寄出時」的數字。</p><ul class="list">{% for i in issues %}<li><a href="/issue/{{ i.date }}">{{ i.date }}</a>{% if ("issue:" ~ i.date) not in seen %} <span class="tag new">沒看過</span>{% endif %}
+<span class="muted">新機 {{ i.counts.new }}{% if i.sent_new is not none and i.sent_new != i.counts.new %}<span class="muted small-note sentnew" title="現在用新的資料和規則重算是 {{ i.counts.new }}，當時寄出的信寫 {{ i.sent_new }}">（寄出時 {{ i.sent_new }}）</span>{% endif %}・更新 {{ i.counts.updated }}・傳聞證實 {{ i.counts.rumor_confirmed }}・傳聞 {{ i.counts.rumor }}・平台 {{ i.counts.platform }}・面板廠 {{ i.counts.fab }}・產業 {{ i.counts.industry }}</span></li>
 {% else %}<li>還沒有寄出過的週報。</li>{% endfor %}</ul>
 <script id="data" type="application/json">{{ data|safe }}</script>{% endblock %}

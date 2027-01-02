@@ -157,17 +157,35 @@ def is_identifiable(spec: PanelSpec) -> bool:
     return bool(spec.brand and spec.brand.strip() and model and model not in GENERIC_MODELS and len(model) >= 2)
 
 
-BRAND_CANON = {b.lower(): b for b in [
-    "ASUS", "Acer", "Apple", "Dell", "HP", "Lenovo", "MSI", "Samsung", "Microsoft", "Razer", "LG", "Gigabyte",
-    "Huawei", "Xiaomi", "Honor", "Framework", "Alienware", "Thunderobot", "Machenike", "Mechrevo", "Colorful",
-    "Medion", "Dynabook", "Fujitsu", "VAIO", "Panasonic", "Google", "Infinix", "Tecno", "Chuwi",
-    "XMG", "Casper", "TUXEDO", "GPD"]}
+from .brands import BRAND_ALIASES, BRAND_CANON, COMPANY_ALIASES, NO_SPLIT, _SUFFIX_RE
 
 
-BRAND_ALIASES = {"机械革命": "Mechrevo", "機械革命": "Mechrevo", "lg electronics": "LG", "樂金": "LG",
-                 "华硕": "ASUS", "華碩": "ASUS", "華硕": "ASUS", "联想": "Lenovo", "聯想": "Lenovo", "惠普": "HP", "戴尔": "Dell", "戴爾": "Dell",
-                 "宏碁": "Acer", "微星": "MSI", "苹果": "Apple", "蘋果": "Apple", "华为": "Huawei", "華為": "Huawei",
-                 "小米": "Xiaomi", "荣耀": "Honor", "榮耀": "Honor", "雷神": "Thunderobot", "机械师": "Machenike", "外星人": "Alienware", "日本hp": "HP", "日本HP": "HP"}
+def _split_brand_field(brand: str, model: str) -> tuple[str, str]:
+    """品牌欄＝標準品牌＋其他字：公司字尾丟掉；系列名搬回機型（機型已經含有就不重複）。Dell Alienware 交給下面原本的規則。"""
+    parts = brand.split()
+    if len(parts) < 2 or brand.lower() in NO_SPLIT:
+        return brand, model
+    first, rest = parts[0], brand[len(parts[0]):].strip()
+    canon = BRAND_CANON.get(first.lower())
+    low_full = brand.lower()
+    for alias, c in COMPANY_ALIASES.items():
+        if low_full == alias or (low_full.startswith(alias + " ") and _SUFFIX_RE.match(low_full[len(alias):])):
+            return c, model
+    if not canon:
+        return brand, model
+    if _SUFFIX_RE.match(rest):
+        return canon, model
+    if rest.lower() in ("alienware",):
+        return brand, model
+    m = model
+    if m.lower().startswith(canon.lower() + " "):
+        m = m[len(canon) + 1:].strip()
+    rl, ml = rest.lower(), m.lower()
+    if not m or rl.startswith(ml):
+        m = rest
+    elif not ml.startswith(rl):
+        m = f"{rest} {m}"
+    return canon, m
 
 
 def normalize_identity(spec: PanelSpec) -> PanelSpec:
@@ -178,6 +196,7 @@ def normalize_identity(spec: PanelSpec) -> PanelSpec:
     if model0 and brand.lower().endswith(" " + model0.lower()):
         brand = brand[: -len(model0)].strip()  # 品牌欄重複了機型名稱，例如「Dell XPS 13」＋「XPS 13」
     brand = BRAND_ALIASES.get(brand.lower(), BRAND_ALIASES.get(brand, brand))
+    brand, model0 = _split_brand_field(brand, model0)  # DI-091
     for alias, canon in BRAND_ALIASES.items():
         # 品牌欄黏著機型的中文寫法，例如「联想小新Pro 14 2025」「機械革命星耀14星光白」（12/5 稽核）→ 只留品牌
         if not alias.isascii() and brand.startswith(alias) and len(brand) > len(alias):
@@ -188,7 +207,7 @@ def normalize_identity(spec: PanelSpec) -> PanelSpec:
         brand = BRAND_CANON[brand.lower()]
     elif first in BRAND_CANON:  # 例如「Dell Alienware」保留後半，只統一大小寫
         brand = BRAND_CANON[first] + brand[len(first):]
-    model = (spec.model or "").strip()
+    model = model0
     if brand and model.lower().startswith(brand.lower() + " "):
         model = model[len(brand) + 1:].strip()
     for alias, canon in BRAND_ALIASES.items():  # 機型開頭重複中文品牌名，例如「机械革命 蛟龙16」

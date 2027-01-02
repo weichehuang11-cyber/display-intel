@@ -26,7 +26,8 @@
 {% if r.record_id and evm %}{% set ev = (r.modules or {}).get("ground_truth_eval") or {} %}
 <section class="evbox" id="evbox" data-id="{{ r.record_id }}"><h2>{{ evm.label }}<small class="muted">（只有審核者看得到）</small></h2>
 {% if ev.prediction_snapshot_at %}<p>預測快照 {{ ev.prediction_snapshot_at|tw }}：量產 {{ ev.predicted_mp_quarter or "—" }}・{{ ev.predicted_tech_judgment or "—" }}・信心 {{ ev.prediction_confidence or "—" }}{% if ev.prediction_basis %}・依據 {{ ev.prediction_basis }}{% endif %}</p>
-<p class="muted">快照寫下後不能改；要改預測請用下面「新增一筆快照」。{% if r.eval_history %}之前的快照 {{ r.eval_history|length }} 筆。{% endif %}</p>
+{% if ev.claimed_snapshot_at %}<p class="notice warn">來源宣稱的快照時間 {{ ev.claimed_snapshot_at }}（匯入或填報時自帶，沒有採用；快照時間以伺服器寫下的為準）</p>{% endif %}
+<p class="muted">快照寫下後不能改；要改預測請用下面「新增一筆快照」。{% if r.eval_history %}之前的快照 {{ r.eval_history|length }} 筆。{% endif %}{% if r.eval_changes %}核准後改過實際結果 {{ r.eval_changes|length }} 次（最近 {{ r.eval_changes[-1].at|tw }}）。{% endif %}</p>
 <form class="evform" data-mode="actual"><h3>回填實際結果</h3>
 {% for fd in evm.fields if fd.enabled and fd.key in ("actual_mp_quarter","actual_outcome","actual_outcome_note","error_category","verified_at","verified_source_ref","tuning_note") %}{{ field(fd, fd.key, ev.get(fd.key)) }}{% endfor %}
 <p><button>存實際結果</button></p></form>{% endif %}

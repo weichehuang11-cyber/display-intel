@@ -26,13 +26,13 @@
 <text class="ax" x="{{ c.x1 }}" y="{{ c.y0|float - 6 }}" text-anchor="end">x</text><text class="ax" x="{{ c.x0|float + 6 }}" y="{{ c.y1|float + 12 }}">y</text></svg>{% endmacro %}
 {% macro dashbtn(id) %}<p class="dashbar"><button type="button" class="small dashadd" data-dash="{{ id }}" aria-pressed="false">＋ 加到我的儀表板</button></p>{% endmacro %}
 {# DI-UI-11：圖表兩區是主要區塊，一律展開；其他區塊包成 details.ansec，HTML 預設展開（桌機）；手機（≤640px）由 app.js 載入時收合 #}
-<h1>分析</h1><p class="muted">全部由程式計算，不經 AI。口徑和週報一樣；樣本少的列看看就好（n 小於 20 灰字）。</p>
+<h1>分析</h1><p class="muted">程式計算，口徑和週報一樣；n 小於 20 的列是灰字，參考就好。</p>
 <nav class="toc"><a href="#mydash">我的儀表板</a><a href="#charts">圖表</a><a href="#cie">CIE 色域圖</a><a href="#dist">分布圖</a><a href="#period">自訂期間</a><a href="#custom">自選交叉</a><a href="#oled">OLED 滲透率</a><a href="#series">品牌各系列</a><a href="#wow">週對週</a><a href="#tech">技術提及率</a><a href="#qt">季度趨勢</a><a href="#price">價格帶</a><a href="#bm">品牌×面板廠</a>
 <a href="#cross">交叉分析</a><a href="#profile">綜合比較</a><a href="#median">尺寸×技術</a><a href="#rumor">傳聞追蹤</a><a href="#fill">規格最缺</a></nav>
 
-{# Wave 7B（I38／I39）：我的儀表板，只存在這台裝置（localStorage di-dash）；app.js 把下面的圖複製一份排在這裡 #}
+{# Wave 7B（I38／I39）：我的儀表板（localStorage di-dash，DI-113 起也存 NAS）；app.js 把下面的圖複製一份排在這裡 #}
 <section id="mydash" class="mydash" aria-labelledby="mydash-h"><h2 id="mydash-h">我的儀表板</h2>
-<p class="muted" id="mydash-empty">在下面任一張圖按「＋ 加到我的儀表板」，圖就會排在這裡，只存在這台裝置。手機用 ↑ ↓ 調順序；桌機可以直接拖曳。</p>
+<p class="muted" id="mydash-empty">在下面任一張圖按「＋ 加到我的儀表板」，圖就會排在這裡（存在 NAS，換裝置也一樣；可在狀態頁「我的設定」改成只用在這台）。手機用 ↑ ↓ 調順序；桌機可以直接拖曳。</p>
 <p class="dashguess" id="mydash-guess" hidden></p>
 <ol class="dashlist" id="mydash-list" aria-label="我的儀表板的圖"></ol></section>
 
@@ -129,12 +129,12 @@
 <p class="muted">{{ bs.n }} 款{% if bs.unknown %}，其中 {{ bs.unknown }} 款看不出系列沒列{% endif %}。系列＝型號第一個字（品牌欄位多寫的字接在前面），空格不算；括號是有這項資料的款數。</p>{% endif %}
 
 <details class="ansec" open><summary><h2 id="wow">週對週（最近 7 天 vs 前 7 天）</h2></summary>
-{% if an.wow %}<table class="data"><tr><th>指標</th><th>本週</th><th>上週</th><th>變化</th></tr>{% for w in an.wow %}
+{% if an.wow %}<table class="data"><tr><th>指標</th><th>最近 7 天</th><th>前 7 天</th><th>變化</th></tr>{% for w in an.wow %}
 <tr><td>{{ w.metric }}</td><td>{{ w.now }}</td><td>{{ w.prev }}</td><td>{{ w.arrow }} {{ w.delta }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">資料不足。</p>{% endif %}
 </details>
 
 <details class="ansec" open><summary><h2 id="tech">技術提及率（最近 7 天 vs 前 30 天）</h2></summary>
-{% if an.tech %}<table class="data"><tr><th>技術</th><th>說明</th><th>本週款數</th><th>本週占比</th><th>前 30 天</th></tr>{% for t in an.tech %}
+{% if an.tech %}<table class="data"><tr><th>技術</th><th>說明</th><th>最近 7 天款數</th><th>最近 7 天占比</th><th>前 30 天</th></tr>{% for t in an.tech %}
 <tr><td>{{ t.feature }}</td><td class="muted">{{ t.desc }}</td><td>{{ t.count }}</td><td>{{ t.share }}</td><td>{{ t.base_share }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">資料不足。</p>{% endif %}
 </details>
 

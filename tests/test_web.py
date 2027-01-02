@@ -61,7 +61,10 @@ opener = urllib.request.build_opener(NoRedirect)
 
 
 def req(url, data=None, headers=None, method=None):
-    r = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    headers = dict(headers or {})
+    if data is not None and "Origin" not in headers and "Sec-Fetch-Site" not in headers:
+        headers["Sec-Fetch-Site"] = "same-origin"  # 像瀏覽器一樣（DI-073：經過代理又兩個都沒有的會被擋）
+    r = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         resp = opener.open(r, timeout=20)
         return resp.status, dict(resp.headers), resp.read().decode("utf-8", "replace")
@@ -93,17 +96,25 @@ def test_login_required_and_lockout(site):
     for _ in range(5):
         _, h, _ = req(base + "/login", data=b"password=nope")
         assert "Set-Cookie" not in h
-    _, h, _ = req(base + "/login", data=b"password=correct%20horse")
-    assert "太多次" in urllib.request.unquote(h["Location"])  # 連錯 5 次後，對的密碼也要等
+    code, h, body = req(base + "/login", data=b"password=correct%20horse")
+    assert code == 401 and "太多次" in body and "Set-Cookie" not in h  # 連錯 5 次後，對的密碼也要等
     app.auth.unlock_all()
     cookie = login(base, "correct%20horse")
     assert cookie.startswith("di_s=")
     code, h, body = req(base + "/", headers={"Cookie": cookie})
     assert code == 200 and "顯示器情報" in body
     assert "script-src 'self'" in h["Content-Security-Policy"] and h["X-Robots-Tag"].startswith("noindex")
-    # 登出後 cookie 失效
-    req(base + "/logout", headers={"Cookie": cookie})
+    # GET /logout 不會登出（DI-098：同主機別的服務放一張圖片就能讓你登出），只給一個登出按鈕
+    code, _, body = req(base + "/logout", headers={"Cookie": cookie})
+    assert code == 200 and 'action="/logout"' in body
+    assert req(base + "/", headers={"Cookie": cookie})[0] == 200
+    # POST /logout 才登出，cookie 失效
+    code, h, _ = req(base + "/logout", data=b"", headers={"Cookie": cookie})
+    assert code == 303 and h["Location"] == "/login?e=out"
     assert req(base + "/", headers={"Cookie": cookie})[0] == 303
+    # 登入頁只顯示固定訊息（DI-101）
+    assert "已登出" in req(base + "/login?e=out")[2]
+    assert "假的系統公告" not in req(base + "/login?e=" + urllib.request.quote("假的系統公告"))[2]
 
 
 def test_pages_escape_and_static(site):
@@ -301,8 +312,8 @@ def test_lockout_is_per_client_so_attacker_cannot_lock_owner(site):
     bad = {"X-Forwarded-For": "203.0.113.9", "Tailscale-Funnel-Request": "?1"}
     for _ in range(5):
         req(base + "/login", data=b"password=nope", headers=bad)
-    _, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=bad)
-    assert "太多次" in urllib.request.unquote(h["Location"])
+    _, h, body = req(base + "/login", data=b"password=correct%20horse", headers=bad)
+    assert "太多次" in body
     # 家裡（tailnet）的 Freddy 照樣登得進去
     code, h, _ = req(base + "/login", data=b"password=correct%20horse", headers={"X-Forwarded-For": "100.64.0.2"})
     assert code == 303 and h["Location"] == "/" and "di_s=" in h.get("Set-Cookie", "")
@@ -311,8 +322,8 @@ def test_lockout_is_per_client_so_attacker_cannot_lock_owner(site):
 def test_external_login_needs_long_password_and_short_session(site):
     app, base, _ = site
     ext = {"X-Forwarded-For": "198.51.100.7", "Tailscale-Funnel-Request": "?1"}
-    _, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=ext)  # 13 字
-    assert "16" in urllib.request.unquote(h["Location"]) and "Set-Cookie" not in h
+    _, h, body = req(base + "/login", data=b"password=correct%20horse", headers=ext)  # 13 字
+    assert "16" in body and "Set-Cookie" not in h
     app.auth.pw_len = 20  # 假裝密碼夠長
     code, h, _ = req(base + "/login", data=b"password=correct%20horse", headers=ext)
     assert code == 303 and "Max-Age=604800" in h["Set-Cookie"]
@@ -336,9 +347,11 @@ def test_external_global_pause_after_many_fails(site):
     app.auth.pw_len = 20
     for i in range(30):
         req(base + "/login", data=b"password=nope", headers={"X-Forwarded-For": f"192.0.2.{i}", "Tailscale-Funnel-Request": "?1"})
-    _, h, _ = req(base + "/login", data=b"password=correct%20horse",
-                  headers={"X-Forwarded-For": "192.0.2.200", "Tailscale-Funnel-Request": "?1"})
-    assert "外網登入暫停" in urllib.request.unquote(h["Location"])
+    _, h, body = req(base + "/login", data=b"password=nope",
+                     headers={"X-Forwarded-For": "192.0.2.200", "Tailscale-Funnel-Request": "?1"})
+    _, h, body = req(base + "/login", data=b"password=correct%20horse",
+                     headers={"X-Forwarded-For": "192.0.2.201", "Tailscale-Funnel-Request": "?1"})
+    assert "外網登入限速" in body and "Set-Cookie" not in h  # DI-063：暫停時改成限速，剛剛那次用掉了這 10 秒的名額
     code, h, _ = req(base + "/login", data=b"password=correct%20horse", headers={"X-Forwarded-For": "100.64.0.2"})
     assert code == 303 and h["Location"] == "/"
 
@@ -555,7 +568,7 @@ def test_redesign_nav_desktop_and_mobile_layouts(site):
     for h in hrefs:
         assert req(base + h, headers={"Cookie": c})[0] == 200, h
     _, _, howto = req(base + "/howto", headers={"Cookie": c})
-    assert "每天早上 2 分鐘" in howto and "每週 15 分鐘" in howto
+    assert "<b>每天：</b>" in howto and "<b>每週：</b>" in howto  # DI-118：拿掉「2 分鐘」「15 分鐘」這類口號
     _, _, js = req(base + "/static/app.js")
     assert "'/howto'" in js and "details.more[open]" in js
 
@@ -588,11 +601,11 @@ def test_signals_rules():
     assert signals.freshness(now - timedelta(days=20), now)[0] == "較舊"
     items = [{"id": 1, "age": 2, "cat": "fab", "tags": ["SupplyChain"], "conf": "A", "supplier": "BOE", "x": "boe oled"},
              {"id": 2, "age": 40, "cat": "panel", "tags": ["Competitor-Product"], "conf": "D", "supplier": "", "x": "asus"}]
-    assert signals.query(items, {})["total"] == 1  # 預設近 30 天
+    assert signals.query(items, {})["total"] == 1  # 預設近 7 天（DI-112 起，以前 30 天）
     assert signals.query(items, {"days": "0"})["total"] == 2
     assert signals.query(items, {"days": "0", "conf": "AB"})["total"] == 1
     assert signals.query(items, {"days": "0", "sup": "boe", "q": "OLED"})["total"] == 1
-    assert signals.query(items, {"days": "99", "cat": "nope"})["args"] == {"cat": "", "conf": "", "tag": "", "days": 30, "sup": "", "q": ""}
+    assert signals.query(items, {"days": "99", "cat": "nope"})["args"] == {"cat": "", "conf": "", "tag": "", "days": 7, "sup": "", "q": ""}
     assert signals.recent_count(items, 7) == 1
 
 
@@ -771,10 +784,14 @@ def test_batch_1226b_innovation_js_top3_glossary_svg(site):
     c = login(base, "correct%20horse")
     _, _, js = req(base + "/static/app.js")
     block = js.split("// 發想室：")[1]
-    assert "function post(" in block and "r.json()}).then" not in block  # 自己定義 post，回應只讀一次
+    # 12-29 瘦身：改用檔案開頭共用的 DI.post（在所有區塊之前定義，所以看得到），回應只讀一次
+    assert js.index("var DI=(function(){") < js.index("// 發想室：")
+    assert "var post=DI.post" in block and "r.json()}).then" not in block
     node = shutil.which("node")
     if node:  # 用假的 DOM 實際跑一次發想室區塊：存卡片、封存、匯入都要打到 API，而且不出錯
-        prog = "var BLOCK=" + json.dumps("(function(){" + block.split("(function(){", 1)[1]) + ";" + INNO_HARNESS
+        di0 = js.index("var DI=(function(){")
+        shared = js[di0:js.index("})();", di0) + 5]  # 共用 DI（$、$$、post）
+        prog = "var BLOCK=" + json.dumps(shared + "\n(function(){" + block.split("(function(){", 1)[1]) + ";" + INNO_HARNESS
         out = subprocess.run([node, "-e", prog], capture_output=True, text=True, timeout=30)
         assert out.returncode == 0, out.stderr
         r = json.loads(out.stdout)
@@ -818,6 +835,7 @@ def test_batch_1226b_innovation_js_top3_glossary_svg(site):
     rows = [{"k": f"B|M{i}", "b": "B", "m": f"M{i}", "t": "OLED" if i % 2 else "IPS", "sdr": 300 + i * 50, "p3": 60 + i * 5,
              "mk": "BOE" if i % 2 else "AUO"} for i in range(6)]
     page = app.render("analysis.html", an=app.snap.analysis, sc=web.chart_scatter(rows), mkc=web.chart_makers(rows),
+                      cu=web.analysis_custom(app.snap, {}),  # DI-071：正式路由一定會傳 cu
                       ch_w=web.CH_W, ch_h=web.CH_H, ch_pad=web.CH_PAD).decode("utf-8")
     fors = re.findall(r'class="small svgdl" data-for="([\w-]+)"', page)
     assert fors == ["ch-scatter", "ch-makers"] and all(f'<svg class="chart" id="{f}"' in page for f in fors)
@@ -888,6 +906,13 @@ def test_issues_feed_is_valid_atom_and_escaped():
     assert entries[0].find("a:title", ns).text == "週報 2026-12-25"
     assert entries[0].find("a:link", ns).get("href") == "/issue/2026-12-25"
     assert "新機 2" in entries[0].find("a:summary", ns).text
+    # DI-104（12-29）：Atom 規定每則都要有 updated；DI-082 改 id 時曾被註解吃掉
+    assert all(e.find("a:updated", ns) is not None for e in entries)
+    assert entries[0].find("a:updated", ns).text == "2026-12-25T22:00:00+08:00"
+    one = web.issues_feed(_snap([], [{"date": "2026-12-13", "mail_date": "2026-12-14", "counts": {}}]))
+    e1 = ET.fromstring(one.encode("utf-8")).find("a:entry", ns)
+    assert e1.find("a:id", ns).text.endswith("issue-2026-12-14")  # 訂閱 id 不跟著改日期變
+    assert e1.find("a:updated", ns).text == "2026-12-13T22:00:00+08:00"
     assert web._xml('<a href="x">&\x01') == "&lt;a href=&quot;x&quot;&gt;&amp;"
     assert ET.fromstring(web.issues_feed(_snap([], [])).encode("utf-8")).findall("a:entry", ns) == []
 
@@ -1132,5 +1157,7 @@ def test_issues_and_analysis_pages_show_notes_and_tables(site):
     assert 'class="chartnote"' in body and 'style="' not in body
     rows = [{"k": f"k{i}", "b": "B", "m": f"M{i}", "t": "OLED", "sdr": 300 + i * 50, "p3": 60 + i * 4, "mk": "BOE"} for i in range(6)]
     page = app.render("analysis.html", an=app.snap.analysis, sc=web.chart_scatter(rows), mkc=web.chart_makers(rows),
+                      cu=web.analysis_custom(app.snap, {}),  # DI-071：正式路由一定會傳 cu
                       ch_w=web.CH_W, ch_h=web.CH_H, ch_pad=web.CH_PAD).decode()
-    assert page.count('class="charttable"') == 2 and page.count('class="chartnote"') == 2 and "BOE 最多（6 款" in page
+    # DI-071：散點、面板廠兩張圖各有一個表格；自選期間與 OLED 滲透率的表格另外算，不寫死總數
+    assert page.count('class="charttable"') >= 2 and page.count('class="chartnote"') == 2 and "BOE 最多（6 款" in page

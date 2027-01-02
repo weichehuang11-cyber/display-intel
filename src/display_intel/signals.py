@@ -144,16 +144,20 @@ def build(db, by_key: dict, now: datetime) -> list[dict]:
     return out
 
 
+DEFAULT_DAYS = 7
+REVIEW_PAGE = 10  # DI-112：傳聞對答案每頁 10 則（以前一次列 50 則、其餘看不到）
+
+
 def query(items: list[dict], q: dict) -> dict:
     """依網址參數篩選：cat、conf、tag、days（7/30/90/0）、sup、q。回傳 {items, total, counts, args}。"""
     cat = q.get("cat", "") if q.get("cat", "") in CATS else ""
     conf = "".join(c for c in q.get("conf", "").upper() if c in CONF_LABEL)
     tag = q.get("tag", "") if q.get("tag", "") in TAGS else ""
-    try:
-        days = int(q.get("days", "30"))
+    try:  # DI-112（12-29）：預設 7 天，和首頁「看全部市場訊號」同一個期間；下拉仍可選 30／90／不限
+        days = int(q.get("days", str(DEFAULT_DAYS)))
     except ValueError:
-        days = 30
-    days = days if days in DAYS else 30
+        days = DEFAULT_DAYS
+    days = days if days in DAYS else DEFAULT_DAYS
     sup = q.get("sup", "").strip()[:60]
     words = [w for w in re.split(r"\s+", q.get("q", "").strip().lower()[:100]) if w]
     pool = [s for s in items if not days or s["age"] <= days]

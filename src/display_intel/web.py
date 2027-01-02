@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -43,10 +43,16 @@ from . import analytics, archive, corrections, innovation, report, signals, stra
 from .config import ROOT
 from .db import DB
 from .schema import Confidence, PanelRecord
+# 分析頁圖表（SVG）12-29 瘦身時搬到 web_charts.py；web.chart_scatter 這類舊寫法照舊可用
+from .web_charts import (  # noqa: F401
+    CH_H, CH_PAD, CH_W, CHM_H, CHM_PAD, CHM_W, CIEM_H, CIEM_PAD, CIEM_W, DASH_CHARTS, DRILL_MAX, ISSUE_CHART_MAX, _is_oled,
+    analysis_charts, chart_bars, chart_cie, chart_issue_counts, chart_makers, chart_scatter, dist_items, maker_links,
+    scatter_note,
+)
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.17.0"
+WEB_VERSION = "1.20.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -54,17 +60,29 @@ NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label"
             {"href": "/search", "label": "查找"}]
 NAV_MORE = [{"href": "/analysis", "label": "分析"}, {"href": "/unseen", "label": "沒看過的"}, {"href": "/issues", "label": "歷期週報"}, {"href": "/rank", "label": "排行榜"},
             {"href": "/compare", "label": "並排比較"}, {"href": "/corrections", "label": "更正"}, {"href": "/submit", "label": "面板填報"},
-            {"href": "/howto", "label": "怎麼用"}, {"href": "/status", "label": "狀態與更新"}]
+            {"href": "/howto", "label": "怎麼用"}, {"href": "/status", "label": "狀態與更新"},
+            {"href": "/settings", "label": "設定"}]  # DI-116：可以自己調的東西都在這一頁
 NAV_TABS = [{"href": "/", "short": "重點", "icon": "★"}, {"href": "/signals", "short": "訊號", "icon": "◆"},
             {"href": "/search", "short": "查找", "icon": "⌕"}, {"href": "/unseen", "short": "沒看過", "icon": "●"}]
 # 手機「更多」＝桌機「更多」加上沒有放進分頁列的主要頁面
 NAV_TAB_MORE = [n for n in NAV_MAIN if n["href"] not in {t["href"] for t in NAV_TABS}] + NAV_MORE
+# 12-29 瘦身：選單可以自己排（footer「自訂選單」，只記在這台裝置）。上面是預設；這裡是全部頁面＋手機分頁列用的短名
+_TAB_INFO = {t["href"]: t for t in NAV_TABS}
+_SHORT = {"/strategy": "策略", "/innovation": "發想", "/analysis": "分析", "/issues": "歷期", "/rank": "排行",
+          "/compare": "比較", "/corrections": "更正", "/submit": "填報", "/howto": "怎麼用", "/status": "狀態", "/settings": "設定"}
+NAV_ALL = [{"href": n["href"], "label": n["label"], "short": _TAB_INFO.get(n["href"], {}).get("short") or _SHORT.get(n["href"], n["label"]),
+            "icon": _TAB_INFO.get(n["href"], {}).get("icon", "")} for n in NAV_MAIN + NAV_MORE]
+NAV_DEFAULT = {"main": [n["href"] for n in NAV_MAIN], "tabs": [t["href"] for t in NAV_TABS]}
 TZ = ZoneInfo("Asia/Taipei")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "web_static"
 SESSION_DAYS = 30
 LOCK_FAILS, LOCK_MINUTES = 5, 10
+DEVICE_DAYS = 365  # DI-063：登入成功過的瀏覽器記號（di_d），外網全體暫停時這台還能登入
 EXT_MIN_PW, EXT_SESSION_DAYS, EXT_LOCK_FAILS = 16, 7, 30  # 外網（Tailscale Funnel）：密碼至少 16 字、登入 7 天、全外網 10 分鐘連錯 30 次暫停
+EXT_SLOW_SECONDS = 10  # DI-063（12-29）：外網暫停時，沒登入過的瀏覽器不是全擋，而是全部外網合計每 10 秒只收一次密碼
+# DI-101（12-29）：登入頁只顯示這幾句固定訊息；網址 ?e= 帶別的字一律不顯示
+LOGIN_MESSAGES = {"out": "已登出", "all-out": "已全部登出，所有裝置都要重新登入"}
 CODE_PATHS = ("src/", "requirements.txt", "nas/web/")
 EDIT_FIELDS = [(h, f) for h, f in corrections.SHEET_COLUMNS
                if f not in ("brand", "model", "match_size", "match_res", "exclude", "note")]
@@ -128,15 +146,66 @@ class Settings:
         )
 
 
-def _read_json(path: Path, default):
+class StateFileBroken(ValueError):
+    """狀態檔讀不到或格式錯誤時，拒絕整份寫回（DI-067），免得一次寫入把舊資料蓋光。"""
+
+
+_BROKEN: dict[str, str] = {}  # 讀壞的狀態檔路徑 → 原因；修好（或刪掉）前不寫回
+# 寫入前先留一份 .bak 的狀態檔（DI-067：筆記、更正、關注這類手動累積、壞了不能重算的）
+BACKUP_FILES = {"notes.json", "pending.json", "watch.json", "watch_prefs.json", "correction_meta.json", "rumor_review.json",
+                "prefs.json"}
+
+
+def _mark_broken(path: Path, why: str):
+    if str(path) not in _BROKEN:
+        stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
+        try:  # 原檔留著不動，另存一份 .broken 方便比對
+            shutil.copyfile(path, path.with_name(f"{path.name}.broken-{stamp}"))
+        except OSError:
+            pass
+        log.error("狀態檔 %s %s：先不寫入，免得蓋掉舊資料（已另存 .broken）", path.name, why)
+    _BROKEN[str(path)] = why
+
+
+def broken_state_files() -> dict[str, str]:
+    return {Path(k).name: v for k, v in _BROKEN.items()}
+
+
+def _read_json(path: Path, default, strict: bool = True):
+    """讀狀態檔。檔案不存在＝預設值；讀不到或格式錯誤：strict 時記成「壞了」並拒絕之後的寫回（DI-067），
+    非 strict（已看紀錄、登入、同步結果這類可以重來的）照舊當成空的。"""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        _BROKEN.pop(str(path), None)
         return default
+    except OSError as exc:
+        if strict:
+            _mark_broken(path, f"讀不到（{type(exc).__name__}）")
+        return default
+    try:
+        v = json.loads(text)
+    except ValueError:
+        if strict:
+            _mark_broken(path, "格式錯誤")
+        return default
+    _BROKEN.pop(str(path), None)
+    return v
 
 
 def _write_json(path: Path, obj, mode: int = 0o600):
+    if str(path) in _BROKEN:
+        _read_json(path, None)  # 再讀一次：已經修好或移走就放行
+        if str(path) in _BROKEN:
+            raise StateFileBroken(f"{path.name} 讀不到或格式錯誤（{_BROKEN[str(path)]}），為了不蓋掉舊資料這次沒有存。"
+                                  f"請修好或移走這個檔案（原檔已另存 {path.name}.broken-日期）")
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.name in BACKUP_FILES and path.exists():
+        try:
+            shutil.copyfile(path, path.with_name(path.name + ".bak"))
+            os.chmod(path.with_name(path.name + ".bak"), mode)
+        except OSError:
+            pass
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     os.chmod(tmp, mode)
@@ -162,7 +231,7 @@ class State:
 
     def seen(self) -> dict:
         with self.lock:
-            s = _read_json(self.seen_path, None)
+            s = _read_json(self.seen_path, None, strict=False)
             if not s:
                 # 第一次開：一週前以前的東西都當作看過，只列最近的
                 s = {"baseline": (now_utc() - timedelta(days=7)).isoformat(), "items": {}}
@@ -220,6 +289,8 @@ class State:
                 return False, "這個動作已經不能復原了（超過 30 分鐘或網站重開過）"
             if u["kind"] == "seen":
                 self.restore_seen(u["data"])
+            elif u["kind"] == "prefs":
+                self.restore_prefs(u["data"])
             elif u["kind"] == "seenw":
                 self.restore_seen(u["data"]["seen"])
                 self.restore_watch(u["data"]["watch"])
@@ -378,6 +449,41 @@ class State:
             _write_json(self.rumor_review_path, r)
             return prev
 
+    # DI-113 我的設定（以前只存在瀏覽器）-------------------------------------------
+    # web-state/prefs.json：{鍵: {"v": 瀏覽器存的字串（JSON）或 None, "at": 改的時間}}。只收 PREF_KEYS 列的鍵、每項有大小上限。
+    @property
+    def prefs_path(self) -> Path:
+        return self.root / "prefs.json"
+
+    def prefs(self) -> dict:
+        with self.lock:
+            raw = _read_json(self.prefs_path, {})
+        return clean_prefs(raw)
+
+    def set_prefs(self, changes: dict) -> tuple[dict, dict]:
+        """changes：{鍵: 字串或 None（刪掉）}。回傳（改完的全部, 改之前那幾項，復原用）。"""
+        at = now_utc().isoformat()
+        with self.lock:
+            cur = self.prefs()
+            prev = {k: cur.get(k) for k in changes}
+            for k, v in changes.items():
+                if k not in PREF_KEYS:
+                    raise ValueError("不認得的設定：" + str(k)[:40])
+                if v is not None and (not isinstance(v, str) or len(v) > PREF_MAX_LEN):
+                    raise ValueError(f"「{PREF_KEYS[k]}」太大了（上限 {PREF_MAX_LEN // 1000} KB），沒有存")
+                cur[k] = {"v": v, "at": at}
+            _write_json(self.prefs_path, cur)
+            return cur, prev
+
+    def restore_prefs(self, prev: dict):
+        """復原：寫回原本的值，但時間用現在（各裝置才知道要換回來）；原本沒有的寫成 None（各裝置刪掉自己那份）。"""
+        at = now_utc().isoformat()
+        with self.lock:
+            cur = self.prefs()
+            for k, old in prev.items():
+                cur[k] = {"v": (old or {}).get("v"), "at": at}
+            _write_json(self.prefs_path, cur)
+
     # Wave 7A 筆記、收藏與報告狀態 -------------------------------------------
     @property
     def notes_path(self) -> Path:
@@ -401,20 +507,41 @@ class State:
         with self.lock:
             n = self.notes()
             k = note_key(t["type"], t["val"])
+            if k not in n and len(n) >= NOTES_MAX:  # DI-076：到上限不再默默刪最舊的，改成擋下來說清楚
+                raise ValueError(f"筆記和收藏已經有 {NOTES_MAX} 筆（上限），沒有新增；請先到筆記頁刪掉不用的")
             base = n.get(k) or (t | {"note": "", "tags": [], "cmts": [], "bm": False, "report": False})
             e = clean_note_entry(note_apply(base | {"label": t["label"]}, op, data, now_utc().isoformat()))
             if e is None:
                 n.pop(k, None)
             else:
                 n[k] = e
-            if len(n) > NOTES_MAX:
-                n = dict(sorted(n.items(), key=lambda kv: kv[1].get("at", ""))[-NOTES_MAX:])
             _write_json(self.notes_path, n)
             return e
 
+    def migrate_model_notes(self, snap: "Snapshot") -> int:
+        """DI-066：機型紀錄被合併、key 變了以後，把「機型」筆記搬到現在那一筆（新 key 已經有筆記就不動，兩筆都留著）。"""
+        with self.lock:
+            n = self.notes()
+            moved = 0
+            for k, e in list(n.items()):
+                if e["type"] != "model" or e["val"] in snap.records:
+                    continue
+                alt = resolve_key(snap, e["val"])
+                if len(alt) != 1:
+                    continue
+                nk = note_key("model", alt[0])
+                if nk in n:
+                    continue
+                n[nk] = e | {"val": alt[0]}
+                n.pop(k, None)
+                moved += 1
+            if moved:
+                _write_json(self.notes_path, n)
+            return moved
+
     # 同步 -------------------------------------------------------------
     def sync_info(self) -> dict:
-        return _read_json(self.root / "sync.json", {})
+        return _read_json(self.root / "sync.json", {}, strict=False)
 
     def save_sync(self, info: dict):
         _write_json(self.root / "sync.json", info, mode=0o644)
@@ -434,31 +561,65 @@ class Auth:
         self.locked: dict[str, float] = {}
         self.ext_fails: list[float] = []  # 所有外網（Funnel）來源合計，太多就暫停外網登入
         self.ext_locked_until = 0.0
+        self.ext_slow_next = 0.0  # 暫停期間下一次可以收沒登入過的瀏覽器密碼的時間
         self.lock = threading.Lock()
 
     @property
     def path(self) -> Path:
         return self.state.root / "sessions.json"
 
+    @property
+    def pw_ver(self) -> str:
+        """密碼版本（DI-064）：密碼改了，舊的登入一律失效。只存雜湊的雜湊前 16 碼，推不回密碼。"""
+        return hashlib.sha256(b"di-session|" + self._pw).hexdigest()[:16]
+
     def _sessions(self) -> dict:
-        data = _read_json(self.path, {})
+        data = _read_json(self.path, {}, strict=False)
         now = now_utc().isoformat()
-        return {k: v for k, v in data.items() if v > now}
+        # 有效的登入：{token 雜湊: {"exp", "at", "ext", "pv"}}。舊格式（只有到期時間、不知道是哪個密碼登入的）視為失效
+        pv = self.pw_ver
+        return {k: v for k, v in (data.items() if isinstance(data, dict) else [])
+                if isinstance(v, dict) and str(v.get("exp", "")) > now and v.get("pv") == pv}
+
+    def device_token(self) -> str:
+        """這台瀏覽器的記號：隨機 id＋用密碼雜湊簽的 HMAC。改密碼後自動失效，不用存檔。"""
+        did = secrets.token_urlsafe(12)
+        return did + "." + hmac.new(self._pw, b"di-device|" + did.encode(), hashlib.sha256).hexdigest()[:32]
+
+    def device_ok(self, cookie_header: str | None) -> bool:
+        tok = _cookie(cookie_header, "di_d") or ""
+        did, _, sig = tok.partition(".")
+        if not did or not sig:
+            return False
+        want = hmac.new(self._pw, b"di-device|" + did.encode(), hashlib.sha256).hexdigest()[:32]
+        return hmac.compare_digest(sig, want)
+
+    def logout_all(self):
+        """DI-064：全部登出（懷疑密碼外流時用）。"""
+        with self.lock:
+            _write_json(self.path, {})
 
     def unlock_all(self):
         with self.lock:
             self.fails.clear(); self.locked.clear(); self.ext_fails = []; self.ext_locked_until = 0.0
 
-    def login(self, password: str, client: str = "", external: bool = False) -> tuple[str | None, str]:
-        """client：來源 IP（代理轉來的最後一個 X-Forwarded-For）；external：從 Tailscale Funnel（外網）進來。"""
+    def login(self, password: str, client: str = "", external: bool = False,
+              known_device: bool = False) -> tuple[str | None, str]:
+        """client：來源 IP（代理轉來的最後一個 X-Forwarded-For）；external：從 Tailscale Funnel（外網）進來；
+        known_device：瀏覽器帶著之前登入成功留下的 di_d 記號（DI-063：外網全體暫停時不擋這台，單一來源的連錯鎖定照舊）。"""
         with self.lock:
             t = time.time()
             until = self.locked.get(client, 0.0)
             if t < until:
                 return None, f"連錯太多次，請 {int((until - t) // 60) + 1} 分鐘後再試"
             if external:
-                if t < self.ext_locked_until:
-                    return None, f"外網登入暫停中（有人一直試密碼），請 {int((self.ext_locked_until - t) // 60) + 1} 分鐘後再試，或改用 Tailscale"
+                if t < self.ext_locked_until and not known_device:
+                    # DI-063：不整個擋住（不然誰都能讓 Freddy 在外面登不進去）；改成全部外網合計每 EXT_SLOW_SECONDS 秒收一次
+                    if t < self.ext_slow_next:
+                        wait = int(self.ext_slow_next - t) + 1
+                        return None, (f"外網登入限速中（有人一直試密碼）：請 {wait} 秒後再按一次登入；"
+                                      "用過的瀏覽器、家裡 Tailscale 不受影響")
+                    self.ext_slow_next = t + EXT_SLOW_SECONDS
                 if self.pw_len < EXT_MIN_PW:
                     return None, f"外網登入要 {EXT_MIN_PW} 字以上的密碼：請在 NAS 的 web-secrets/.env 改 WEB_PASSWORD，或改用 Tailscale"
             ok = hmac.compare_digest(hashlib.sha256((password or "").encode("utf-8")).digest(), self._pw)
@@ -482,15 +643,24 @@ class Auth:
             token = secrets.token_urlsafe(32)
             s = self._sessions()
             days = EXT_SESSION_DAYS if external else SESSION_DAYS
-            s[hashlib.sha256(token.encode()).hexdigest()] = (now_utc() + timedelta(days=days)).isoformat()
+            now = now_utc()
+            s[hashlib.sha256(token.encode()).hexdigest()] = {"exp": (now + timedelta(days=days)).isoformat(),
+                                                             "at": now.isoformat(), "ext": bool(external), "pv": self.pw_ver}
             _write_json(self.path, s)
             return token, ""
 
-    def check(self, cookie_header: str | None) -> bool:
+    def check(self, cookie_header: str | None, external: bool = False) -> bool:
+        """external：這個請求從外網（Funnel）來。家裡登入的 30 天 cookie 同一個主機名稱外網也送得到（cookie 不分埠），
+        所以外網只接受外網登入的，或登入不到 7 天的（DI-064）。"""
         tok = _cookie(cookie_header, "di_s")
         if not tok:
             return False
-        return hashlib.sha256(tok.encode()).hexdigest() in self._sessions()
+        e = self._sessions().get(hashlib.sha256(tok.encode()).hexdigest())
+        if not e:
+            return False
+        if external and not e.get("ext"):
+            return str(e.get("at", "")) > (now_utc() - timedelta(days=EXT_SESSION_DAYS)).isoformat()
+        return True
 
     def logout(self, cookie_header: str | None):
         tok = _cookie(cookie_header, "di_s")
@@ -501,8 +671,8 @@ class Auth:
             s.pop(hashlib.sha256(tok.encode()).hexdigest(), None)
             _write_json(self.path, s)
 
-    def cookie(self, token: str, max_age: int = SESSION_DAYS * 86400) -> str:
-        return (f"di_s={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict"
+    def cookie(self, token: str, max_age: int = SESSION_DAYS * 86400, name: str = "di_s") -> str:
+        return (f"{name}={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict"
                 + ("; Secure" if self.secure else ""))
 
 
@@ -527,8 +697,91 @@ def git_head(repo: Path) -> str:
     return out if code == 0 and re.fullmatch(r"[0-9a-f]{7,40}", out) else ""
 
 
+REBUILD_FILES = ("nas/web/Dockerfile", "nas/web/docker-compose.yml")
+REBUILD_NOTE = ("這次更新改了 {files}：要在 NAS 執行 cd /volume1/homes/display-intel/repo/nas/web && "
+                "sudo docker compose up -d --build 才會生效（自動重開只會用舊的映像和設定）")
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def image_outdated(repo: Path) -> list[str]:
+    """DI-069：容器映像是用哪一版 Dockerfile／compose 建的（Dockerfile 把兩個檔複製到 DI_BUILD_DIR），
+    和 repo 現在的不同就回傳檔名。不在容器裡（沒有 DI_BUILD_DIR）回空的。"""
+    d = os.environ.get("DI_BUILD_DIR", "")
+    if not d:
+        return []
+    out = []
+    for f in REBUILD_FILES:
+        built, now = Path(d) / Path(f).name, repo / f
+        try:
+            if built.read_bytes() != now.read_bytes():
+                out.append(Path(f).name)
+        except OSError:
+            out.append(Path(f).name)
+    return out
+
+
+def startup_notes(repo: Path, state_root: Path) -> list[str]:
+    """啟動時要讓 Freddy 在狀態頁看到的事：自動退版（DI-061）、套件沒裝成（DI-061）、映像要重 build（DI-069）。"""
+    notes = []
+    rb = _read_json(state_root / "rollback.json", {}) or {}
+    if rb.get("bad"):
+        notes.append(f"{tw(rb.get('at'))} 版本 {str(rb['bad'])[:7]} 連續啟動失敗，已自動退回上一版 {str(rb.get('to', ''))[:7]}")
+    pe = _read_text(state_root / "pydeps-error")
+    if pe:
+        notes.append(f"{tw(pe)} Python 套件沒有裝成功，先用上次裝好的套件在跑；requirements.txt 或網路修好後重開就會重裝")
+    stale = image_outdated(repo)
+    pending = _read_json(state_root / REBUILD_STATE, {}) or {}
+    if os.environ.get("DI_BUILD_DIR"):  # 映像記得自己用哪一版建的：以它為準，舊提醒不再需要
+        if pending:
+            _unlink(state_root / REBUILD_STATE)
+        pending = {}
+    files = list(dict.fromkeys(stale + list(pending.get("files") or [])))
+    if files:
+        notes.append(REBUILD_NOTE.format(files="、".join(files)))
+    return notes
+
+
+def _unlink(path: Path):
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+REBUILD_STATE = "rebuild-needed.json"  # DI-069（12-29）：要重 build 的提醒存獨立檔，重開或下一次同步都不會蓋掉
+
+
+def _remember_rebuild(state_root: Path, files: list[str], commit: str):
+    old = _read_json(state_root / REBUILD_STATE, {}) or {}
+    names = list(dict.fromkeys(list(old.get("files") or []) + [Path(f).name for f in files]))
+    _write_json(state_root / REBUILD_STATE, {"files": names, "commit": commit, "at": now_utc().isoformat()}, mode=0o644)
+
+
+def _is_code(f: str) -> bool:
+    return f.startswith(CODE_PATHS)
+
+
+def _head_confirmed(repo: Path, state_root: Path) -> bool:
+    """現在的 HEAD 是不是確定能跑：沒有啟動失敗紀錄（boot-fails 是 0 或沒有），或就是 refs/keep/good。"""
+    raw = _read_text(state_root / "boot-fails")
+    if not raw or raw == "0":
+        return True
+    c1, head = _git(repo, "rev-parse", "-q", "--verify", "HEAD", timeout=20)
+    c2, good = _git(repo, "rev-parse", "-q", "--verify", "refs/keep/good", timeout=20)
+    return c1 == 0 and c2 == 0 and head == good
+
+
 def git_sync(repo: Path, state_root: Path) -> dict:
-    """從 GitHub 拉最新 main（公開 repo，不用權杖）。回傳 changed / code_changed / files / error。"""
+    """從 GitHub 拉最新 main（公開 repo，不用權杖）。回傳 changed / code_changed / files / error。
+
+    DI-083（12-29）：有一版程式在這台啟動失敗（bad-commit）時，GitHub 上之後的 commit 如果跟壞版比只多了資料
+    （Actions 每天的蒐集），程式維持現在這版、只更新資料檔；等有改程式的新 commit 才換程式。"""
     state_root.mkdir(parents=True, exist_ok=True)
     with open(state_root / ".git.lock", "w") as lockf:
         fcntl.flock(lockf, fcntl.LOCK_EX)
@@ -538,17 +791,54 @@ def git_sync(repo: Path, state_root: Path) -> dict:
             return {"changed": False, "code_changed": False, "error": "git fetch 失敗：" + out[-300:], "commit": before}
         code, remote = _git(repo, "rev-parse", "--short=7", "FETCH_HEAD", timeout=20)
         if code != 0 or remote == before:
-            return {"changed": False, "code_changed": False, "commit": before, "error": "" if code == 0 else remote}
+            return {"changed": False, "code_changed": False, "commit": before, "error": "" if code == 0 else remote,
+                    "remote": remote if code == 0 else ""}
+        bad = _read_text(state_root / "bad-commit")
+        if bad and bad.startswith(remote):  # DI-061：這版啟動失敗、已退回上一版，等 GitHub 上有新的 commit
+            return {"changed": False, "code_changed": False, "commit": before, "remote": remote,
+                    "error": f"GitHub 上最新的 {remote} 在這台啟動失敗，已退回上一版 {before}；等修好的新版本再更新"}
+        if bad:
+            c1, since_bad = _git(repo, "diff", "--name-only", bad, "FETCH_HEAD", timeout=60)
+            if c1 == 0 and not any(_is_code(f) for f in since_bad.splitlines()):
+                return _sync_data_only(repo, state_root, before, remote, bad) | {"remote": remote}
         code, names = _git(repo, "diff", "--name-only", "HEAD", "FETCH_HEAD", timeout=60)
         files = names.splitlines() if code == 0 else []
+        if _head_confirmed(repo, state_root):  # DI-083：只有確定能跑的版本才記成「上一版」，壞版不會被當退路
+            _git(repo, "update-ref", "refs/keep/previous", "HEAD", timeout=20)  # DI-061：留住上一版，啟動失敗時 entry.sh 退回
         code, out = _git(repo, "reset", "--hard", "FETCH_HEAD")
         if code != 0:
             return {"changed": False, "code_changed": False, "error": "git reset 失敗：" + out[-300:], "commit": before}
+        _git(repo, "update-ref", "-d", "refs/keep/bad", timeout=20)
         _git(repo, "reflog", "expire", "--expire=now", "--all", timeout=60)
-        _git(repo, "gc", "--prune=now", "--quiet", timeout=600)  # 只留最新一版，資料夾不會越來越大
-        code_changed = (not files) or any(f.startswith(CODE_PATHS) for f in files)
-        return {"changed": True, "code_changed": code_changed, "files": files[:50], "commit": git_head(repo),
-                "before": before, "error": ""}
+        _git(repo, "gc", "--prune=now", "--quiet", timeout=600)  # 只留最新一版、上一版和確定能跑的那版
+        code_changed = (not files) or any(_is_code(f) for f in files)
+        res = {"changed": True, "code_changed": code_changed, "files": files[:50], "commit": git_head(repo),
+               "before": before, "error": "", "remote": remote}
+        for f in ("bad-commit", "rollback.json", "data-only.json"):  # 新版本拉下來了，之前的退版紀錄不再適用
+            _unlink(state_root / f)
+        rebuild = [f for f in files if f in REBUILD_FILES]
+        if rebuild:  # DI-069：這兩個檔改了，docker restart 不會套用
+            _remember_rebuild(state_root, rebuild, res["commit"])
+            res["note"] = REBUILD_NOTE.format(files="、".join(Path(f).name for f in rebuild))
+        return res
+
+
+def _sync_data_only(repo: Path, state_root: Path, before: str, remote: str, bad: str) -> dict:
+    """DI-083：程式留在確定能跑的這版，只把資料檔換成 GitHub 上最新的。"""
+    info = _read_json(state_root / "data-only.json", {}) or {}
+    if info.get("remote") == remote:
+        return {"changed": False, "code_changed": False, "commit": before, "error": "",
+                "note": f"程式停在 {before}（{bad[:7]} 啟動失敗），資料已是 GitHub 上最新的 {remote}"}
+    code, names = _git(repo, "diff", "--name-only", "HEAD", "FETCH_HEAD", timeout=60)
+    data_files = [f for f in names.splitlines() if f and not _is_code(f)] if code == 0 else []
+    if data_files:
+        code, out = _git(repo, "checkout", "--no-overlay", "FETCH_HEAD", "--", *data_files, timeout=120)
+        if code != 0:
+            return {"changed": False, "code_changed": False, "commit": before, "error": "只更新資料失敗：" + out[-300:]}
+    _write_json(state_root / "data-only.json", {"remote": remote, "bad": bad, "at": now_utc().isoformat()}, mode=0o644)
+    return {"changed": bool(data_files), "code_changed": False, "files": data_files[:50], "commit": before,
+            "before": before, "error": "",
+            "note": f"程式停在 {before}（{bad[:7]} 啟動失敗），只更新資料到 GitHub 上最新的 {remote}；有改程式的新版本才會換程式"}
 
 
 # ---------------------------------------------------------------- 快照（每次同步或更正後重建）
@@ -716,12 +1006,12 @@ def build_signals(records: list[PanelRecord], an: dict, now: datetime) -> list[d
             continue
         if t.get("count", 0) >= 3 and abs(cur - base) >= 10:
             sig.append(_signal(f"tech:{t['feature']}:{week}", "技術提及率",
-                               f"{t['feature']} 本週 {cur}%，前 30 天 {base}%", t.get("desc", ""), "/analysis#tech",
+                               f"{t['feature']} 最近 7 天 {cur}%，前 30 天 {base}%", t.get("desc", ""), "/analysis#tech",
                                cur - base, 10))
     for w in an.get("wow") or []:
         if w.get("arrow") in ("▲", "▼"):
             sig.append(_signal(f"wow:{w['metric']}:{week}", "週對週", f"{w['metric']} {w['arrow']} {w['delta']}",
-                               f"本週 {w['now']}、上週 {w['prev']}", "/analysis#wow", None))
+                               f"最近 7 天 {w['now']}、前 7 天 {w['prev']}", "/analysis#wow", None))
     first: dict[tuple, datetime] = {}
     for r in records:
         if r.confidence == Confidence.E or not r.maker or not r.spec.brand:
@@ -770,7 +1060,7 @@ def compute_analysis(db: DB, records: list[PanelRecord], cfg: dict, now: datetim
     vis = [r for r in records if r.confidence != Confidence.E]
     safe("qt", lambda: analytics.quarterly_trends(records, eligible_keys=report.backfill_keys(db)))
     safe("tech", lambda: analytics.tech_mentions(vis, period))
-    safe("wow", lambda: analytics.week_over_week(vis, period))
+    safe("wow", lambda: analytics.week_over_week(vis, period, min_n=report.WOW_MIN_N))  # DI-107：樣本太少不畫箭頭
     safe("bm", lambda: analytics.brand_maker_matrix(vis))
     safe("rumor", lambda: analytics.rumor_tracker(records, now))
     cm = analytics.cross_models(records)
@@ -806,8 +1096,11 @@ class Snapshot:
     commit: str
     data_at: str
     last_run: dict
+    issue_alias: dict = field(default_factory=dict)  # DI-082：舊網址（當時信件主旨的日期）→ 現在的期別日期
     overlay: dict = field(default_factory=dict)
     market: list = field(default_factory=list)
+    moves: dict = field(default_factory=dict)  # DI-066：合併重複紀錄時的舊 key → 新 key（db.key_moves）
+    checks: dict = field(default_factory=dict)  # DI-108：和週報信、Excel「資料查核」同一份 health.build 結果
 
 
 def pending_items(state: State, repo_corrections: Path) -> tuple[list[dict], set[str]]:
@@ -881,12 +1174,16 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
                                                       if isinstance(v, (list, tuple)) and len(v) == 2},
                 "src": e["source_name"] or "", "url": archive.safe_url(e["source_url"])})
         by_date = archive.reported_events(db)
+        maild = archive.mail_dates(db)  # DI-082：當時信件主旨上的日期（和網頁期別不同的才有）
+        issue_alias = {m: d for d, m in maild.items() if d in by_date and m not in by_date}
         dates = sorted(by_date, reverse=True)
         issue_by_date, issues, search = {}, [], []
         for d in dates:
             iss = archive.build_issue(db, by_date[d])
+            iss["mail_date"] = maild.get(d, "")
             issue_by_date[d] = iss
-            issues.append({"date": d, "counts": iss["counts"]})
+            issues.append({"date": d, "counts": iss["counts"], "mail_date": maild.get(d, ""),
+                           "sent_new": archive.sent_new_count(iss.get("sent", ""))})  # DI-095 補修：列表也標寄出時的數字
             for kind, cards in iss["sections"].items():
                 for c in cards:
                     search.append({"d": d, "k": archive.KIND_LABEL.get(kind, kind), "n": f"{c['brand']} {c['model']}".strip(),
@@ -904,30 +1201,47 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
         an = compute_analysis(db, recs, cfg, now)
         sig = build_signals(recs, an, now)
         market = signals.build(db, by_key, now)
+        moves = db.key_moves()
         run = db.conn.execute("SELECT stage, finished, stats FROM runs ORDER BY id DESC LIMIT 1").fetchone()
         last_run = {"stage": run["stage"], "finished": tw(run["finished"]), "iso": run["finished"] or "",
                     "stats": _run_stats(run["stats"])} if run else {}
+        checks = site_checks(db, cfg2, now, recs)
     finally:
         db.close()
     code, data_at = _git(settings.repo_dir, "log", "-1", "--format=%cI", "--", "data/intel.sqlite", timeout=20) \
         if (settings.repo_dir / ".git").exists() else (1, "")
     return Snapshot(built=now, records=by_key, rows=rows, base_updated=base, events=events, issues=issues,
-                    issue_by_date=issue_by_date, issue_search=search, analysis=an, signals=sig, market=market,
+                    issue_by_date=issue_by_date, issue_alias=issue_alias, issue_search=search, analysis=an, signals=sig, market=market,
                     commit=git_head(settings.repo_dir) if (settings.repo_dir / ".git").exists() else "",
-                    data_at=tw(data_at) if code == 0 else "", last_run=last_run,
+                    data_at=tw(data_at) if code == 0 else "", last_run=last_run, moves=moves, checks=checks,
                     overlay={"changed": stats.get("changed", 0), "pending": len(extra), "errors": stats.get("errors", []),
                              "unmatched": stats.get("unmatched", []), "in_repo": sorted(in_repo)})
 
 
+def _norm_model_part(s: str) -> str:
+    """key 的機型段去掉吋記號（DI-081：舊 key 可能是 macbookair15" 或 macbookair15inch）。"""
+    from .verify import strip_inch
+    s = strip_inch(s)
+    return re.sub(r"(\d)(?:inch(?:es)?)", r"\1", s)
+
+
 def resolve_key(snap: "Snapshot", key: str) -> list[str]:
     """找不到的機型 key（品牌|機型|尺寸|技術|解析度）→ 目前同品牌、同機型、還在報告裡的紀錄。尺寸、技術、解析度對得上的優先。"""
+    k, hops = key or "", 0
+    moves = getattr(snap, "moves", None) or {}
+    while k in moves and hops < 20:  # DI-066：合併時記下的搬家紀錄最準，先照它找
+        k, hops = moves[k], hops + 1
+    if hops and k in snap.records and snap.records[k].confidence != Confidence.E:
+        return [k]
     parts = (key or "").split("|")
     if len(parts) < 2 or not parts[0] or not parts[1]:
         return []
     from .verify import model_core
+    parts[1] = _norm_model_part(parts[1])
     # 同品牌、同機型；機型也比對 model_core（DI-027 合併後，「Zenbook Duo 2026」的舊連結要找得到「Zenbook Duo (2026)」）
     cands = [k for k, r in snap.records.items() if r.confidence != Confidence.E and k.split("|")[0] == parts[0]
-             and (k.split("|")[1] == parts[1] or (getattr(r, "spec", None) is not None and model_core(r.spec) == parts[1]))]
+             and (_norm_model_part(k.split("|")[1]) == parts[1]
+                  or (getattr(r, "spec", None) is not None and model_core(r.spec) == parts[1]))]
     for i in (2, 3, 4):  # 逐項收窄，收到沒有就停在上一層
         if len(parts) > i and parts[i] not in ("", "?"):
             narrower = [k for k in cands if len(k.split("|")) > i and k.split("|")[i] == parts[i]]
@@ -1389,26 +1703,7 @@ def compare_series(recs: list[PanelRecord]) -> dict | None:
 
 
 # 怎麼用頁的名詞解釋（166）與縮寫對照（167）。只寫一般公認的定義；各家量法不同的地方直接講。
-GLOSSARY = [
-    ("OLED", "每個像素自己發光，不需要背光；黑色可以整個關掉，所以對比很高。長時間顯示同一個畫面可能留下殘影（烙印）。"),
-    ("Tandem OLED（雙層 OLED）", "兩層發光層疊在一起。同樣亮度下每層用的電流比較小，比較耐用、也能做得更亮；代價是成本比較高。"),
-    ("Mini LED", "還是 LCD，只是背光改成很多顆小 LED、分區控制明暗（區域調光），亮度高、對比比一般 LCD 好；亮的東西旁邊可能看到光暈。"),
-    ("LCD 與 IPS", "LCD 靠背光加液晶控制亮暗；IPS 是其中一種液晶排列方式，斜著看顏色變化比較小。"),
-    ("LTPO", "一種面板背板（驅動像素的電晶體）技術，刷新率可以降得很低，畫面不動時比較省電。"),
-    ("IGZO（氧化物背板）", "用銦鎵鋅氧化物做的電晶體背板，漏電小，適合高解析度與低刷新率省電。"),
-    ("刷新率（Hz）", "畫面每秒更新幾次。120Hz 以上捲動、遊戲看起來比較順。"),
-    ("VRR（可變刷新率）", "螢幕跟著電腦送出的畫面張數調整刷新率，減少畫面撕裂和卡頓。"),
-    ("亮度（nits）", "nits 等於 cd/m²。SDR 亮度是平常畫面的亮度；HDR 峰值通常是小面積、短時間能到的最高亮度，兩個數字不能直接比。"),
-    ("色域（sRGB、DCI-P3、Adobe RGB）", "螢幕能顯示的顏色範圍，數字是相對那個標準的百分比。有的寫覆蓋率、有的寫面積比，數字不一定能直接比。"),
-    ("色準 ΔE", "顯示出來的顏色和標準顏色差多少，越小越準。各家量的色塊和軟體不同，不同來源的 ΔE 只能參考。"),
-    ("對比", "最亮和最暗的比值。OLED 黑色幾乎不亮，常寫 1,000,000:1，多半是行銷數字。"),
-    ("PWM 調光", "用很快的開關來調暗螢幕。頻率越低，對閃爍敏感的人越容易不舒服；頻率越高越好。"),
-    ("PPI（像素密度）", "每英吋有幾個像素，越高越細。解析度一樣時，螢幕越小 PPI 越高。"),
-    ("面板料號", "面板廠給每一種面板的型號，查得到原廠規格；同一款筆電可能用不同廠的面板。"),
-    ("EDID", "螢幕回報給電腦的識別資料，裡面有廠商代碼（例如 BOE、SDC）和產品代碼，可以用來判斷面板廠。"),
-    ("可信度 A～E", "本站的標示：A 官方、B 實測（評測、拆機）、C 媒體報導、D 傳聞、E 待確認（不列進週報）。"),
-    ("傳聞證實", "本站的分類：之前只有傳聞的機型，後來有官方或可信來源證實。"),
-]
+GLOSSARY = analytics.TERMS  # DI-111：和信、Excel 同一份（以前這裡另寫一份）
 ABBREV = [
     ("OLED", "Organic Light-Emitting Diode", "有機發光二極體"),
     ("LCD", "Liquid Crystal Display", "液晶顯示器"),
@@ -1615,255 +1910,6 @@ def field_timeline(events: list[dict]) -> list[dict]:
     order = {f: i for i, f in enumerate(report.FIELD_LABELS)}
     out.sort(key=lambda r: (r["f"] not in ("price", "sdr_nits", "hdr_peak_nits", "refresh_hz"), order.get(r["f"], 999)))
     return out
-
-
-# ---------------------------------------------------------------- 分析頁圖表（SVG，伺服器算座標）
-
-CH_W, CH_H, CH_PAD = 640, 320, 44
-# DI-UI-01/02：手機另畫一張（寬 360、刻度減半、座標字 14px），390 寬手機上座標字實際約 14px，不是 640 縮小後的 6px
-CHM_W, CHM_H, CHM_PAD = 360, 280, 44
-
-
-def _is_oled(t: str) -> bool:
-    return "OLED" in (t or "").upper()
-
-
-def chart_scatter(rows: list[dict], w: int = CH_W, h: int = CH_H, pad: int = CH_PAD, sparse: bool = False) -> dict:
-    """SDR 亮度 × DCI-P3 散佈圖：每款一點，OLED／LCD 分色；只畫兩個值都有、而且在合理範圍內的。
-    sparse＝手機版：刻度減半（x 每 400／800、y 每 20）。"""
-    pts = [r for r in rows if r.get("sdr") and r.get("p3") and 100 <= r["sdr"] <= 2000 and 30 <= r["p3"] <= 110]
-    if len(pts) < 5:
-        return {"n": len(pts), "pts": []}
-    x0, x1 = 200, max(800, max(r["sdr"] for r in pts))
-    y0, y1 = min(40, min(r["p3"] for r in pts)), 105
-    sx = lambda v: pad + (min(max(v, x0), x1) - x0) / (x1 - x0) * (w - pad * 1.5)
-    sy = lambda v: h - pad - (min(max(v, y0), y1) - y0) / (y1 - y0) * (h - pad * 1.5)
-    out = [{"x": f"{sx(r['sdr']):.1f}", "y": f"{sy(r['p3']):.1f}", "c": "oled" if _is_oled(r["t"]) else "lcd",
-            "title": f"{r['b']} {r['m']}：SDR {r['sdr']:g} nits、DCI-P3 {r['p3']:g}%", "k": r["k"]} for r in pts]
-    k = 2 if sparse else 1
-    xt = [{"v": v, "x": f"{sx(v):.1f}"} for v in range(x0, int(x1) + 1, (200 if x1 <= 1200 else 400) * k)]
-    yt = [{"v": v, "y": f"{sy(v):.1f}"} for v in range(int(y0 // 10 * 10 + 10), 101, 10 * k)]
-    return {"n": len(pts), "pts": out, "xt": xt, "yt": yt, "oled": sum(p["c"] == "oled" for p in out),
-            "lcd": sum(p["c"] == "lcd" for p in out), "note": scatter_note(pts),
-            "table": [{"k": r["k"], "name": f"{r['b']} {r['m']}".strip(), "tech": "OLED" if _is_oled(r["t"]) else "LCD",
-                       "sdr": r["sdr"], "p3": r["p3"]} for r in sorted(pts, key=lambda r: (-r["sdr"], -r["p3"]))]}
-
-
-def chart_makers(rows: list[dict], top: int = 10, w: int = CH_W, mobile: bool = False) -> dict:
-    """面板廠占比：已知面板廠的機型數，前 top 家，OLED／LCD 疊在一條。
-    mobile＝手機版：條比較粗、列距大、右邊留給 14px 的「款數（占比）」；面板廠名太長就截短（完整名在 title）。"""
-    cnt: dict[str, list[int]] = {}
-    for r in rows:
-        if r.get("mk"):
-            c = cnt.setdefault(r["mk"], [0, 0])
-            c[0 if _is_oled(r["t"]) else 1] += 1
-    items = sorted(cnt.items(), key=lambda kv: -sum(kv[1]))[:top]
-    total = sum(sum(v) for v in cnt.values())
-    if not items:
-        return {"bars": [], "total": 0}
-    mx = max(sum(v) for _, v in items)
-    width = w - (210 if mobile else 170)
-    step, bh = (32, 20) if mobile else (26, 16)
-    bars = []
-    for i, (mk, (o, l)) in enumerate(items):
-        wo, wl = o / mx * width, l / mx * width
-        y = 8 + i * step
-        bars.append({"mk": mk, "y": y, "wo": f"{wo:.1f}", "wl": f"{wl:.1f}", "xl": f"{130 + wo:.1f}",
-                     "xt": f"{136 + wo + wl:.1f}", "n": o + l, "o": o, "l": l, "pct": f"{(o + l) / total:.0%}",
-                     "ml": (mk[:13] + "…") if mobile and len(mk) > 14 else mk,
-                     "ty1": y + (15 if mobile else 11), "ty2": y + (15 if mobile else 12)})
-    top3 = sum(b["n"] for b in bars[:3])
-    lead = bars[0]
-    oled_share = f"{lead['o'] / lead['n']:.0%}" if lead["n"] else "0%"
-    note = (f"{lead['mk']} 最多（{lead['n']} 款，占 {lead['pct']}，其中 OLED {oled_share}）"
-            + (f"；前 3 家合計占 {top3 / total:.0%}" if len(bars) >= 3 else "") + "。")
-    rows_t = [{"mk": b["mk"], "n": b["n"], "o": b["o"], "l": b["l"], "pct": b["pct"]} for b in bars]
-    return {"bars": bars, "total": total, "h": 16 + len(bars) * step, "bh": bh, "w": w, "note": note, "table": rows_t}
-
-
-# ── Wave 7B（12／33／I41）：CIE 色域圖、分布長條圖、點圖看機型清單 ─────────────
-# CIE 1931 2° 光譜軌跡（x, y），380～700 nm；畫成馬蹄形外框，最後一段直線是紫線。
-CIE_LOCUS = [(0.1741, 0.0050), (0.1733, 0.0048), (0.1714, 0.0051), (0.1644, 0.0109), (0.1566, 0.0177), (0.1440, 0.0297),
-             (0.1241, 0.0578), (0.1096, 0.0868), (0.0913, 0.1327), (0.0687, 0.2007), (0.0454, 0.2950), (0.0235, 0.4127),
-             (0.0082, 0.5384), (0.0039, 0.6548), (0.0139, 0.7502), (0.0389, 0.8120), (0.0743, 0.8338), (0.1142, 0.8262),
-             (0.1547, 0.8059), (0.2296, 0.7543), (0.3016, 0.6923), (0.3731, 0.6245), (0.4441, 0.5547), (0.5125, 0.4866),
-             (0.5752, 0.4242), (0.6270, 0.3725), (0.6658, 0.3340), (0.6915, 0.3083), (0.7190, 0.2809), (0.7300, 0.2700),
-             (0.7347, 0.2653)]
-# 三個常用色域的紅綠藍原色（x, y）與 D65 白點
-CIE_GAMUTS = [("srgb", "sRGB", ((0.64, 0.33), (0.30, 0.60), (0.15, 0.06))),
-              ("p3", "DCI-P3", ((0.680, 0.320), (0.265, 0.690), (0.150, 0.060))),
-              ("bt2020", "Rec.2020", ((0.708, 0.292), (0.170, 0.797), (0.131, 0.046)))]
-CIE_D65 = (0.3127, 0.3290)
-# 依文章寫的 DCI-P3 覆蓋率分三組（沒有色座標，只是估計所在範圍）；sRGB 約等於 DCI-P3 的 74%
-CIE_GROUPS = [("hi", "DCI-P3 約滿（≥95%）", 95, 999), ("mid", "介於 sRGB 與 DCI-P3（75～94%）", 75, 95),
-              ("lo", "約 sRGB 或更窄（<75%）", 0, 75)]
-DRILL_MAX = 40  # 點圖後列出的機型最多幾款，其餘到查找頁看
-CIE_W, CIE_H, CIE_PAD = 440, 460, 40
-CIEM_W, CIEM_H, CIEM_PAD = 340, 360, 34
-
-
-def _drill(rows: list[dict], val=None) -> dict:
-    """點圖後看到的機型清單：依 val（預設 SDR 亮度）由高到低，最多 DRILL_MAX 款。"""
-    key = val or (lambda r: -(r.get("sdr") or 0))
-    items = [{"k": r["k"], "name": f"{r.get('b', '')} {r.get('m', '')}".strip() or "（無機型名）",
-              "t": r.get("t") or "", "sz": r.get("sz"), "p3": r.get("p3"), "hz": r.get("hz")} for r in sorted(rows, key=key)]
-    return {"n": len(items), "list": items[:DRILL_MAX], "more": max(len(items) - DRILL_MAX, 0)}
-
-
-def chart_cie(rows: list[dict], w: int = CIE_W, h: int = CIE_H, pad: int = CIE_PAD) -> dict:
-    """CIE 1931 色度圖（12）：光譜軌跡＋sRGB／DCI-P3／Rec.2020 三角形，旁邊依 DCI-P3 覆蓋率分組計數；點組別看機型（I41）。"""
-    sx = lambda x: pad + x / 0.8 * (w - pad * 1.5)
-    sy = lambda y: h - pad - y / 0.9 * (h - pad * 1.5)
-    pts = lambda seq: " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in seq)
-    have = [r for r in rows if r.get("p3") and 30 <= r["p3"] <= 110]
-    groups = []
-    for gid, label, lo, hi in CIE_GROUPS:
-        rs = [r for r in have if lo <= r["p3"] < hi]
-        d = _drill(rs, lambda r: (-(r.get("p3") or 0), -(r.get("sdr") or 0)))
-        groups.append({"id": gid, "label": label, "n": len(rs), "pct": f"{len(rs) / len(have):.0%}" if have else "0%", "drill": d})
-    ticks_x = [{"v": f"{v / 10:.1f}", "x": f"{sx(v / 10):.1f}"} for v in range(0, 9, 2)]
-    ticks_y = [{"v": f"{v / 10:.1f}", "y": f"{sy(v / 10):.1f}"} for v in range(0, 10, 2)]
-    tri = [{"id": gid, "name": name, "pts": pts(p), "lx": f"{sx(p[1][0]):.1f}", "ly": f"{sy(p[1][1]) - 6:.1f}"} for gid, name, p in CIE_GAMUTS]
-    lead = max(groups, key=lambda g: g["n"]) if have else None
-    note = (f"{len(have)} 款有 DCI-P3 覆蓋率；最多的是「{lead['label']}」{lead['n']} 款（{lead['pct']}）。" if lead and lead["n"] else "")
-    return {"w": w, "h": h, "locus": pts(CIE_LOCUS + CIE_LOCUS[:1]), "tri": tri, "groups": groups, "n": len(have),
-            "wx": f"{sx(CIE_D65[0]):.1f}", "wy": f"{sy(CIE_D65[1]):.1f}", "xt": ticks_x, "yt": ticks_y,
-            "x0": f"{sx(0):.1f}", "x1": f"{sx(0.8):.1f}", "y0": f"{sy(0):.1f}", "y1": f"{sy(0.9):.1f}", "note": note}
-
-
-def chart_bars(items: list[dict], w: int = CH_W, mobile: bool = False) -> dict:
-    """通用橫條圖（33）：items 每項 label、n、href（到查找頁，條件和查找頁完全一樣）或 drill（頁內機型清單）。
-    mobile＝手機版：條較粗、列距大、名稱太長截短（完整名在 title）。"""
-    items = [i for i in items if i.get("n")]
-    if not items:
-        return {"bars": [], "total": 0}
-    total = sum(i["n"] for i in items)
-    mx = max(i["n"] for i in items)
-    lw = 110 if mobile else 130
-    width = w - lw - (80 if mobile else 90)
-    step, bh = (32, 20) if mobile else (26, 16)
-    bars = []
-    for n_, i in enumerate(items):
-        y = 8 + n_ * step
-        bw = i["n"] / mx * width
-        lab = i["label"]
-        bars.append({"label": lab, "ml": (lab[:9] + "…") if mobile and len(lab) > 10 else lab, "n": i["n"],
-                     "pct": f"{i['n'] / total:.0%}", "y": y, "w": f"{max(bw, 1):.1f}", "x": lw, "lx": lw - 6,
-                     "xt": f"{lw + bw + 6:.1f}", "ty": y + (15 if mobile else 12), "href": i.get("href") or "",
-                     "did": i.get("did") or "", "drill": i.get("drill")})
-    return {"bars": bars, "total": total, "h": 16 + len(bars) * step, "bh": bh, "w": w}
-
-
-SIZE_BUCKETS = [("13.9 吋以下", None, 13.9), ("14～14.9 吋", 14, 14.9), ("15～15.9 吋", 15, 15.9),
-                ("16～16.9 吋", 16, 16.9), ("17 吋以上", 17, None)]
-
-
-def _q(**kw) -> str:
-    return "/search?" + "&".join(f"{k}={quote(str(v))}" for k, v in kw.items() if v not in (None, ""))
-
-
-def dist_items(rows: list[dict], dim: str) -> list[dict]:
-    """分布圖的資料（33、I41）。tech／brand／size 的 href 用查找頁的 ft／fb／fs1+fs2 條件，結果和長條上的款數一樣；
-    refresh 查找頁只有「以上」條件，所以改成頁內機型清單（drill）。"""
-    if dim in ("tech", "brand"):
-        key, param = ("t", "ft") if dim == "tech" else ("b", "fb")
-        cnt: dict[str, int] = {}
-        for r in rows:
-            if r.get(key):
-                cnt[r[key]] = cnt.get(r[key], 0) + 1
-        top = sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:8 if dim == "tech" else 10]
-        return [{"label": v, "n": n, "href": _q(**{param: v})} for v, n in top]
-    if dim == "size":
-        out = []
-        for label, lo, hi in SIZE_BUCKETS:
-            n = sum(1 for r in rows if r.get("sz") and (lo is None or r["sz"] >= lo) and (hi is None or r["sz"] <= hi))
-            out.append({"label": label, "n": n, "href": _q(fs1=lo, fs2=hi)})
-        return out
-    if dim == "refresh":
-        by: dict[int, list[dict]] = {}
-        for r in rows:
-            if r.get("hz"):
-                by.setdefault(int(r["hz"]), []).append(r)
-        top = sorted(sorted(by.items(), key=lambda kv: -len(kv[1]))[:8])
-        return [{"label": f"{hz} Hz", "n": len(rs), "did": f"hz-{hz}", "drill": _drill(rs)} for hz, rs in top]
-    raise ValueError(dim)
-
-
-def maker_links(mkc: dict) -> dict:
-    """面板廠占比圖每條加上查找頁連結（fm＝面板廠，完全相同）。"""
-    for b in mkc.get("bars") or []:
-        b["href"] = _q(fm=b["mk"])
-    return mkc
-
-
-DASH_CHARTS = [("scatter", "亮度 × 色域"), ("makers", "面板廠占比"), ("cie", "CIE 色域圖"), ("tech", "面板技術分布"),
-               ("size", "尺寸分布"), ("refresh", "刷新率分布"), ("brand", "品牌分布"), ("oled", "OLED 滲透率")]
-
-
-def analysis_charts(rows: list[dict]) -> dict:
-    """分析頁 Wave 7B 新圖：桌機一張、手機另一張（DI-UI-01／02 同樣分開畫）。"""
-    out = {"cie": chart_cie(rows), "ciem": chart_cie(rows, CIEM_W, CIEM_H, CIEM_PAD), "dash": DASH_CHARTS}
-    for dim in ("tech", "size", "refresh", "brand"):
-        it = dist_items(rows, dim)
-        out[dim] = chart_bars(it)
-        out[dim + "m"] = chart_bars(it, CHM_W, mobile=True)
-    return out
-
-
-def _median(vals: list[float]):
-    v = sorted(vals)
-    if not v:
-        return None
-    m = len(v) // 2
-    return v[m] if len(v) % 2 else (v[m - 1] + v[m]) / 2
-
-
-def scatter_note(pts_rows: list[dict]) -> str:
-    """散佈圖的一句結論（I40）：OLED、LCD 各自的 SDR 亮度與 DCI-P3 中位數。"""
-    parts = []
-    for name, rs in (("OLED", [r for r in pts_rows if _is_oled(r["t"])]), ("LCD", [r for r in pts_rows if not _is_oled(r["t"])])):
-        if rs:
-            parts.append(f"{name} {len(rs)} 款：SDR 中位數 {_median([r['sdr'] for r in rs]):g} nits、"
-                         f"DCI-P3 中位數 {_median([r['p3'] for r in rs]):g}%")
-    return "；".join(parts) + "。" if parts else ""
-
-
-ISSUE_CHART_MAX = 26  # 每期新機數圖最多畫最近 26 期（半年）
-
-
-def chart_issue_counts(issues: list[dict], limit: int = ISSUE_CHART_MAX, w: int = CH_W, h: int = CH_H, pad: int = CH_PAD,
-                       labels: int = 4) -> dict:
-    """每期新機數圖（174）：最近 limit 期的新機款數，舊到新由左到右；附一句結論（I40）與表格（I35）。
-    labels＝日期刻度大約幾段；手機版傳 2（刻度減半）。"""
-    rows = [{"date": i["date"], "n": int((i.get("counts") or {}).get("new", 0) or 0),
-             "u": int((i.get("counts") or {}).get("updated", 0) or 0)} for i in issues[:limit]][::-1]
-    if len(rows) < 2:
-        return {"bars": [], "rows": rows, "note": ""}
-    mx = max(max(r["n"] for r in rows), 1)
-    plot_h = h - pad * 1.5
-    step = (w - pad * 1.5) / len(rows)
-    bw = max(step * 0.7, 2)
-    bars = []
-    for i, r in enumerate(rows):
-        bh = r["n"] / mx * plot_h
-        gap = max(len(rows) // labels, 1)
-        bars.append({"date": r["date"], "n": r["n"], "x": f"{pad + i * step + (step - bw) / 2:.1f}",
-                     "y": f"{h - pad - bh:.1f}", "w": f"{bw:.1f}", "h": f"{bh:.1f}",
-                     "label": i == len(rows) - 1 or (i % gap == 0 and len(rows) - 1 - i >= gap / 2),
-                     "lx": f"{pad + i * step + step / 2:.1f}"})
-    avg = sum(r["n"] for r in rows) / len(rows)
-    last = rows[-1]
-    best = max(rows, key=lambda r: r["n"])
-    if last["n"] > avg * 1.2:
-        cmp = "高於"
-    elif last["n"] < avg * 0.8:
-        cmp = "低於"
-    else:
-        cmp = "接近"
-    note = (f"最近一期（{last['date']}）新機 {last['n']} 款，{cmp}這 {len(rows)} 期平均 {avg:.1f} 款；"
-            f"最多的是 {best['date']}（{best['n']} 款）。")
-    return {"bars": bars, "rows": rows[::-1], "note": note, "max": mx, "base_y": h - pad,
-            "yt": [{"v": v, "y": f"{h - pad - v / mx * plot_h:.1f}"} for v in sorted({0, mx // 2, mx})]}
 
 
 # ---------------------------------------------------------------- 本期 3 個重點
@@ -2141,7 +2187,8 @@ def issues_feed(snap: "Snapshot") -> str:
             tops = []
         body = nums + ("。重點：" + "；".join(tops) if tops else "。")
         out += ["<entry>", f"<title>{_xml('週報 ' + d)}</title>", f'<link rel="alternate" href="/issue/{_xml(d)}"/>',
-                f"<id>tag:display-intel,2026:issue-{_xml(d)}</id>", f"<updated>{_xml(d)}T22:00:00+08:00</updated>",
+                f"<id>tag:display-intel,2026:issue-{_xml(i.get('mail_date') or d)}</id>",  # DI-082：id 不跟著改日期變
+                f"<updated>{_xml(d)}T22:00:00+08:00</updated>",  # DI-104（12-29）：上一行的註解曾把這個欄位吃掉
                 f"<summary>{_xml(body)}</summary>", "</entry>"]
     out.append("</feed>")
     return "\n".join(out) + "\n"
@@ -2150,9 +2197,25 @@ def issues_feed(snap: "Snapshot") -> str:
 HEALTH_WARN_DAYS, HEALTH_BAD_DAYS = 3, 7  # 蒐集一週跑 5 次，最長間隔 2 天
 
 
-def health_line(last_run: dict, sync: dict, now: datetime | None = None) -> dict:
+def site_checks(db: DB, cfg: dict, now: datetime, records: list[PanelRecord]) -> dict:
+    """DI-108（12-29）：網頁版也跑週報信、Excel 用的同一套系統健康與資料查核（health.build，本期＝最近 7 天）。
+    每一項加 anchor，首頁的標題連到狀態頁那一項。失敗不影響網頁。"""
+    from . import health
+    try:
+        h = health.build(db, cfg, now, records, 7)
+    except Exception as exc:
+        log.warning("資料查核失敗：%s", exc)
+        return {}
+    for i, c in enumerate((h.get("ops") or []) + (h.get("quality") or [])):
+        c["anchor"] = f"check-{i + 1}"
+    return h
+
+
+def health_line(last_run: dict, sync: dict, now: datetime | None = None, checks: dict | None = None) -> dict:
     """I85：首頁一句白話的系統健康（level ok／warn／bad、text、tips）。
-    只看已經有的資料：最近一次蒐集多久以前、來源有幾個出錯、AI 檢查、NAS 同步有沒有失敗。不另外連網。"""
+    只看已經有的資料：最近一次蒐集多久以前、來源有幾個出錯、AI 檢查、NAS 同步有沒有失敗。不另外連網。
+    DI-108：給了 checks（health.build）就併進去：等級取最嚴重的、items 列出每一項要注意的標題（連到狀態頁），
+    和信、Excel 同一個結論；來源抓不到改用 checks 的「新聞來源」那項（數字才和信一樣）。"""
     now = now or now_utc()
     tips: list[str] = []
     level = "ok"
@@ -2164,7 +2227,7 @@ def health_line(last_run: dict, sync: dict, now: datetime | None = None) -> dict
     except (TypeError, ValueError):
         fin = None
     if fin is None:
-        return {"level": "warn", "text": "還看不到蒐集紀錄，第一次蒐集完成後這裡會顯示系統狀態。", "tips": []}
+        return {"level": "warn", "text": "還看不到蒐集紀錄，第一次蒐集完成後這裡會顯示系統狀態。", "tips": [], "items": []}
     days = max(0.0, (now - fin).total_seconds() / 86400)
     ago = "不到 1 天前" if days < 1 else f"{int(days)} 天前"
     if days > HEALTH_BAD_DAYS:
@@ -2190,9 +2253,21 @@ def health_line(last_run: dict, sync: dict, now: datetime | None = None) -> dict
     if (sync or {}).get("error"):
         level = "bad" if level == "bad" else "warn"
         tips.append("NAS 最近一次同步失敗，網頁可能不是最新資料（看「狀態與更新」）")
+    items: list[dict] = []
+    if checks:
+        rank = {"ok": 0, "warn": 1, "bad": 2}
+        items = [{"name": c["name"], "level": c["level"], "label": c.get("label", ""), "detail": c.get("detail", ""),
+                  "anchor": c.get("anchor", "")}
+                 for c in (checks.get("ops") or []) + (checks.get("quality") or []) if c.get("level") != "ok"]
+        tips = [t for t in tips if "個來源" not in t]  # 來源那句以 checks 為準，數字和信一樣
+        worst = checks.get("level") or "ok"
+        if rank.get(worst, 0) > rank[level]:
+            level = worst
     head = {"ok": "系統正常", "warn": "要留意", "bad": "有問題"}[level]
+    if items:
+        head += f"（{len(items)} 項，和週報信同一份檢查）"
     text = f"{head}：最近一次蒐集是 {ago}（{tw(fin, '%m-%d %H:%M')}）"
-    return {"level": level, "text": text + ("。" if not tips else "，" + "；".join(tips) + "。"), "tips": tips}
+    return {"level": level, "text": text + ("。" if not tips else "，" + "；".join(tips) + "。"), "tips": tips, "items": items}
 
 
 PEER_PCT, PEER_MAX = 15, 8
@@ -2504,6 +2579,30 @@ def _target_link(typ: str, val: str) -> str:
 # 對答案掛勾：收藏＝「猜這筆以後會用到」，標「已寫進報告」＝對答案；notes_view 的 stats.rate 是收藏後真的寫進報告的比例，只顯示不改任何排序或權重。
 NOTE_TYPES = {"model": "機型", "pm": "料號", "tech": "技術", "art": "文章", "sig": "訊號", "page": "頁面"}
 NOTE_TEXT_MAX, NOTE_TAG_LEN, NOTE_TAGS_MAX, NOTE_CMT_LEN, NOTE_CMTS_MAX, NOTES_MAX = 2000, 20, 12, 500, 50, 3000
+NOTE_CMP_LEN = 200  # DI-113：比較表「我的備註」併進機型筆記（cmp 欄），和原本一樣最多 200 字
+
+
+# DI-113（12-29）：這些自訂以前只存在瀏覽器（換手機、清瀏覽器資料就沒了），改成也存在 NAS 的 prefs.json。
+# 瀏覽器那份當快取；每一項可以勾「只用在這台裝置」（存在瀏覽器 di-local-only，不送 NAS）。
+# 不同步的：di-recent（最近查過）、di-cmp（正在比較哪幾款）、di-scroll、di-toast 這類暫時的狀態；di-dash-log 是儀表板的操作紀錄。
+PREF_KEYS = {"di-nav": "自訂選單", "di-ui": "字級與密度", "di-saved": "查找存的條件", "di-sig-saved": "訊號存的條件",
+             "di-cols": "查找表顯示哪些欄", "di-colw": "查找表欄寬", "di-src-weights": "來源權重", "di-dash": "我的儀表板"}
+PREF_MAX_LEN, PREF_TOTAL_MAX = 20000, 120000
+
+
+def clean_prefs(raw) -> dict:
+    out, total = {}, 0
+    for k, e in (raw.items() if isinstance(raw, dict) else []):
+        if k not in PREF_KEYS or not isinstance(e, dict):
+            continue
+        v = e.get("v")
+        if v is not None and (not isinstance(v, str) or len(v) > PREF_MAX_LEN):
+            continue
+        total += len(v or "")
+        if total > PREF_TOTAL_MAX:
+            break
+        out[k] = {"v": v, "at": str(e.get("at") or "")[:40]}
+    return out
 
 
 def note_key(typ: str, val: str) -> str:
@@ -2542,7 +2641,7 @@ def note_target(typ: str, val: str, label: str = "") -> dict | None:
 
 
 def _note_empty(e: dict) -> bool:
-    return not (e.get("note") or e.get("tags") or e.get("cmts") or e.get("bm") or e.get("report"))
+    return not (e.get("note") or e.get("tags") or e.get("cmts") or e.get("bm") or e.get("report") or e.get("cmp"))
 
 
 def clean_note_entry(e) -> dict | None:
@@ -2555,7 +2654,8 @@ def clean_note_entry(e) -> dict | None:
           for c in (e.get("cmts") or []) if isinstance(c, dict) and str(c.get("text", "")).strip()][-NOTE_CMTS_MAX:]
     out = t | {"note": str(e.get("note") or "")[:NOTE_TEXT_MAX], "tags": clean_tags(e.get("tags") or []), "cmts": cm,
                "bm": bool(e.get("bm")), "report": bool(e.get("report")), "at": str(e.get("at") or "")[:40],
-               "bm_at": str(e.get("bm_at") or "")[:40], "report_at": str(e.get("report_at") or "")[:40]}
+               "bm_at": str(e.get("bm_at") or "")[:40], "report_at": str(e.get("report_at") or "")[:40],
+               "cmp": str(e.get("cmp") or "")[:NOTE_CMP_LEN]}
     return None if _note_empty(out) else out
 
 
@@ -2580,6 +2680,8 @@ def note_apply(e: dict, op: str, data: dict, at: str) -> dict:
             raise ValueError("找不到這則備註")
         cm.pop(i)
         e["cmts"] = cm
+    elif op == "cmp":  # DI-113：比較表的備註（以前只存在瀏覽器），空白＝清掉
+        e["cmp"] = str(data.get("text") or "")[:NOTE_CMP_LEN]
     elif op == "flag":
         f = data.get("flag")
         if f not in ("bm", "report"):
@@ -2627,7 +2729,8 @@ def model_note_targets(notes: dict, rec: PanelRecord, mrow: dict) -> list[dict]:
         if t:
             e = notes.get(note_key(typ, val)) or {}
             out.append(t | {"type_label": NOTE_TYPES[typ], "note": e.get("note", ""), "tags": e.get("tags", []),
-                            "cmts": e.get("cmts", []), "bm": e.get("bm", False), "report": e.get("report", False)})
+                            "cmts": e.get("cmts", []), "bm": e.get("bm", False), "report": e.get("report", False),
+                            "cmp": e.get("cmp", "")})
     return out
 
 
@@ -2745,7 +2848,8 @@ def unseen(snap: Snapshot, seen: dict, watches: dict | None = None, prefs: dict 
         elif g.get("thr") and isinstance(g.get("v"), (int, float)) and isinstance(s.get("v"), (int, float)) \
                 and abs(g["v"] - s["v"]) >= g["thr"]:
             sigs.append(g | {"again": True})
-    issues = [i for i in snap.issues if ("issue:" + i["date"]) not in items and i["date"] >= baseline[:10]]
+    issues = [i for i in snap.issues if ("issue:" + i["date"]) not in items and i["date"] >= baseline[:10]
+              and not (i.get("mail_date") and ("issue:" + i["mail_date"]) in items)]  # DI-082：舊日期標過已看也算
     key = lambda r: (r["lu"], r["b"].lower(), r["m"].lower())
     watched = [w for w in watch_items(snap, watches or {}, prefs) if w["changes"]]
     return {"new": sorted(recs_new, key=key, reverse=True), "updated": sorted(recs_upd, key=key, reverse=True),
@@ -2861,6 +2965,22 @@ def correction_impact(snap: "Snapshot", rec: PanelRecord, text: str) -> dict:
     return {"exclude": False, "errors": errs, "stats": list(dict.fromkeys(stats)),
             "changes": [{"f": f, "label": report.FIELD_LABELS.get(f, f), "old": report._fmt(o) or "—",
                          "new": report._fmt(n) or "—"} for f, (o, n) in changes.items()]}
+
+
+def find_models_by_name(snap: "Snapshot", text: str, limit: int = 20) -> list[dict]:
+    """DI-110：更正預覽用名稱找機型。每個字都要出現在「品牌 機型 尺寸 技術」裡（不分大小寫）；E 不列。"""
+    words = [w for w in re.split(r"\s+", (text or "").casefold()) if w]
+    if not words:
+        return []
+    out = []
+    for r in sorted(snap.rows, key=lambda r: (str(r.get("b", "")).casefold(), str(r.get("m", "")).casefold())):
+        hay = f"{r.get('b', '')} {r.get('m', '')} {_num(r.get('sz'))} {r.get('t', '')}".casefold()
+        if all(w in hay for w in words):
+            out.append({"key": r["k"], "label": f"{r.get('b', '')} {r.get('m', '')}".strip(),
+                        "screen": " ".join(x for x in [f"{_num(r.get('sz'))}\"" if r.get("sz") else "", r.get("t", ""), r.get("r", "")] if x)})
+            if len(out) >= limit:
+                break
+    return out
 
 
 def preview_csv(rec: PanelRecord, field_: str, value: str) -> tuple[str, list[str]]:
@@ -3129,13 +3249,21 @@ class App:
         self.env.globals["getp"] = submission.get_path
         # 靜態檔換版就換網址，瀏覽器快取 1 小時也不會拿到舊的 app.js
         static_v = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(STATIC.glob("*")) if p.is_file())).hexdigest()[:10]
-        self.env.globals.update(version=WEB_VERSION, safe_url=archive.safe_url, static_v=static_v)
+        self.env.globals.update(version=WEB_VERSION, safe_url=archive.safe_url, static_v=static_v,
+                                # DI-113：每頁帶一份 NAS 上的設定（JSON 資料區塊），app.js 一開頁就同步進瀏覽器，不用多等一次連線
+                                user_prefs=lambda: _json_script({"prefs": self.state.prefs(), "labels": PREF_KEYS}))
 
     # 資料 ---------------------------------------------------------------
     def rebuild(self) -> Snapshot:
         with self.build_lock:
             t = time.time()
             self.snap = build_snapshot(self.settings, self.state, self.cfg)
+            try:
+                moved = self.state.migrate_model_notes(self.snap)
+                if moved:
+                    log.info("機型 key 變了：%d 則筆記搬到現在的紀錄", moved)
+            except Exception as exc:  # 筆記搬家失敗不影響網頁
+                log.warning("筆記搬家失敗：%s", type(exc).__name__)
             log.info("網頁資料已更新：%d 款機型、%d 期週報，%.1f 秒", len(self.snap.rows), len(self.snap.issues), time.time() - t)
             return self.snap
 
@@ -3149,6 +3277,9 @@ class App:
             except Exception as exc:
                 res = {"changed": False, "code_changed": False, "error": f"同步失敗：{type(exc).__name__}"}
         res.update(at=now_utc().isoformat(), reason=reason)
+        notes = [n for n in [res.get("note", "")] + startup_notes(self.settings.repo_dir, self.state.root) if n]
+        if notes:
+            res["note"] = "；".join(dict.fromkeys(notes))
         self.state.save_sync(res)
         if res.get("code_changed"):
             self.restart_requested = True
@@ -3174,6 +3305,7 @@ class App:
                     self.sync()
                 if self.restart_requested:
                     log.info("程式有新版，重新啟動網頁服務")
+                    mark_boot_ok(self.state.root, repo=None)  # 自己要求的重開不算啟動失敗（DI-083）
                     time.sleep(1)
                     os._exit(3)  # docker 的 restart: unless-stopped 會用新程式重開
             except Exception:
@@ -3186,7 +3318,9 @@ class App:
         sync = self.state.sync_info()
         html = self.env.get_template(name).render(snap=snap, unseen_count=un["count"], sync=sync, settings=self.settings,
                                                   sync_at=tw(sync.get("at")), nav_main=NAV_MAIN, nav_more=NAV_MORE,
-                                                  nav_tabs=NAV_TABS, nav_tab_more=NAV_TAB_MORE, **ctx)
+                                                  nav_tabs=NAV_TABS, nav_tab_more=NAV_TAB_MORE,
+                                                  nav_all=_json_script({"items": NAV_ALL, "default": NAV_DEFAULT,
+                                                                        "unseen": un["count"]}), **ctx)
         return html.encode("utf-8")
 
 
@@ -3270,7 +3404,7 @@ def same_origin_ok(origin: str | None, xf_host: str | None, host: str | None,
             if h and h[0] not in _LOOPBACK_HOSTS:
                 cand = h
         if cand and cand[0] == o_host:
-            ok = cand[1] is None or cand[1] == o_port
+            ok = cand[1] is None or cand[1] == o_port  # 代理常把埠拿掉（Tailscale Serve），沒寫埠不比；同主機別的埠由 Sec-Fetch-Site 擋
             if ok and from_xfh and xf_port is not None:
                 p = xf_port.split(",", 1)[0].strip()
                 ok = p.isascii() and p.isdigit() and 1 <= int(p) <= 65535 and int(p) == o_port
@@ -3312,7 +3446,8 @@ def make_handler(app: App):
                 self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             for k, v in (extra or {}).items():
-                self.send_header(k, v)
+                for one in (v if isinstance(v, list) else [v]):  # 兩個 Set-Cookie 要分開送
+                    self.send_header(k, one)
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -3324,18 +3459,34 @@ def make_handler(app: App):
             self._send(303, b"", extra={"Location": to} | (extra or {}))
 
         def _body(self, limit: int = 65536) -> bytes:
-            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise ValueError("Content-Length 不對") from None
+            if n < 0:  # DI-074：負數會讓 rfile.read(-1) 一直讀到連線關掉
+                raise ValueError("Content-Length 不對")
             if n > limit:
                 raise ValueError("太大")
             return self.rfile.read(n) if n else b""
 
         def _authed(self) -> bool:
-            return app.auth.check(self.headers.get("Cookie"))
+            return app.auth.check(self.headers.get("Cookie"), self._external())
 
         def _client(self) -> str:
             # 服務只聽 127.0.0.1（docker 只對本機開埠），進來的都經過 Tailscale；它把真正的來源加在 X-Forwarded-For 最後面
             xff = [x.strip() for x in (self.headers.get("X-Forwarded-For") or "").split(",") if x.strip()]
             return xff[-1] if xff else self.client_address[0]
+
+        def _direct_local(self) -> bool:
+            # 沒經過代理、直接從本機連進來（NAS 上的指令、測試）：沒有 X-Forwarded-*／Funnel 標頭，來源是 127.0.0.1
+            if any(self.headers.get(h) for h in ("X-Forwarded-For", "X-Forwarded-Host", "Tailscale-Funnel-Request")):
+                return False
+            return self.client_address[0] in _LOOPBACK_HOSTS
+
+        def _login_page(self, code: int, error: str):
+            # 外網看不到版本號（DI-072）
+            return self._send(code, app.env.get_template("login.html").render(
+                error=error, version="" if self._external() else WEB_VERSION).encode("utf-8"))
 
         def _external(self) -> bool:
             # Tailscale Funnel（外網）轉進來的請求帶 Tailscale-Funnel-Request；tailnet 裡的不帶
@@ -3345,8 +3496,17 @@ def make_handler(app: App):
             # 瀏覽器自己加的 Sec-Fetch-Site（網頁的程式改不了，代理也不會動）：same-origin 就是同一個網站送的。
             # Tailscale Serve 等代理把 Host 改成 127.0.0.1、或 Chrome 送 Origin: null 時，靠這個也能判斷；
             # 其他值（cross-site、same-site、none）或沒有這個標頭，照原本的 Origin 與 Host 比對。
-            if (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "same-origin":
+            sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sfs == "same-origin":
                 return True
+            if sfs in ("cross-site", "same-site"):
+                # DI-073：瀏覽器說是別的網站送的 → 擋。DI-098（12-29）：有 Origin 也擋——同一台 NAS 別的埠的服務
+                # （小手畫畫、投資）是 same-site，代理把埠拿掉時 Origin 和 Host 比得過，以前會被放行
+                return False
+            if not self.headers.get("Origin") and not sfs and not self._direct_local():
+                # DI-073（12-29）：經過代理（Tailscale）進來、兩個都沒有（不是瀏覽器、或很舊的瀏覽器）→ 擋；
+                # 現在的瀏覽器送表單一定帶其中一個。NAS 本機直接連（沒有代理標頭）照舊放行，維運指令用得到。
+                return False
             return same_origin_ok(self.headers.get("Origin"), self.headers.get("X-Forwarded-Host"),
                                   self.headers.get("Host"), self.headers.get("X-Forwarded-Port"),
                                   os.environ.get("WEB_ALLOWED_ORIGINS", ""))
@@ -3423,10 +3583,14 @@ def make_handler(app: App):
                 return self._json(200, {"ok": app.snap is not None})
             if path == "/version.json":
                 s = app.snap
-                sync = app.state.sync_info()
-                return self._json(200, {"version": WEB_VERSION, "commit": s.commit if s else git_head(app.settings.repo_dir),
-                                        "data_at": s.data_at if s else "", "synced_at": tw(sync.get("at")),
-                                        "sync_error": bool(sync.get("error"))})
+                authed = self._authed()
+                if self._external() and not authed:  # DI-072（12-29）：外網沒登入只回 ok，版本與 commit 都不給
+                    return self._json(200, {"ok": True})
+                out = {"version": WEB_VERSION, "commit": s.commit if s else git_head(app.settings.repo_dir)}
+                if authed:  # DI-072：資料時間、同步有沒有出錯只給登入的人看（版本和 commit 本來就公開在 repo）
+                    sync = app.state.sync_info()
+                    out |= {"data_at": s.data_at if s else "", "synced_at": tw(sync.get("at")), "sync_error": bool(sync.get("error"))}
+                return self._json(200, out)
             if path.startswith("/static/"):
                 name = path[len("/static/"):]
                 p = (STATIC / name).resolve()
@@ -3445,13 +3609,15 @@ def make_handler(app: App):
                     self.wfile.write(body)
                 return
             if path == "/login":
-                return self._send(200, app.env.get_template("login.html").render(error=q.get("e", ""), version=WEB_VERSION)
-                                  .encode("utf-8"))
+                return self._login_page(200, LOGIN_MESSAGES.get(q.get("e", ""), ""))
             if not self._authed():
                 return self._redirect("/login")
-            if path == "/logout":
-                app.auth.logout(self.headers.get("Cookie"))
-                return self._redirect("/login", {"Set-Cookie": app.auth.cookie("x", 0)})
+            if path == "/logout":  # DI-098（12-29）：登出改成 POST；GET 只顯示一個登出按鈕，同主機別的服務放圖片連結也登不出你
+                return self._send(200, ('<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">'
+                                        '<meta name="viewport" content="width=device-width,initial-scale=1"><title>登出</title>'
+                                        '<link rel="stylesheet" href="/static/app.css"></head><body><main class="login">'
+                                        '<form method="post" action="/logout"><button type="submit">登出</button></form>'
+                                        '<p><a href="/">回首頁</a></p></main></body></html>').encode("utf-8"))
             if path == "/submit" or path.startswith("/submit/"):
                 return self._submit_get(path, q)
             snap = app.snap
@@ -3470,7 +3636,7 @@ def make_handler(app: App):
                                                   group_names=WATCH_GROUPS + sorted({w["group"] for w in wall if w["group"]} - set(WATCH_GROUPS)),
                                                   muted=muted, mute_brands=sorted({r["b"] for r in snap.rows if r["b"]}, key=str.casefold),
                                                   newmodels=_json_script(new_model_rows(snap)), reswords=_json_script(RES_WORDS),
-                                                  health=health_line(snap.last_run, app.state.sync_info()),
+                                                  health=health_line(snap.last_run, app.state.sync_info(), checks=snap.checks),
                                                   top3=issue_top3(snap, latest["date"], app.state.watches()) if latest else [],
                                                   latest_seen=bool(latest) and ("issue:" + latest["date"]) in app.state.seen()["items"],
                                                   new_signals=signals.recent_count(market, 7),
@@ -3479,10 +3645,20 @@ def make_handler(app: App):
             if path == "/signals":
                 r = signals.query(mute_signals(snap.market, app.state.muted_brands()), q)
                 back = "/signals" + (("?" + urlsplit(self.path).query) if urlsplit(self.path).query else "")
+                rv = signals.review_view(snap.market, app.state.rumor_reviews())
+                try:
+                    rvp = max(1, int(q.get("rvp", "1")))
+                except ValueError:
+                    rvp = 1
+                pages = max(1, -(-len(rv["overdue"]) // signals.REVIEW_PAGE))
+                rvp = min(rvp, pages)
+                keep = [(k, v) for k, v in parse_qsl(urlsplit(self.path).query) if k not in ("rvp", "rv", "rvo")]
+                rv_base = "/signals?" + urlencode(keep + [("rvo", "1")])
                 return self._send(200, app.render("signals.html", r=r, shown=r["items"][:300], cats=signals.CATS,
                                                   tags=signals.TAGS, tag_label=signals.TAG_LABEL,
                                                   conf_label=signals.CONF_LABEL, cat_tag=signals.CAT_TAG,
-                                                  rv=signals.review_view(snap.market, app.state.rumor_reviews()),
+                                                  rv=rv, rv_page=rvp, rv_pages=pages, rv_per=signals.REVIEW_PAGE,
+                                                  rv_base=rv_base[:600], rv_open=any(k in q for k in ("rv", "rvp", "rvo")),
                                                   review_label=signals.REVIEW_LABEL, back=back[:600],
                                                   rv_msg={"ok": "已記下標記", "clear": "已取消標記",
                                                           "bad": "只能標記目前列出的 D 傳聞"}.get(q.get("rv", ""), "")))
@@ -3581,11 +3757,15 @@ def make_handler(app: App):
             if m:
                 d = m.group(1)
                 iss = snap.issue_by_date.get(d)
+                if not iss and d in (getattr(snap, "issue_alias", None) or {}):  # DI-082：舊網址轉到現在的期別
+                    return self._send(301, b"", extra={"Location": "/issue/" + snap.issue_alias[d]})
                 if not iss:
                     return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一期。"))
                 dates = [i["date"] for i in snap.issues]
                 i = dates.index(d)
                 keys = {"issue:" + d: None}
+                if iss.get("mail_date"):
+                    keys["issue:" + iss["mail_date"]] = None
                 for cards in iss["sections"].values():
                     keys.update({"rec:" + c["key"]: None for c in cards if c.get("key")})
                 app.state.mark_seen(keys)
@@ -3610,11 +3790,17 @@ def make_handler(app: App):
                                                   baseline=tw(app.state.seen().get("baseline"), "%Y-%m-%d")))
             if path == "/corrections":
                 pv = None
-                pk, pf, pval = q.get("pk", ""), q.get("pf", ""), q.get("pv", "")
-                if pk:
+                pk, pf, pval = q.get("pk", "").strip()[:200], q.get("pf", ""), q.get("pv", "")
+                pk_cands = []
+                if pk and pk not in snap.records:  # DI-110：不用抄 key，打機型名稱也行；同名有多款就列出來選
+                    pk_cands = find_models_by_name(snap, pk)
+                    if len(pk_cands) == 1:
+                        pk = pk_cands[0]["key"]
+                        pk_cands = []
+                if pk and not pk_cands:
                     rec = snap.records.get(pk)
                     if not rec:
-                        pv = {"error": "找不到這個機型", "key": pk}
+                        pv = {"error": "找不到這個機型（可以打品牌和機型名稱，例如 ASUS Zenbook 14）", "key": pk}
                     else:
                         text, errs = preview_csv(rec, pf, pval)
                         pv = ({"error": "；".join(errs), "key": pk} if errs else correction_impact(snap, rec, text))
@@ -3632,6 +3818,7 @@ def make_handler(app: App):
                 return self._send(200, app.render("corrections.html", pending=list(reversed(app.state.pending())),
                                                   overlay=snap.overlay, can_push=bool(app.settings.github_token) and not self._external(),
                                                   hints=correction_hints(snap), pv=pv, edit_fields=EDIT_FIELDS,
+                                                  pk_q=q.get("pk", "")[:200] if pk_cands else "", pk_cands=pk_cands, pf_q=pf, pv_q=pval,
                                                   cmeta=app.state.correction_meta(), batch=batch,
                                                   rs=q.get("rs", ""), bt=q.get("bt", ""), bcount=q.get("bc", "")))
             m = re.fullmatch(r"/corrections/([\w.-]+\.csv)", path)
@@ -3678,12 +3865,26 @@ def make_handler(app: App):
                 # Wave 7A：我的筆記與收藏（只給自己看）；?type= 類型、tag= 標籤、flag=bm／report／todo
                 return self._json(200, {"ok": True} | notes_view(app.state.notes(), q.get("type", ""), q.get("tag", "")[:NOTE_TAG_LEN],
                                                                   q.get("flag", "")))
+            if path == "/api/prefs":
+                # DI-113：我的設定。?download=1 下載成檔案（匯出）
+                body = {"ok": True, "prefs": app.state.prefs(), "labels": PREF_KEYS, "version": WEB_VERSION}
+                if q.get("download"):
+                    data = json.dumps(body, ensure_ascii=False, indent=1).encode("utf-8")
+                    fn = f"display-intel-settings-{datetime.now(TZ):%Y%m%d}.json"
+                    return self._send(200, data, "application/json; charset=utf-8",
+                                      {"Content-Disposition": f'attachment; filename="{fn}"'})
+                return self._json(200, body)
             if path == "/api/issue-models":
                 return self._json(200, issue_models(snap))
             if path == "/api/palette":
                 return self._json(200, palette_items(snap))
+            if path == "/settings":  # DI-116（12-29）：設定集中一頁
+                muted = app.state.muted_brands()
+                return self._send(200, app.render("settings.html", muted=muted,
+                                                  mute_brands=sorted({r["b"] for r in snap.rows if r["b"]}, key=str.casefold)))
             if path == "/status":
-                return self._send(200, app.render("status.html", external=self._external(), client=self._client()))
+                return self._send(200, app.render("status.html", external=self._external(), client=self._client(),
+                                                  broken_files=broken_state_files()))
             return self._send(404, app.render("msg.html", title="找不到", msg="沒有這一頁。"))
 
         # POST --------------------------------------------------------------
@@ -3704,18 +3905,30 @@ def make_handler(app: App):
                             path, self.headers.get("Origin"), self.headers.get("Host"), self.headers.get("X-Forwarded-Host"),
                             self.headers.get("X-Forwarded-Port"), self.headers.get("Sec-Fetch-Site"))
                 if path == "/login":
-                    return self._send(403, app.env.get_template("login.html").render(
-                        error=LOGIN_ORIGIN_HELP, version=WEB_VERSION).encode("utf-8"))
+                    return self._login_page(403, LOGIN_ORIGIN_HELP)
                 return self._json(403, {"ok": False, "error": "來源不對"})
             if path == "/login":
                 form = {k: v[0] for k, v in parse_qs(self._body(4096).decode("utf-8", "replace")).items()}
                 ext = self._external()
-                token, err = app.auth.login(form.get("password", ""), self._client(), ext)
-                if not token:
-                    return self._redirect("/login?e=" + quote(err))
-                return self._redirect("/", {"Set-Cookie": app.auth.cookie(token, (EXT_SESSION_DAYS if ext else SESSION_DAYS) * 86400)})
+                cookie = self.headers.get("Cookie")
+                token, err = app.auth.login(form.get("password", ""), self._client(), ext, app.auth.device_ok(cookie))
+                if not token:  # DI-101：錯誤訊息直接畫在頁面上，不放進網址
+                    return self._login_page(401, err)
+                cookies = [app.auth.cookie(token, (EXT_SESSION_DAYS if ext else SESSION_DAYS) * 86400)]
+                if not app.auth.device_ok(cookie):
+                    cookies.append(app.auth.cookie(app.auth.device_token(), DEVICE_DAYS * 86400, name="di_d"))
+                return self._redirect("/", {"Set-Cookie": cookies})
+            if path == "/logout":
+                self._body(1024)
+                app.auth.logout(self.headers.get("Cookie"))
+                return self._redirect("/login?e=out", {"Set-Cookie": app.auth.cookie("x", 0)})
             if not self._authed():
                 return self._json(401, {"ok": False, "error": "請重新登入"})
+            if path == "/logout-all":  # DI-064：懷疑密碼外流時，讓所有裝置（含這台）都要重新登入
+                self._body(1024)
+                app.auth.logout_all()
+                return self._redirect("/login?e=all-out",
+                                      {"Set-Cookie": app.auth.cookie("x", 0)})
             if path == "/signals/review":
                 # I55：/signals 上的「已證實／已推翻」按鈕（一般表單，不靠 app.js）。來源檢查、登入照其他動作。
                 form = {k: v[0] for k, v in parse_qs(self._body(4096).decode("utf-8", "replace")).items()}
@@ -3754,8 +3967,12 @@ def make_handler(app: App):
                     p = next((p for p in rows if p.get("csv") == form.get("csv", "")), None)
                     if p is not None:
                         st = p.get("status") or "nas"
-                        if st == "pushed":
-                            res = "pushed"
+                        if st == "pushed" and p.get("csv") in ((app.snap.overlay if app.snap else {}).get("in_repo") or []):
+                            res = "pushed"  # 已合併進 repo：要在 GitHub 刪 CSV
+                        elif st == "pushed":  # DI-065：PR 被關掉沒合併時，NAS 這邊也要能停止套用
+                            p.update(status="restored", restored=now_utc().isoformat(), pr_not_merged=True)
+                            app.state.save_pending(rows)
+                            res = "ok"
                         elif st == "nas":
                             p.update(status="restored", restored=now_utc().isoformat())
                             app.state.save_pending(rows)
@@ -3769,7 +3986,8 @@ def make_handler(app: App):
                 return self._watch_form(path)
             if self.headers.get("X-DI") != "1":
                 return self._json(403, {"ok": False, "error": "請從網頁操作"})
-            data = json.loads(self._body(2_100_000 if path in ("/api/innovation/import", "/api/submit/import") else 65536) or b"{}")
+            data = json.loads(self._body(2_100_000 if path in ("/api/innovation/import", "/api/submit/import")
+                                         else 400_000 if path == "/api/prefs" else 65536) or b"{}")
             if path.startswith("/api/submit/"):
                 return self._json(*self._submit_post(path, data if isinstance(data, dict) else {}))
             if path == "/api/seen":
@@ -3832,6 +4050,29 @@ def make_handler(app: App):
                 e = app.state.note_update(str(data.get("type", "")), str(data.get("val", "")), str(data.get("label", "")),
                                           str(data.get("op", "")), data)
                 return self._json(200, {"ok": True, "entry": e, "stats": notes_view(app.state.notes())["stats"]})
+            if path == "/api/prefs":
+                # DI-113：op＝set（{key, v}，v＝null 刪掉）／import（{prefs: {鍵: 字串或 {"v":…}}}，先留一份可復原）
+                op = str(data.get("op", ""))
+                if op == "set":
+                    k = str(data.get("key", ""))
+                    v = data.get("v")
+                    cur, _ = app.state.set_prefs({k: v if v is None else str(v)})
+                    return self._json(200, {"ok": True, "at": cur[k]["at"]})
+                if op == "import":
+                    raw = data.get("prefs")
+                    if not isinstance(raw, dict):
+                        raise ValueError("檔案裡沒有設定")
+                    ch = {}
+                    for k, v in raw.items():
+                        v = v.get("v") if isinstance(v, dict) else v
+                        if k in PREF_KEYS and (v is None or isinstance(v, str)):
+                            ch[k] = v
+                    if not ch:
+                        raise ValueError("檔案裡沒有認得的設定")
+                    cur, prev = app.state.set_prefs(ch)
+                    uid = app.state.push_undo("prefs", prev, f"匯入 {len(ch)} 項設定")
+                    return self._json(200, {"ok": True, "prefs": cur, "n": len(ch), "undo": uid})
+                raise ValueError("不認得的動作")
             if path == "/api/undo":
                 ok, msg = app.state.undo(str(data.get("id", "")))
                 if ok:
@@ -3857,8 +4098,11 @@ def make_handler(app: App):
                 res = app.sync("立即更新")
                 msg = ("已是最新版" if not res.get("changed") else
                        ("有新程式，網頁會在幾秒內重開，請稍後重新整理" if res.get("code_changed") else "資料已更新"))
+                # DI-114（12-29）：多回 code_changed、before、remote，按鈕才知道要不要等網頁重開、換到哪一版
                 return self._json(200 if not res.get("error") else 502,
-                                  {"ok": not res.get("error"), "message": res.get("error") or msg, "commit": res.get("commit")})
+                                  {"ok": not res.get("error"), "message": res.get("error") or msg, "commit": res.get("commit"),
+                                   "note": res.get("note", ""), "code_changed": bool(res.get("code_changed")),
+                                   "before": res.get("before") or res.get("commit") or "", "remote": res.get("remote", "")})
             return self._json(404, {"ok": False, "error": "沒有這個動作"})
 
         def _watch_form(self, path: str):
@@ -3979,10 +4223,39 @@ def _json_script(obj) -> str:
     return json.dumps(obj, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
+GOOD_AFTER_SECONDS = 60
+
+
+def mark_boot_ok(state_root: Path, repo: Path | None):
+    """entry.sh 的連續失敗次數歸零；給 repo 時把現在的 HEAD 記成確定能跑的版本（refs/keep/good）。"""
+    try:
+        (state_root / "boot-fails").write_text("0\n", encoding="utf-8")
+    except OSError:
+        pass
+    if repo is not None:
+        _git(repo, "update-ref", "refs/keep/good", "HEAD", timeout=20)
+
+
+def uncount_boot(state_dir: Path):
+    p = Path(state_dir) / "boot-fails"
+    try:
+        n = int(p.read_text(encoding="utf-8").strip() or 0)
+        p.write_text(f"{max(0, n - 1)}\n", encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def _confirm_good_later(app, seconds: float):
+    time.sleep(seconds)
+    if app.snap is not None and not app.restart_requested:
+        mark_boot_ok(app.state.root, app.settings.repo_dir)
+
+
 def serve(cfg: dict, settings: Settings | None = None) -> int:
     settings = settings or Settings.from_env()
     if not settings.password:
         log.error("沒有設定 WEB_PASSWORD（放在 web-state/.env）；為了只讓你看得到，沒有密碼不啟動")
+        uncount_boot(settings.state_dir)  # DI-083：設定錯誤不是程式壞掉，不算進自動退版的失敗次數
         return 2
     app = App(settings, cfg)
     if settings.git_sync:
@@ -3992,6 +4265,8 @@ def serve(cfg: dict, settings: Settings | None = None) -> int:
     threading.Thread(target=app.background, daemon=True).start()
     srv = ThreadingHTTPServer((settings.host, settings.port), make_handler(app))
     srv.daemon_threads = True
+    # DI-083：開始服務、而且 60 秒後健康檢查還是好的，才算這版能跑：失敗次數歸零、記成 refs/keep/good（退版目標）
+    threading.Thread(target=_confirm_good_later, args=(app, GOOD_AFTER_SECONDS), daemon=True).start()
     log.info("周報網頁版 %s 在 http://%s:%d（commit %s）", WEB_VERSION, settings.host, settings.port, app.snap.commit or "—")
     srv.serve_forever()
     return 0

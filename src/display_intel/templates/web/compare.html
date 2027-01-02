@@ -9,7 +9,7 @@
 <button type="button" class="small cmpdel" data-k="{{ r.key }}" aria-label="從比較移除 {{ r.spec.brand }} {{ r.spec.model }}">移除</button></th>{% endfor %}</tr></thead><tbody>
 {% for row in cmp.rows %}<tr{% if row.diff %} class="diff"{% else %} class="same"{% endif %}><td>{{ row.label }}</td>{% for v in row.vals %}<td{% if loop.index0 in row.best %} class="best"{% endif %}>{{ v }}</td>{% endfor %}</tr>{% endfor %}
 </tbody>
-<tfoot id="cmpnotes" hidden>{# I28 自己的備註：只存這台裝置 localStorage 'di-cmp-notes'，不送伺服器；全部空白時不顯示 #}<tr><td>我的備註<br><span class="muted small">只存在這台裝置</span></td>{% for r in cmp.recs %}<td><input type="text" class="cmpnote" data-k="{{ r.key }}" maxlength="200" aria-label="{{ r.spec.brand }} {{ r.spec.model }} 的備註"></td>{% endfor %}</tr></tfoot></table></div>
+<tfoot id="cmpnotes" hidden>{# I28 自己的備註；DI-113 起存在 NAS（機型筆記的比較表備註），全部空白時不顯示 #}<tr><td>我的備註<br><span class="muted small">存在 NAS，機型頁看得到</span></td>{% for r in cmp.recs %}<td><input type="text" class="cmpnote" data-k="{{ r.key }}" maxlength="200" aria-label="{{ r.spec.brand }} {{ r.spec.model }} 的備註"></td>{% endfor %}</tr></tfoot></table></div>
 <div id="mcmp" class="mcmp">{# DI-UI-08 手機：前 2 款上下兩張規格卡，兩款不一樣的項目標「不同」 #}
 {% if cmp.recs|length > 2 %}<p class="notice mcmphint">選了 {{ cmp.recs|length }} 款，手機先列前 2 款；桌機可並排多款。</p>{% endif %}
 <p class="muted mcmpkey"><span class="dmark">不同</span> 是這 2 款不一樣的項目</p>

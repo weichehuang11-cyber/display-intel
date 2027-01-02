@@ -1177,7 +1177,11 @@ def test_aligned_comparison_table():
     rows = {x["label"]: x for x in segs[0]["rows"]}
     assert "srgb" in rows["HP OMEN 17"]["best"] and "p3" not in rows["HP OMEN 17"]["best"]
     src = (TEMPLATES / "report.html.j2").read_text()
-    assert "cmp_table_m" in src and "table-layout:fixed" in src
+    # DI-106（12-29）：信裡電腦、手機同一份比較表（MAIL_GRID 兩排 × 6 格），電腦版 11 項規格都在
+    from display_intel.report import MAIL_GRID
+    keys = {k for row in MAIL_GRID for k, *_ in row}
+    assert all(k in keys or k in ("size", "tech") for k, *_ in DESKTOP_COLS) and "sizetech" in keys
+    assert "mail_grid" in src and "table-layout:fixed" in src and "m-only" not in src
 
 
 def test_corrections_from_excel(tmp_path):

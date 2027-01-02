@@ -26,7 +26,7 @@
 <button>產生週摘要草稿</button></form>
 {% if draft is not none %}<label for="drafttext" class="muted">草稿（可直接修改、複製；這裡不會寄出）</label>
 <textarea id="drafttext" class="draftbox" name="drafttext" rows="18">{{ draft }}</textarea>
-{% else %}<p class="muted">按「產生週摘要草稿」，用這一期的新機、更新、產線、傳聞等資料組出條列草稿（程式規則，不經 AI），放進下面可編輯的框。不會自動寄出。</p>{% endif %}
+{% else %}<p class="muted">按「產生週摘要草稿」會用這一期的新機、更新、產線、傳聞組出條列草稿，放進下面的框，可以改；不會寄出。</p>{% endif %}
 
 {# I68：依選定主題組簡報大綱 #}
 <h2 id="outline">主題簡報大綱</h2>

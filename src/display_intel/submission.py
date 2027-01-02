@@ -17,15 +17,16 @@ import copy
 import csv
 import io
 import json
-import os
 import re
 import secrets
-import shutil
 import threading
+import unicodedata
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .config import ROOT
+from .jsonstore import now_iso, write_with_backups
+from .xlsx_safe import excel_safe
 
 SCHEMA_PATH = ROOT / "config" / "submission_schema.json"
 KEEP_BACKUPS = 20
@@ -35,17 +36,12 @@ MAX_IMPORT = 1000
 EVAL = "ground_truth_eval"
 PRED_FIELDS = ("prediction_snapshot_at", "predicted_mp_quarter", "predicted_tech_judgment",
                "prediction_basis", "prediction_confidence")
-FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _QUARTER = re.compile(r"^(\d{4})\s*Q([1-4])$", re.I)
 
 
 def load_schema(path: Path | None = None) -> dict:
     return json.loads(Path(path or SCHEMA_PATH).read_text(encoding="utf-8"))
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
 # ---------------------------------------------------------------- 欄位清單（全部從 schema 來）
@@ -258,13 +254,18 @@ def normalize(raw, schema: dict, old: dict | None = None) -> tuple[dict, list[st
     return rec, errors, moved
 
 
+_DUP_PUNCT = re.compile(r"[\s\-_.·・/\\()\[\]{}「」『』【】,，、:：;；'\"‐‑–—]+")
+
+
 def dup_key(rec: dict, schema: dict) -> tuple:
     parts = []
     for k in schema.get("duplicate_key") or ["panel_maker", "case_alias"]:
         v = (rec.get("core") or {}).get(k)
         if k == "panel_maker" and v == "Other":
             v = "Other:" + str((rec.get("core") or {}).get("panel_maker_other") or "")
-        parts.append(re.sub(r"\s+", " ", str(v or "")).strip().lower())
+        # DI-075：全形半形、相容字（Ａ／A、１／1）視為同一個
+        # DI-075（12-29）：空白、連字號、底線、點、斜線、括號也不算差別（「Fake-Case A」＝「fake case a」＝「FakeCaseA」）
+        parts.append(_DUP_PUNCT.sub("", unicodedata.normalize("NFKC", str(v or ""))).casefold())
     return tuple(parts)
 
 
@@ -294,20 +295,7 @@ class Store:
         return next((r for r in self.records() if r["record_id"] == rid), None)
 
     def _write(self, recs: list[dict]):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.exists():
-            self.backups.mkdir(exist_ok=True)
-            os.chmod(self.backups, 0o700)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
-            dst = self.backups / f"submissions-{stamp}.json"
-            shutil.copyfile(self.path, dst)
-            os.chmod(dst, 0o600)
-            for old in sorted(self.backups.glob("submissions-*.json"))[:-KEEP_BACKUPS]:
-                old.unlink()
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps({"version": 1, "records": recs}, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.path)
+        write_with_backups(self.path, self.backups, "submissions", {"version": 1, "records": recs}, KEEP_BACKUPS)
 
     def _new_id(self, recs) -> str:
         have = {r["record_id"] for r in recs}
@@ -391,9 +379,15 @@ class Store:
                 changed = [k for k in PRED_FIELDS if k in clean and clean[k] != cur.get(k)]
                 if has_snap and changed:
                     return None, ["預測快照寫下後不能改；要改預測請「新增一筆快照」"]
+                clean.pop("prediction_snapshot_at", None)  # DI-062：快照時間只由伺服器寫
                 if not has_snap and any(clean.get(k) for k in PRED_FIELDS[1:]):
                     clean["prediction_snapshot_at"] = now_iso()
-                cur.update({k: v for k, v in clean.items() if k != "prediction_snapshot_at" or not has_snap})
+                if r.get("core", {}).get("status") == "approved":  # DI-062：核准後改實際結果要留紀錄
+                    diff = {k: [cur.get(k), v] for k, v in clean.items() if k not in PRED_FIELDS and cur.get(k) != v}
+                    if diff:
+                        r.setdefault("eval_changes", []).append({"at": now_iso(), "note": "核准後修改", "changed": diff})
+                        r["eval_changes"] = r["eval_changes"][-50:]
+                cur.update(clean)
             r.setdefault("modules", {})[EVAL] = cur
             r["core"]["updated_at"] = now_iso()
             self._write(recs)
@@ -437,9 +431,15 @@ class Store:
 
 
 def _first_snapshot(ev: dict) -> list[str]:
-    """新填報或匯入時帶預測：沒有快照時間就補現在（這是「寫下的當下」，不是推測值）。"""
-    if ev and any(ev.get(k) for k in PRED_FIELDS[1:]) and not ev.get("prediction_snapshot_at"):
+    """新填報或匯入時帶預測：快照時間一律由伺服器寫「寫下的當下」（DI-062）。
+    請求或匯入檔自己帶的時間不採用，另存成 claimed_snapshot_at（來源宣稱的時間），畫面上標示、不當成快照時間。"""
+    if not ev:
+        return []
+    claimed = ev.pop("prediction_snapshot_at", None)
+    if any(ev.get(k) for k in PRED_FIELDS[1:]):
         ev["prediction_snapshot_at"] = now_iso()
+        if claimed and str(claimed) != ev["prediction_snapshot_at"]:
+            ev["claimed_snapshot_at"] = str(claimed)[:40]
     return []
 
 
@@ -479,8 +479,7 @@ def _cell(v) -> str:
         return ""
     if isinstance(v, list):
         v = "、".join(map(str, v))
-    s = str(v)
-    return "'" + s if s.startswith(FORMULA_START) else s
+    return excel_safe(str(v))
 
 
 def export_rows(recs: list[dict], schema: dict, reviewer: bool = False) -> tuple[list[str], list[list[str]]]:
@@ -522,14 +521,47 @@ def _q(s) -> int | None:
     return int(m.group(1)) * 4 + int(m.group(2)) - 1 if m else None
 
 
+def _snap_q(at) -> int | None:
+    """快照時間（ISO）所在的季：2026-12-29 → 2026Q4。"""
+    try:
+        d = datetime.fromisoformat(str(at)[:10])
+    except ValueError:
+        return None
+    return d.year * 4 + (d.month - 1) // 3
+
+
 def eval_metrics(recs: list[dict], today: date | None = None) -> dict:
     today = today or datetime.now(timezone.utc).date()
     cur_q = today.year * 4 + (today.month - 1) // 3
-    ev = [r.get("modules", {}).get(EVAL) or {} for r in recs]
-    verified = [e for e in ev if e.get("verified_at")]
-    hits = [e for e in verified if e.get("actual_outcome") == "as_predicted"]
-    errs = [abs(_q(e.get("actual_mp_quarter")) - _q(e.get("predicted_mp_quarter"))) for e in verified
-            if _q(e.get("actual_mp_quarter")) is not None and _q(e.get("predicted_mp_quarter")) is not None]
+    # DI-062：退件的不算；驗證日期早於快照（事後才補登已知結果的預測）不算進命中率和季別誤差，另外列筆數
+    # DI-093（12-29）：(1) 以第一次快照的預測算命中與誤差——結果出來前「新增快照」改成對的，不會讓命中率變好；
+    #                  (2) 寫下時預測的季別已經到了或過了（不晚於快照那季）不算預測，另外列筆數
+    rows = []
+    for r in recs:
+        if (r.get("core") or {}).get("status") == "rejected":
+            continue
+        e = r.get("modules", {}).get(EVAL) or {}
+        hist = [h for h in (r.get("eval_history") or []) if isinstance(h, dict) and h.get("prediction_snapshot_at")]
+        first = hist[0] if hist else e
+        rows.append((e, first, bool(hist)))
+    ev = [e for e, _, _ in rows]
+    late = [e for e, f, _ in rows if e.get("verified_at") and f.get("prediction_snapshot_at")
+            and str(e["verified_at"])[:10] < str(f["prediction_snapshot_at"])[:10]]
+    hindsight = [e for e, f, _ in rows if e.get("verified_at") and not any(e is x for x in late)
+                 and _q(f.get("predicted_mp_quarter")) is not None and _snap_q(f.get("prediction_snapshot_at")) is not None
+                 and _q(f.get("predicted_mp_quarter")) <= _snap_q(f.get("prediction_snapshot_at"))]
+    used = [(e, f, h) for e, f, h in rows if e.get("verified_at")
+            and not any(e is x for x in late) and not any(e is x for x in hindsight)]
+    verified = [e for e, _, _ in used]
+
+    def hit(e, f, resnap):
+        if not resnap:
+            return e.get("actual_outcome") == "as_predicted"
+        a, p = _q(e.get("actual_mp_quarter")), _q(f.get("predicted_mp_quarter"))
+        return e.get("actual_outcome") == "as_predicted" and a is not None and a == p
+    hits = [e for e, f, h in used if hit(e, f, h)]
+    errs = [abs(_q(e.get("actual_mp_quarter")) - _q(f.get("predicted_mp_quarter"))) for e, f, _ in used
+            if _q(e.get("actual_mp_quarter")) is not None and _q(f.get("predicted_mp_quarter")) is not None]
     breakdown: dict[str, int] = {}
     for e in verified:
         k = e.get("error_category") or "（沒填）"
@@ -540,4 +572,5 @@ def eval_metrics(recs: list[dict], today: date | None = None) -> dict:
             "hit_rate": (len(hits) / len(verified)) if verified else None,
             "quarter_error": (sum(errs) / len(errs)) if errs else None, "quarter_error_n": len(errs),
             "error_breakdown": dict(sorted(breakdown.items(), key=lambda x: -x[1])),
-            "pending_verification": len(due)}
+            "pending_verification": len(due), "late_entries": len(late), "hindsight_entries": len(hindsight),
+            "resnapshotted": sum(1 for _, _, h in used if h)}

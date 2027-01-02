@@ -72,7 +72,10 @@ def strip_tags(html: str) -> str:
 
 
 def canonical_url(url: str) -> str:
-    parts = urlsplit(url)
+    """去掉追蹤參數。DI-100（12-29）：只收 http、https，其他（file:、UNC 路徑、javascript:）回空字串，蒐集時就丟掉。"""
+    parts = urlsplit((url or "").strip())
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return ""
     query = "&".join(q for q in parts.query.split("&") if q and not q.startswith(("utm_", "ref=", "fbclid")))
     return urlunsplit((parts.scheme, parts.netloc.lower(), parts.path.rstrip("/"), query, ""))
 

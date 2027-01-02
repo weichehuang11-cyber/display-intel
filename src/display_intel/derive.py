@@ -89,6 +89,8 @@ def ppi(res_w: Optional[int], res_h: Optional[int], size_inch: Optional[float]) 
 def aspect_ratio(res_w: Optional[int], res_h: Optional[int]) -> Optional[str]:
     if not (res_w and res_h):
         return None
+    if res_w < res_h:  # DI-096（12-29）：寬高寫顛倒（1600x2560）照橫的算；筆電螢幕都是橫的
+        res_w, res_h = res_h, res_w
     r = res_w / res_h
     name, val = min(COMMON_RATIOS.items(), key=lambda kv: abs(kv[1] - r))
     if abs(val - r) < 0.015:
@@ -334,7 +336,14 @@ def deal_page(url_or_title: Optional[str]) -> bool:
 _NOT_NEW_RETAIL = re.compile(
     r"(?:^|\.)(?:amazon\.[a-z.]+|ebay\.[a-z.]+|walmart\.com|bestbuy\.com|newegg\.com|target\.com|aliexpress\.[a-z.]+|"
     r"rakuten\.co\.jp|costco\.com|bhphotovideo\.com|microcenter\.com|pcliquidations\.com|blisscomputers\.net|"
-    r"cyglobaltech\.com|xoticpc\.com|woot\.com|backmarket\.[a-z.]+)$")
+    r"cyglobaltech\.com|xoticpc\.com|woot\.com|backmarket\.[a-z.]+|limalaptops\.pe)$")
+# DI-016（12-29 重開）：比價網站、二手分類廣告、B2B 批發網站也只能證明「這款存在、有人在賣」，不能證明是新發表
+_NOT_NEW_LISTING = re.compile(
+    r"(?:^|\.)(?:geizhals\.(?:de|at|eu)|skinflint\.co\.uk|preisvergleich\.heise\.de|idealo\.[a-z.]+|pricespy\.[a-z.]+|"
+    r"prisjakt\.[a-z.]+|pricerunner\.[a-z.]+|kelkoo\.[a-z.]+|billiger\.de|kakaku\.com|"
+    r"kleinanzeigen\.de|ebay-kleinanzeigen\.de|craigslist\.org|gumtree\.[a-z.]+|olx\.[a-z.]+|mercari\.com|"
+    r"leboncoin\.fr|wallapop\.com|marktplaats\.nl|"
+    r"accio\.com|alibaba\.com|1688\.com|made-in-china\.com|globalsources\.com|indiamart\.com|tradeindia\.com)$")
 _NOT_NEW_SOCIAL = re.compile(
     r"(?:^|\.)(?:facebook\.com|instagram\.com|tiktok\.com|threads\.(?:net|com)|reddit\.com|youtube\.com|"
     r"twitter\.com|pinterest\.com)$")  # x.com 不列：測試用的假網域，真的 X 連結也很少
@@ -366,6 +375,8 @@ def not_new_reason(spec: PanelSpec, url: Optional[str], title: Optional[str], to
         return "整新或二手商品"
     if _NOT_NEW_RETAIL.search(host):
         return "零售商品頁，看不出發表時間"
+    if _NOT_NEW_LISTING.search(host):
+        return "比價、二手或批發網站，看不出發表時間"
     if _NOT_NEW_SOCIAL.search(host):
         return "社群貼文，看不出發表時間"
     if deal_page(url) or deal_page(title) or _NOT_NEW_GUIDE.search(text):
@@ -386,6 +397,11 @@ _YEAR_RE = re.compile(r"(?<!\d)(20[12]\d)(?!\d)")
 _GEN_RE = re.compile(r"\bgen(?:eration)?\.?\s*(\d{1,2})\b|第\s*(\d{1,2})\s*代", re.I)
 _LENOVO_CODE_RE = re.compile(r"\b1[3-8][A-Z]{2,4}?(\d{1,2})\b")  # 14IRL8、16IAX10、15ARP9：尾數是 Lenovo 的世代
 _HP_GEN_RE = re.compile(r"\bG(\d{1,2})[ia]?\b")  # HP EliteBook 840 G11、ZBook G1i（只用在 HP）
+# DI-060（12-28）：括號裡常寫的世代，處理器欄空白時也要看得出來
+_ORD_GEN_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\s*(?:gen(?:eration)?|edition)\b", re.I)  # 11th Edition、12th Gen
+_APPLE_CHIP_RE = re.compile(r"(?<![a-z0-9])m([1-9])(?:\s*(?:pro|max|ultra))?(?![a-z0-9])", re.I)  # MacBook Air 13 (M4)
+_DELL_NUM_RE = re.compile(r"(?<!\d)(\d{4,5})(?!\d)")  # XPS 13 (9340)、Latitude 7450、Dell 14 Plus (DB14250)（年份 20xx 不算）
+_RES_TXT_RE = re.compile(r"\d{3,4}\s*[x×*]\s*\d{3,4}", re.I)  # 型號裡的解析度不算型號數字
 
 
 def cpu_generation(cpu: Optional[str]) -> Optional[str]:
@@ -436,16 +452,18 @@ def _cpu_gen_one(cpu: Optional[str]) -> Optional[str]:
 
 
 def generation_marks(spec) -> dict:
-    """機型的世代記號（只放看得出的）：year（型號年份）、gen（Gen 數字、Lenovo 料號尾數、HP G 數字）、
-    cpu（處理器世代）、launch（上市年份）。"""
+    """機型的世代記號（只放看得出的）：year（型號年份）、gen（Gen 數字、Nth Gen／Edition、Lenovo 料號尾數、HP G 數字）、
+    cpu（處理器世代；Apple 處理器欄空白時看機型名稱的 M 晶片）、num（Dell 四位數型號）、launch（上市年份）。"""
     model = spec.model or ""
     out = {}
     years = set(_YEAR_RE.findall(model))
     if len(years) == 1:
         out["year"] = years.pop()
-    m = _GEN_RE.search(model)
+    from .brands import canonical_brand
+    brand = canonical_brand(spec.brand).lower()  # DI-091：Apple Inc.、蘋果也看得出 M 晶片
+    m = _GEN_RE.search(model) or _ORD_GEN_RE.search(model)
     if m:
-        out["gen"] = int(m.group(1) or m.group(2))
+        out["gen"] = int(next(g for g in m.groups() if g))
     else:
         m = _LENOVO_CODE_RE.search(model)
         if m and (spec.brand or "").lower().startswith("lenovo"):
@@ -455,8 +473,15 @@ def generation_marks(spec) -> dict:
             if m:
                 out["gen"] = int(m.group(1))
     cg = cpu_generation(spec.cpu_platform)
+    if not cg and brand == "apple":  # 處理器欄空白時看機型名稱裡的 M 晶片（DI-060）
+        chips = {f"apple-m{c}" for c in _APPLE_CHIP_RE.findall(model)}
+        cg = chips.pop() if len(chips) == 1 else None
     if cg:
         out["cpu"] = cg
+    if brand in ("dell", "alienware"):  # Dell 四位數型號 9340／9350 是不同代（DI-060）
+        nums = {n for n in _DELL_NUM_RE.findall(_RES_TXT_RE.sub(" ", model)) if not re.fullmatch(r"20[12]\d", n)}
+        if len(nums) == 1:
+            out["num"] = nums.pop()
     m = re.match(r"\s*(20\d\d)", spec.launch_period or "")
     if m:
         out["launch"] = int(m.group(1))
@@ -466,7 +491,7 @@ def generation_marks(spec) -> dict:
 def different_generation(a, b) -> Optional[str]:
     """兩筆是不是不同世代：年份、Gen、處理器世代有一項兩邊都有而且不同，或上市年份差 2 年以上。回傳原因或 None。"""
     ga, gb = generation_marks(a), generation_marks(b)
-    for k, label in (("year", "型號年份"), ("gen", "世代"), ("cpu", "處理器世代")):
+    for k, label in (("year", "型號年份"), ("gen", "世代"), ("cpu", "處理器世代"), ("num", "型號數字")):
         if k in ga and k in gb and ga[k] != gb[k]:
             return f"{label}不同（{ga[k]}／{gb[k]}）"
     if "launch" in ga and "launch" in gb and abs(ga["launch"] - gb["launch"]) >= 2:

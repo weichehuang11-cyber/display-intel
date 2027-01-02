@@ -285,7 +285,10 @@ keywords:
 report:
   subject_prefix: "[顯示器情報週報]"
   ongoing_days: 30          # 「持續討論中」回看天數
-  mobile_cards: 8           # 手機版「新機詳細規格」只顯示前幾款（有亮點、資料最完整的優先）
+  mobile_cards: 8           # 信裡「新機詳細規格」列前幾款（有亮點、資料最完整的優先；以前只管手機版）
+  mail_cards: 8             # 同上；有寫這個就用這個（DI-106，12-29：信電腦、手機同一份，其他款在 Excel「本週明細」與網頁版）
+  mail_max_models: 12       # 信裡「新機規格比較」列幾款（其他款在 Excel「比較表」與網頁版這一期）
+  mail_max_updates: 15      # 信裡「規格更新」列幾款（其他款在 Excel「本週摘要」「本週明細」）
   output_dir: output
   database: data/intel.sqlite
 

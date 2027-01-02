@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from statistics import median
 from typing import Iterable, Optional
 
+from .ihv import _low
 from .schema import Confidence, PanelRecord, PanelSpec
 
 # 追蹤的技術（名稱 → 判斷方式說明，給報告註腳用）
@@ -55,14 +56,38 @@ def completeness(rec: PanelRecord) -> tuple[int, int]:
     return total - len(missing_fields(rec)), total
 
 
+def model_identities(records) -> dict:
+    """分析頁「每款一筆」用的機型身分（DI-092，12-29）：同品牌、同 model_norm 的紀錄再依世代分開
+    （年份、Gen、M 晶片、Dell 型號數字不同就是不同款）；沒寫世代的那筆併進第一個不衝突的世代。
+    回傳 {id(紀錄): (品牌, model_norm, 世代組號)}。"""
+    from .verify import _norm, model_norm
+    from .derive import different_generation
+    from .brands import canonical_brand
+    groups: dict = {}
+    out: dict = {}
+    for r in sorted(records, key=lambda x: (x.key or "", x.first_seen)):
+        base = (_norm(canonical_brand(r.spec.brand)), model_norm(r.spec))
+        clusters = groups.setdefault(base, [])
+        for i, members in enumerate(clusters):
+            if not any(different_generation(m, r.spec) for m in members):
+                members.append(r.spec)
+                out[id(r)] = base + (i,)
+                break
+        else:
+            clusters.append([r.spec])
+            out[id(r)] = base + (len(clusters) - 1,)
+    return out
+
+
 def mature_completeness(records: list[PanelRecord], now: datetime, min_days: int = 30, max_days: int = 120) -> tuple[Optional[float], int]:
     """上市滿 30 天（且 120 天內）機型的平均完整度，以每款資料最完整的選配計算。回傳（比例, 款數）。"""
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     best: dict = {}
     for r in records:
         age = now - r.first_seen
         if r.confidence.rank >= Confidence.C.rank and timedelta(days=min_days) <= age <= timedelta(days=max_days):
-            k = (_norm(r.spec.brand), model_norm(r.spec))
+            k = ids[id(r)]
             best[k] = max(completeness(r)[0], best.get(k, 0))
     if not best:
         return None, 0
@@ -71,11 +96,12 @@ def mature_completeness(records: list[PanelRecord], now: datetime, min_days: int
 
 def to_fill(records: list[PanelRecord], now: datetime, days: int = 45, top: int = 5) -> list[dict]:
     """待補清單：近期機型中，重點欄位缺最多的幾款。"""
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     best: dict = {}
     for r in records:
         if r.first_seen >= now - timedelta(days=days) and r.confidence.rank >= Confidence.C.rank:
-            k = (_norm(r.spec.brand), model_norm(r.spec))
+            k = ids[id(r)]
             if k not in best or completeness(r)[0] > completeness(best[k])[0]:
                 best[k] = r  # 同機型多種選配時，以資料最完整的那筆代表
     recent = sorted(best.values(), key=lambda r: (completeness(r)[0], -r.first_seen.timestamp()))
@@ -94,12 +120,6 @@ def field_gap_rates(records: list[PanelRecord]) -> dict:
         rows.append({"label": label, "missing": miss, "total": total,
                      "pct": round(miss / total * 100, 1) if total else None})
     return {"total": total, "rows": rows}
-
-
-def _low(v) -> str:
-    if isinstance(v, list):
-        return " ".join(map(str, v)).lower()
-    return str(v or "").lower()
 
 
 def features(spec: PanelSpec) -> set[str]:
@@ -209,49 +229,69 @@ def standouts(rows: list[dict], db_records: Iterable[PanelRecord], period_start:
     return lines, tags
 
 
+def _model_count(recs: list[PanelRecord]) -> int:
+    """DI-107：「新機型數」數機型（同一款的不同螢幕選配算一款），和週報信頭卡片、group_by_model 同一套比對。"""
+    from .verify import _norm, model_norm
+    return len({(_norm(r.spec.brand), model_norm(r.spec)) for r in recs})
+
+
 def _period_stats(recs: list[PanelRecord]) -> dict:
     known = [r for r in recs if r.spec.panel_tech]
     refresh = [r.spec.refresh_hz for r in recs if r.spec.refresh_hz]
     sdr = [r.spec.sdr_nits for r in recs if r.spec.sdr_nits]
+    n_models = _model_count(recs)
     return {
-        "新機型數": len(recs),
-        "OLED 占比": (sum(1 for r in known if "OLED" in features(r.spec)) / len(known)) if known else None,
-        "刷新率中位數": median(refresh) if refresh else None,
-        "SDR 亮度中位數": median(sdr) if sdr else None,
+        "新機型數": (n_models, n_models),
+        "OLED 占比": ((sum(1 for r in known if "OLED" in features(r.spec)) / len(known)) if known else None, len(known)),
+        "刷新率中位數": (median(refresh) if refresh else None, len(refresh)),
+        "SDR 亮度中位數": (median(sdr) if sdr else None, len(sdr)),
     }
 
 
-def week_over_week(records: list[PanelRecord], period_start: datetime, days: int = 7) -> list[dict] | None:
-    """本期與前一期比較。前一期沒有資料時回傳 None（資料累積中）。"""
-    prev_start = period_start - timedelta(days=days)
-    cur = [r for r in records if r.first_seen >= period_start and r.confidence.rank >= Confidence.C.rank]
-    prev = [r for r in records if prev_start <= r.first_seen < period_start and r.confidence.rank >= Confidence.C.rank]
+def week_over_week(records: list[PanelRecord], period_start: datetime, days: int = 7,
+                   prev_start: datetime | None = None, cur: list[PanelRecord] | None = None,
+                   prev: list[PanelRecord] | None = None, min_n: int = 0) -> list[dict] | None:
+    """本期與前一期比較。前一期沒有資料時回傳 None（資料累積中）。prev_start：上一期起點（DI-089：上上次寄出時間）。
+    DI-107（12-29）：cur／prev 直接給「本期新機」「上一期新機」的紀錄（週報用，和信頭同一套排除規則）；
+    沒給才照舊用 first_seen 篩（網頁版的最近 7 天）。min_n：任一邊樣本少於這個數就不畫箭頭，只寫樣本太少。"""
+    prev_start = prev_start or period_start - timedelta(days=days)
+    if cur is None:
+        cur = [r for r in records if r.first_seen >= period_start and r.confidence.rank >= Confidence.C.rank]
+    if prev is None:
+        prev = [r for r in records if prev_start <= r.first_seen < period_start and r.confidence.rank >= Confidence.C.rank]
     if not prev:
         return None
     a, b = _period_stats(cur), _period_stats(prev)
     out = []
     for k in a:
-        now_v, old_v = a[k], b[k]
+        (now_v, n_now), (old_v, n_old) = a[k], b[k]
         fmt = (lambda v: f"{v:.0%}") if "占比" in k else (lambda v: f"{v:g}" + ("Hz" if "刷新" in k else " nits" if "亮度" in k else ""))
         if now_v is None or old_v is None:
             arrow, delta = "", ""
+        elif min(n_now, n_old) < min_n:
+            arrow, delta = "", f"樣本太少（{min(n_now, n_old)} 款），不比較"
         else:
             diff = now_v - old_v
             arrow = "▲" if diff > 0 else "▼" if diff < 0 else "＝"
             delta = (f"{diff * 100:+.0f} 個百分點" if "占比" in k else f"{diff:+g}")
         out.append({"metric": k, "now": fmt(now_v) if now_v is not None else "—",
-                    "prev": fmt(old_v) if old_v is not None else "—", "arrow": arrow, "delta": delta})
+                    "prev": fmt(old_v) if old_v is not None else "—", "arrow": arrow, "delta": delta,
+                    "n_now": n_now, "n_prev": n_old})
     return out
 
 
-def tech_mentions(records: list[PanelRecord], period_start: datetime, compare_days: int = 30) -> list[dict]:
+def tech_mentions(records: list[PanelRecord], period_start: datetime, compare_days: int = 30,
+                  cur: list[PanelRecord] | None = None, base: list[PanelRecord] | None = None) -> list[dict]:
     """技術提及率：本期新機型中有多少比例提到該技術，對照前 30 天。
 
     「提及率」而非「採用率」：報導沒提到不代表沒有。
+    DI-107：週報傳 cur（本期新機）與 base（前 30 天寄出過的新機），和信頭的新機同一套規則。
     """
-    cur = [r for r in records if r.first_seen >= period_start and r.confidence.rank >= Confidence.C.rank]
-    base = [r for r in records if period_start - timedelta(days=compare_days) <= r.first_seen < period_start
-            and r.confidence.rank >= Confidence.C.rank]
+    if cur is None:
+        cur = [r for r in records if r.first_seen >= period_start and r.confidence.rank >= Confidence.C.rank]
+    if base is None:
+        base = [r for r in records if period_start - timedelta(days=compare_days) <= r.first_seen < period_start
+                and r.confidence.rank >= Confidence.C.rank]
     out = []
     for f, desc in FEATURES:
         c = sum(1 for r in cur if f in features(r.spec))
@@ -289,43 +329,53 @@ def rumor_tracker(records: list[PanelRecord], now: datetime, days: int = 90) -> 
     return sorted(out, key=lambda x: x["first_seen"], reverse=True)
 
 
-GLOSSARY = {
-    "OLED": "有機發光二極體，每個像素自己發光，黑色更純、對比更高。",
-    "Tandem OLED": "兩層發光層疊在一起，亮度更高、壽命更長、較省電。",
-    "Mini LED": "用上千顆小型 LED 做背光的 LCD，可分區控光，亮度高。",
-    "IPS": "LCD 的一種，可視角度廣、色彩穩定，筆電最常見。",
-    "nits": "亮度單位。一般室內約 300–400 nits 足夠，戶外或 HDR 需要更高。",
-    "DCI-P3": "電影業使用的色域標準，比 sRGB 更廣，覆蓋率越高顏色越鮮豔。",
-    "sRGB": "網頁與一般內容的標準色域。",
-    "ΔE（Delta E）": "色彩誤差，數字越小越準，小於 2 一般人難以分辨。",
-    "PWM 調光": "用快速開關調整亮度，頻率太低可能讓敏感的人眼睛疲勞。",
-    "DC 調光": "直接調整電流來控制亮度，不會閃爍。",
-    "VRR": "可變刷新率，畫面更新與顯示卡同步，減少撕裂；G-SYNC、FreeSync 都屬於此類。",
-    "LTPO": "可在 1Hz 到 120Hz 間切換的背板技術，靜態畫面時省電。",
-    "PPI": "每英吋像素數，越高越細緻。由解析度和尺寸計算。",
-    "LRR": "Intel Low Refresh Rate，畫面靜止或變化少時降低刷新率以省電；不同版本的切換範圍與平順度不同。",
-    "DPST": "Intel Display Power Saving Technology，依畫面內容調降背光並補償對比，以降低 LCD 耗電。",
-    "OPST": "Intel OLED Power Saving Technology，針對 OLED 面板的節能技術。",
-    "PSR／Panel Replay": "面板自刷新：畫面不變時由面板自行維持影像，讓顯示輸出暫停以省電。",
-    "MUX／Advanced Optimus": "讓獨立顯示卡直接輸出到螢幕，遊戲延遲較低、效能較好；一般 Optimus 則經過內顯轉送。",
-    "Intel Evo": "Intel 筆電認證，對螢幕、續航、喚醒速度等有最低要求。",
-    "Copilot+ PC": "Microsoft 的 AI PC 認證，需要具備一定效能的 NPU。",
-    "G8.6 世代線": "第 8.6 代面板產線，玻璃基板較大，可更有效率地切割筆電尺寸 OLED。",
+# DI-111（12-29）：名詞解釋只有這一份（信、Excel、網頁「怎麼用」、機型頁都用它；以前信和網頁各一份、寫法不同）。
+# 名稱沿用網頁版；信那份獨有的平台縮寫（LRR、DPST、OPST、PSR、MUX、Evo、Copilot+）、DC 調光、G8.6 也併進來，一條不少。
+TERMS = [
+    ("OLED", "自發光：每個像素自己亮、不需要背光；黑色可以整個關掉，所以對比很高。同一畫面長時間顯示有烙印（殘影）風險。"),
+    ("Tandem OLED（雙層 OLED）", "兩層發光層串疊。同樣亮度下每層電流較小，壽命與峰值亮度較好、也較省電；代價是成本較高。"),
+    ("Mini LED", "仍是 LCD，背光改成大量小 LED、分區控制明暗（區域調光），亮度與對比比一般 LCD 好；亮的東西旁邊可能有光暈。"),
+    ("LCD 與 IPS", "LCD 靠背光加液晶控制亮暗；IPS 是液晶排列方式之一，斜看色偏小，筆電最常見。"),
+    ("LTPO", "低溫多晶氧化物背板（驅動像素的電晶體），刷新率可以降到很低（例如 1Hz），畫面不動時省電。"),
+    ("IGZO（氧化物背板）", "用銦鎵鋅氧化物做的電晶體背板，漏電小，適合高解析度與低刷新率省電。"),
+    ("刷新率（Hz）", "畫面每秒更新幾次。120Hz 以上捲動、遊戲較順；高刷新率面板通常也較耗電。"),
+    ("VRR（可變刷新率）", "螢幕跟著顯示卡送出的張數調整刷新率，減少撕裂和卡頓；G-SYNC、FreeSync、Adaptive-Sync 都屬於這類。"),
+    ("亮度（nits）", "nits＝cd/m²。SDR 亮度是一般畫面的亮度；HDR 峰值多半是小面積、短時間的最高亮度，兩個數字不能直接比。"),
+    ("色域（sRGB、DCI-P3、Adobe RGB）", "能顯示的顏色範圍，數字是相對該標準的百分比；有的寫覆蓋率、有的寫面積比，不一定能直接比。"
+     "sRGB 是網頁與一般內容的標準，DCI-P3 是電影業標準、比 sRGB 廣。"),
+    ("色準 ΔE", "顯示的顏色和標準顏色差多少，越小越準，常以 ΔE<2 當肉眼難辨的門檻。各家量的色塊和軟體不同，不同來源只能參考。"),
+    ("對比", "最亮和最暗的比值。OLED 黑色幾乎不亮，常寫 1,000,000:1，多半是行銷數字。"),
+    ("PWM 調光", "用快速開關調暗螢幕。頻率越低，對閃爍敏感的人越容易不舒服；頻率越高越好。"),
+    ("DC 調光", "直接調整電流控制亮度，不會閃爍。"),
+    ("PPI（像素密度）", "每英吋幾個像素，由解析度和尺寸計算；解析度一樣時，螢幕越小 PPI 越高。"),
+    ("面板料號", "面板廠給每一種面板的型號，查得到原廠規格；同一款筆電可能用不同廠的面板。"),
+    ("EDID", "螢幕回報給電腦的識別資料，裡面有廠商代碼（例如 BOE、SDC）和產品代碼，可以用來判斷面板廠。"),
+    ("LRR", "Intel Low Refresh Rate：畫面靜止或變化少時降低刷新率省電；不同版本的切換範圍與平順度不同。"),
+    ("DPST", "Intel Display Power Saving Technology：依畫面內容調降背光並補償對比，降低 LCD 耗電。"),
+    ("OPST", "Intel OLED Power Saving Technology：針對 OLED 面板的節能技術。"),
+    ("PSR／Panel Replay", "面板自刷新：畫面不變時由面板自己維持影像，讓顯示輸出暫停以省電。"),
+    ("MUX／Advanced Optimus", "獨顯直連：讓獨立顯示卡直接輸出到螢幕，遊戲延遲較低；一般 Optimus 經過內顯轉送。"),
+    ("Intel Evo", "Intel 筆電認證，對螢幕、續航、喚醒速度等有最低要求。"),
+    ("Copilot+ PC", "Microsoft 的 AI PC 認證，需要一定效能的 NPU。"),
+    ("G8.6 世代線", "第 8.6 代面板產線，玻璃基板較大，切割筆電尺寸 OLED 比較有效率。"),
+    ("可信度 A～E", "本站的標示：A 官方、B 實測（評測、拆機）、C 媒體報導、D 傳聞、E 待確認（不列進週報）。"),
+    ("傳聞證實", "本站的分類：之前只有傳聞的機型，後來有官方或可信來源證實。"),
+]
+GLOSSARY = dict(TERMS)
+# 信尾／Excel：報告裡出現哪些字才列哪個名詞（小寫比對）。DI-117：LRR、DPST、OPST、PSR 以前誤把整段說明當比對字，永遠列不出來
+TERM_NEEDLES = {
+    "OLED": ["oled"], "Tandem OLED（雙層 OLED）": ["tandem"], "Mini LED": ["mini led"], "LCD 與 IPS": ["ips"],
+    "LTPO": ["ltpo"], "IGZO（氧化物背板）": ["igzo"], "VRR（可變刷新率）": ["sync", "vrr"], "亮度（nits）": ["nits"],
+    "色域（sRGB、DCI-P3、Adobe RGB）": ["dci-p3", "srgb"], "色準 ΔE": ["δe"], "PWM 調光": ["pwm"], "DC 調光": ["dc 調光"],
+    "PPI（像素密度）": ["ppi"], "LRR": ["lrr"], "DPST": ["dpst"], "OPST": ["opst"], "PSR／Panel Replay": ["psr", "panel replay"],
+    "MUX／Advanced Optimus": ["獨顯直連", "mux"], "Intel Evo": ["evo"], "Copilot+ PC": ["copilot+"], "G8.6 世代線": ["8.6"],
 }
 
 
 def glossary_for(text: str) -> list[tuple[str, str]]:
-    """只列出報告中實際出現的名詞。"""
+    """只列出報告中實際出現的名詞（順序照 TERMS）。"""
     t = text.lower()
-    keys = {"OLED": "oled", "Tandem OLED": "tandem", "Mini LED": "mini led", "IPS": "ips", "nits": "nits",
-            "DCI-P3": "dci-p3", "sRGB": "srgb", "ΔE（Delta E）": "δe", "PWM 調光": "pwm", "DC 調光": "dc 調光",
-            "VRR": "sync", "LTPO": "ltpo", "PPI": "ppi", "G8.6 世代線": "8.6",
-            "LRR": "Intel Low Refresh Rate，畫面靜止或變化少時降低刷新率以省電；不同版本的切換範圍與平順度不同。",
-    "DPST": "Intel Display Power Saving Technology，依畫面內容調降背光並補償對比，以降低 LCD 耗電。",
-    "OPST": "Intel OLED Power Saving Technology，針對 OLED 面板的節能技術。",
-    "PSR／Panel Replay": "面板自刷新：畫面不變時由面板自行維持影像，讓顯示輸出暫停以省電。",
-    "MUX／Advanced Optimus": "獨顯直連", "Intel Evo": "evo", "Copilot+ PC": "copilot+"}
-    return [(k, GLOSSARY[k]) for k, needle in keys.items() if needle in t]
+    return [(k, GLOSSARY[k]) for k, _ in TERMS if any(n in t for n in TERM_NEEDLES.get(k, []))]
 
 
 # ---------- 季度趨勢 ----------
@@ -343,7 +393,8 @@ def quarter_of(rec: PanelRecord) -> Optional[str]:
     if m and 1 <= int(m.group(2)) <= 12:
         return f"{m.group(1)} Q{(int(m.group(2)) - 1) // 3 + 1}"
     if rec.announced:
-        return f"{rec.announced.year} Q{(rec.announced.month - 1) // 3 + 1}"
+        d = _tw_date(rec.announced)  # DI-094：台灣時間 1/1 凌晨發表的算新的一季
+        return f"{d.year} Q{(d.month - 1) // 3 + 1}"
     return None
 
 
@@ -389,7 +440,15 @@ def _res_bucket(r):
 
 def _aspect_bucket(r):
     a = r.aspect_ratio
-    return a if a in ("16:10", "16:9", "3:2") else ("其他" if a else None)
+    if a in ("16:10", "16:9", "3:2"):
+        return a
+    try:  # DI-096（12-29）：MacBook 的 2560x1664、3024x1964（約 1.54）在 3:2 和 16:10 之間，另成一桶，不算其他
+        w, h = (int(x) for x in str(a).split(":"))
+        if 1.52 <= max(w, h) / min(w, h) <= 1.58:
+            return "約 16:10"
+    except (ValueError, ZeroDivisionError):
+        pass
+    return "其他" if a else None
 
 
 def _surface_bucket(r):
@@ -445,12 +504,13 @@ def price_spec_matrix(records: list, min_priced: int = 3) -> dict | None:
     以機型為單位：價格取各選配最低起價，規格取資料最完整的選配。有標價的機型不到 min_priced 款時不顯示。
     """
     from statistics import median
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     models: dict = {}
     for r in records:
         if r.confidence.rank < Confidence.C.rank:
             continue
-        k = (_norm(r.spec.brand), model_norm(r.spec))
+        k = ids[id(r)]
         m = models.setdefault(k, {"best": r, "price": None})
         if completeness(r)[0] > completeness(m["best"])[0]:
             m["best"] = r
@@ -490,7 +550,7 @@ TREND_DIMENSIONS = [
     ("面板技術", _tech_bucket, ["OLED", "Mini LED", "LCD"]),
     ("刷新率", _refresh_bucket, ["60Hz", "90–120Hz", "144–180Hz", "240Hz 以上"]),
     ("解析度", _res_bucket, ["FHD 級", "2K–2.5K", "2.8K–3.2K", "4K 級"]),
-    ("長寬比", _aspect_bucket, ["16:10", "16:9", "3:2", "其他"]),
+    ("長寬比", _aspect_bucket, ["16:10", "約 16:10", "16:9", "3:2", "其他"]),
     ("表面處理", _surface_bucket, ["AG", "AGLR", "BV／AR"]),
     ("面板廠", lambda r: r.maker, None),
     ("價格帶", _price_bucket, None),  # 分類名稱依 config 的價格帶分界，於 quarterly_trends 內排序
@@ -510,7 +570,8 @@ def quarterly_trends(records: list[PanelRecord], max_quarters: int = 4, min_mode
     eligible_keys：統一口徑——只計入「回溯搜尋（新機發表新聞）找到的機型」與「文章寫明上市季度／月份」的機型。
     平常新聞會混進評測、討論與舊機型，若直接以蒐集日期計入當季，會讓當季的分布失真。
     """
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     best: dict = {}
     for r in records:
         q = quarter_of(r)
@@ -518,7 +579,7 @@ def quarterly_trends(records: list[PanelRecord], max_quarters: int = 4, min_mode
             continue
         if eligible_keys is not None and r.key not in eligible_keys and not launch_quarter_precise(r):
             continue
-        k = (_norm(r.spec.brand), model_norm(r.spec))
+        k = ids[id(r)]
         if k not in best or completeness(r)[0] > completeness(best[k])[0]:
             best[k] = r
     by_q: dict[str, list] = {}
@@ -553,23 +614,6 @@ def quarterly_trends(records: list[PanelRecord], max_quarters: int = 4, min_mode
 
 
 # ---------- 交叉分析（11/30 使用者回饋：趨勢之外，把不同規格交叉看）----------
-
-def trend_models(records: list[PanelRecord], eligible_keys: set | None = None, max_quarters: int = 4) -> list[PanelRecord]:
-    """和季度趨勢同一個口徑的機型清單：最近 max_quarters 季、可信度 C 以上、每款取資料最完整的選配。"""
-    from .verify import _norm, model_norm
-    best: dict = {}
-    for r in records:
-        q = quarter_of(r)
-        if not q or r.confidence.rank < Confidence.C.rank:
-            continue
-        if eligible_keys is not None and r.key not in eligible_keys and not launch_quarter_precise(r):
-            continue
-        k = (_norm(r.spec.brand), model_norm(r.spec))
-        if k not in best or completeness(r)[0] > completeness(best[k])[0]:
-            best[k] = r
-    quarters = sorted({quarter_of(r) for r in best.values()})[-max_quarters:]
-    return [r for r in best.values() if quarter_of(r) in quarters]
-
 
 def _brand_bucket(r):
     """品牌（第一個字是標準品牌時只取品牌，例如「Acer Swift Air 14」→ Acer）。"""
@@ -625,7 +669,7 @@ DIMENSIONS = [
     ("面板技術", _tech_bucket, TECH_ORDER),
     ("刷新率", _refresh_bucket, ["60Hz", "90–120Hz", "144–180Hz", "240Hz 以上"]),
     ("解析度", _res_bucket, ["FHD 級", "2K–2.5K", "2.8K–3.2K", "4K 級"]),
-    ("長寬比", _aspect_bucket, ["16:10", "16:9", "3:2", "其他"]),
+    ("長寬比", _aspect_bucket, ["16:10", "約 16:10", "16:9", "3:2", "其他"]),
     ("表面處理", _surface_bucket, None),
     ("SDR 亮度", _sdr_bucket, ["<400 nits", "400–599", "600–999", "≥1000"]),
     ("色域", _gamut_bucket, ["P3 ≥95%", "P3 70–94%", "P3 <70%", "sRGB ≥100%", "sRGB <100%"]),
@@ -669,12 +713,13 @@ def cramers_v(rows: list[dict], cols: list[str]) -> float | None:
 
 def cross_models(records: list[PanelRecord]) -> list[PanelRecord]:
     """交叉分析與綜合比較的口徑：資料庫內可信度 C 以上的機型，每款取資料最完整的選配（不限季度，樣本比季度趨勢大）。"""
-    from .verify import _norm, model_norm
+    records = list(records)
+    ids = model_identities(records)  # DI-092：同機型不同世代不合在一起
     best: dict = {}
     for r in records:
         if r.confidence.rank < Confidence.C.rank:
             continue
-        k = (_norm(r.spec.brand), model_norm(r.spec))
+        k = ids[id(r)]
         if k not in best or completeness(r)[0] > completeness(best[k])[0]:
             best[k] = r
     return list(best.values())
@@ -804,10 +849,20 @@ PERIOD_CHOICES = [("", "全部期間"), ("7", "最近 7 天"), ("30", "最近 30
                   ("180", "最近 180 天"), ("365", "最近一年")]
 
 
+def _tw_date(d):
+    """DI-094（12-29）：先換成台灣時間再取日期（沒寫時區的當 UTC）；UTC 晚上 4 點以後在台灣已經是隔天。"""
+    if d is None:
+        return None
+    if not isinstance(d, datetime):
+        return d
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo("Asia/Taipei")).date()
+
+
 def record_date(r: PanelRecord):
-    """自訂期間用的日期：有發表日用發表日，否則用第一次看到的日期（只取日期，不管時區）。"""
-    d = r.announced or r.first_seen
-    return d.date() if d else None
+    """自訂期間用的日期：有發表日用發表日，否則用第一次看到的日期（台灣時間的日期，DI-094）。"""
+    return _tw_date(r.announced or r.first_seen)
 
 
 def parse_period(p: str = "", start: str = "", end: str = "", today=None) -> dict:

@@ -43,7 +43,6 @@ BRAND_DOMAINS = {
 # 深度評測網站（常列出面板型號與實測數據）
 REVIEW_DOMAINS = ["notebookcheck.net", "notebookcheck.org", "notebookcheck.com", "laptopmedia.com",
                   "ultrabookreview.com", "rtings.com", "tomshardware.com", "pcmag.com"]
-REVIEW_HINTS = ("notebookcheck", "review", "rtings", "laptopmedia", "tomshardware", "pcmag", "評測", "评测", "レビュー")
 # 面板原廠規格可以補的欄位（只填空白，不覆蓋整機資料）
 PANEL_SPEC_FIELDS = ["panel_maker", "panel_tech", "sdr_nits", "hdr_peak_nits", "contrast", "srgb_pct", "dci_p3_pct",
                      "adobe_rgb_pct", "ntsc_pct", "color_depth_bit", "color_depth_desc", "response_ms", "surface",
@@ -51,14 +50,40 @@ PANEL_SPEC_FIELDS = ["panel_maker", "panel_tech", "sdr_nits", "hdr_peak_nits", "
                      "edp_version", "panel_power_w"]
 
 
+# DI-080：官方網域底下的使用者討論區、商店不算官方（community.frame.work、h30434.www3.hp.com、forums.lenovo.com）
+# DI-080（12-29）：品牌自己的商店（store.asus.com、shop.lenovo.com）列規格，仍算官方，不在這張表裡
+NOT_OFFICIAL_LABELS = ("community", "communities", "forum", "forums", "discussions", "answers", "h30434")
+# DI-080（12-29）：這些科技媒體的評測頁（網址有 /review、或標題寫評測）算評測（B）；同站的新聞仍是媒體（C）。
+# 一般部落格、折價券頁標題寫 review 不算（只看這張表）。
+REVIEW_MEDIA_DOMAINS = ["laptopmag.com", "techradar.com", "pcworld.com", "digitaltrends.com", "tomsguide.com",
+                        "theverge.com", "engadget.com", "cnet.com", "zdnet.com", "windowscentral.com", "techspot.com",
+                        "trustedreviews.com", "expertreviews.co.uk", "techadvisor.com", "pcgamer.com", "anandtech.com",
+                        "kitguru.net", "computerbase.de", "chip.de", "golem.de", "lesnumeriques.com", "ithome.com.tw",
+                        "techbang.com", "kocpc.com.tw", "4gamers.com.tw", "pcmarket.com.hk", "pc.watch.impress.co.jp"]
+REVIEW_HINTS = ("review", "評測", "评测", "レビュー")
+
+
+def _host_in(host: str, domain: str) -> bool:
+    """host 是 domain 本身或它的子網域（fakehp.com、myapple.com 不算 hp.com、apple.com）。"""
+    return host == domain or host.endswith("." + domain)
+
+
 def source_type_for(url: str, title: str, brand: str | None) -> str:
-    host = urlsplit(url).netloc.lower()
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
     b = (brand or "").lower().split()[0] if brand else ""
-    if any(host.endswith(d) for d in BRAND_DOMAINS.get(b, [])):
-        return "official"
-    hay = (url + " " + title).lower()
-    if any(h in hay for h in REVIEW_HINTS):
+    for d in BRAND_DOMAINS.get(b, []):
+        if _host_in(host, d):
+            sub = host[:-len(d)].rstrip(".").split(".") if host != d else []
+            if not any(lbl in NOT_OFFICIAL_LABELS for lbl in sub):
+                return "official"
+    # 評測（B）只看網域白名單；網址或標題寫 review 的一般網頁（部落格、折價券頁）算媒體（C）
+    if any(_host_in(host, d) for d in REVIEW_DOMAINS):
         return "review"
+    if any(_host_in(host, d) for d in REVIEW_MEDIA_DOMAINS):
+        path = urlsplit(url).path.lower()
+        t = (title or "").lower()
+        if "/review" in path or "/test" in path or any(h in t for h in REVIEW_HINTS):
+            return "review"
     return "media"
 
 

@@ -19,6 +19,28 @@ def _norm(s) -> str:
     return re.sub(r"[\s\-_()（）®™]+", "", str(s or "")).lower()
 
 
+# DI-081：「15"」「15 inch」「15-inch」「15吋」是同一個寫法；「2-in-1」不動
+_INCH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:\"|”|″|''|-?\s*inch(?:es)?\b|吋|英寸|인치)", re.I)
+
+
+def strip_inch(s) -> str:
+    return _INCH_RE.sub(r"\1", str(s or ""))
+
+
+# DI-060（12-29）：同一個世代的不同寫法——「Gen 13」「13th Gen」「(13th Generation)」都寫成 Gen 13；
+# 「Surface Laptop (7th Edition)」寫成 Surface Laptop 7（微軟官方就是這兩種叫法）。「13th Gen Intel」是處理器，不動。
+_ORD_GEN_TXT = re.compile(r"[（(]?\s*\b(\d{1,2})(?:st|nd|rd|th)\s*gen(?:eration)?\b(?!\s*(?:intel|core|amd|ryzen))\s*[）)]?", re.I)
+_GEN_TXT = re.compile(r"\bgen(?:eration)?\.?\s*(\d{1,2})\b", re.I)
+_ORD_ED_TXT = re.compile(r"[（(]?\s*\b(\d{1,2})(?:st|nd|rd|th)\s*edition\b\s*[）)]?", re.I)
+
+
+def canon_generation(model: str) -> str:
+    m = _ORD_GEN_TXT.sub(lambda x: f" Gen {x.group(1)} ", model or "")
+    m = _GEN_TXT.sub(lambda x: f"Gen {x.group(1)}", m)
+    m = _ORD_ED_TXT.sub(lambda x: f" {x.group(1)} ", m)
+    return re.sub(r"\s+", " ", m).strip()
+
+
 def tech_family(tech: str | None) -> str:
     t = (tech or "").lower()
     if "oled" in t:
@@ -33,7 +55,7 @@ def model_norm(spec: PanelSpec) -> str:
 
     例如「ASUS ProArt P16（H7607）」與「ProArt P16」→ 都變成 "proartp16"。
     """
-    model = re.sub(r"[（(][^）)]*[）)]", " ", spec.model or "")
+    model = strip_inch(re.sub(r"[（(][^）)]*[）)]", " ", spec.model or ""))
     brand = (spec.brand or "").strip()
     if brand and model.lower().lstrip().startswith(brand.lower()):
         model = model.lstrip()[len(brand):]
@@ -53,10 +75,10 @@ _SKU_TAILS = [re.compile(r"^(.*\b[a-z]{2,4}\d{2}-\d{2}[a-z]?)-[a-z0-9]{3,5}$", r
 def model_core(spec: PanelSpec) -> str:
     """比對用的機型核心：括號裡的字留著（年份、世代 2026、M26、UX5406 有意義）、韓文系列名換成英文、去掉料號字尾。
     只用來判斷兩筆是不是同一款（compatible），紀錄的 key 仍用 model_norm，舊連結不會變。"""
-    model = spec.model or ""
+    model = canon_generation(spec.model or "")
     for ko, en in _KO_WORDS:
         model = model.replace(ko, en)
-    model = re.sub(r"[（()）]", " ", model).strip()
+    model = strip_inch(re.sub(r"[（()）]", " ", model)).strip()
     brand = (spec.brand or "").strip()
     if brand and model.lower().startswith(brand.lower()):
         model = model[len(brand):].strip()
@@ -89,9 +111,15 @@ def distinct_option(a: PanelSpec, b: PanelSpec) -> bool:
     return a.touch is not None and b.touch is not None and a.touch != b.touch
 
 
+def same_brand(a: PanelSpec, b: PanelSpec) -> bool:
+    """品牌比對用標準品牌（DI-091：華碩／ASUS、Apple Inc.／Apple 算同一個）。"""
+    from .brands import canonical_brand
+    return _norm(canonical_brand(a.brand)) == _norm(canonical_brand(b.brand))
+
+
 def compatible(a: PanelSpec, b: PanelSpec) -> bool:
     """是否可能是同一款機型的同一種面板（缺少的欄位視為相容）。"""
-    if _norm(a.brand) != _norm(b.brand):
+    if not same_brand(a, b):
         return False
     same = (model_norm(a) and model_norm(a) == model_norm(b)) or (model_core(a) and model_core(a) == model_core(b))
     if not same:
@@ -138,14 +166,27 @@ def dedupe_articles(articles: list[RawArticle], db: DB, threshold: float = 0.85)
     candidates = sorted((a for a in articles if a.url not in seen_urls),
                         key=lambda a: (-rank.get(a.source_type, 0), -(len(a.content))))
     kept: list[RawArticle] = []
-    titles = [_norm(t) for t in db.recent_titles()]
+    titles = [(_norm(t), _title_numbers(t)) for t in db.recent_titles()]
     for a in candidates:
-        t = _norm(a.title)
-        if any(SequenceMatcher(None, t, o).ratio() >= threshold for o in titles):
+        t, nums = _norm(a.title), _title_numbers(a.title)
+        # DI-090（12-29）：標題很像、但裡面的數字型號不同（Vivobook S14／S16、M4／M5、15／17 吋）是不同機型，不是轉載
+        if any(SequenceMatcher(None, t, o).ratio() >= threshold and nums == on for o, on in titles):
             continue
         kept.append(a)
-        titles.append(t)
+        titles.append((t, nums))
     return kept
+
+
+_TITLE_NUM_RE = re.compile(r"[a-z]*\d+(?:\.\d+)?[a-z]*", re.I)
+
+
+def _title_numbers(title) -> frozenset:
+    """標題裡帶數字的詞（S14、M5、16、2026、Gen10），比對轉載用；大小寫不分、吋的寫法統一。"""
+    t = _TITLE_INCH_RE.sub(r"\1", str(title or "")).lower()
+    return frozenset(_TITLE_NUM_RE.findall(t))
+
+
+_TITLE_INCH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:\"|”|″|-?\s*inch(?:es)?\b|吋|英寸)", re.I)
 
 
 def _derived(rec: PanelRecord) -> PanelRecord:
@@ -156,6 +197,10 @@ def _derived(rec: PanelRecord) -> PanelRecord:
     rec.ppi = derive.ppi(s.res_w, s.res_h, rec.size_corrected or s.size_inch)
     rec.pixel_count = s.res_w * s.res_h if s.res_w and s.res_h else None
     rec.aspect_ratio = derive.aspect_ratio(s.res_w, s.res_h)
+    if s.res_w and s.res_h and s.res_w < s.res_h:  # DI-096：標出來，人工更正時改回橫的寫法
+        note = f"解析度寬高寫顛倒（{s.res_w}x{s.res_h}），比例照 {s.res_h}x{s.res_w} 算"
+        if note not in rec.flags:
+            rec.flags.append(note)
     rec.density_class = derive.density_class(rec.ppi)
     rec.panel_maker_inferred = None
     rec.size_inferred = None
@@ -348,7 +393,7 @@ def merge_panel(db: DB, spec: PanelSpec, conf: Confidence, article: RawArticle, 
             tag = f"{spec.refresh_hz:g}hz" if spec.refresh_hz else ("touch" if spec.touch else "opt")
             if derive.different_generation(db.get_panel(key).spec, spec):  # 不同世代：用世代當區別（DI-020）
                 g = derive.generation_marks(spec)
-                tag = next((f"{k[0]}{g[k]}" for k in ("year", "gen", "cpu", "launch") if k in g), tag)
+                tag = next((f"{k[0]}{g[k]}" for k in ("year", "gen", "cpu", "num", "launch") if k in g), tag)
             key = f"{base}|{tag}"
             while db.get_panel(key):
                 key, n = f"{base}|{tag}{n}", n + 1
@@ -454,6 +499,7 @@ def consolidate(db: DB) -> int:
         target.flags = list(dict.fromkeys(target.flags + r.flags))[-20:]
         db.put_panel(_derived(target))
         db.conn.execute("DELETE FROM panels WHERE key = ?", (r.key,))
+        db.record_move(r.key, target.key)  # DI-066：網頁的筆記、關注照這張表找到現在那一筆
         removed += 1
     return removed
 

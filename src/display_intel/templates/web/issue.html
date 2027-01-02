@@ -1,7 +1,8 @@
 {% extends "base.html" %}{% block title %}{{ d }} 週報{% endblock %}{% block body %}
 <nav class="pager"><a href="/issues">← 全部期數</a>{% if prev %}<a href="/issue/{{ prev }}">上一期 {{ prev }}</a>{% endif %}{% if next %}<a href="/issue/{{ next }}">下一期 {{ next }}</a>{% endif %}</nav>
-<h1>{{ d }} 週報</h1><p class="muted"><a href="/innovation/new?from={{ ("/issue/" ~ d)|urlencode }}&amp;t={{ (d ~ " 週報")|urlencode }}">記到發想室</a></p><p class="muted">規格以目前資料庫最新、已合併與人工更正後為準；之後的合併與更正會讓筆數和當時寄出的信略有不同。</p>
+<h1>{{ d }} 週報</h1>{% if issue.mail_date %}<p class="muted">這期當時寄出的信主旨寫 {{ issue.mail_date }}（排程延遲到隔天凌晨才寄）；網頁一律用排程那天。</p>{% endif %}<p class="muted"><a href="/innovation/new?from={{ ("/issue/" ~ d)|urlencode }}&amp;t={{ (d ~ " 週報")|urlencode }}">記到發想室</a></p><p class="muted">規格以目前資料庫最新、已合併與人工更正後為準；之後的合併與更正會讓筆數和當時寄出的信略有不同。</p>
 {% macro src(r) %}{% if r.source_url %}<a href="{{ r.source_url }}" rel="noopener noreferrer" target="_blank">{{ r.source_name or "原文" }}</a>{% else %}{{ r.source_name }}{% endif %}{% endmacro %}
+{% if issue.sent %}<p class="muted sentnums">當時寄出的信：{{ issue.sent }}（下面是用現在的資料重算的，數字可能不同）</p>{% endif %}
 {% for key, label in sections %}{% set cards = issue.sections[key] %}{% if cards %}<h2 id="{{ key }}">{{ label }}（{{ cards|length }}）</h2>
 {% for c in cards %}<div class="card" data-srcw="{{ c.source_name or "" }}" data-sec="{{ key }}" data-i="{{ loop.index0 }}"><b><a href="/model?k={{ c.key|urlencode }}">{{ c.brand }} {{ c.model }}</a></b><span class="tag">{{ c.confidence }}</span>
 {% for v in [c.screen, c.bright, c.gamut, c.panel, c.touch, c.price, c.derived] %}{% if v %}<div>{{ v }}</div>{% endif %}{% endfor %}
@@ -13,7 +14,7 @@
 {% if issue.industry %}<h2 id="industry">產業動態（{{ issue.industry|length }}）</h2><div class="scroll"><table class="data"><tr><th>標題</th><th>重點</th><th>可信度</th><th>出處</th></tr>
 {% for r in issue.industry %}<tr data-srcw="{{ r.source_name or "" }}" data-sec="industry" data-i="{{ loop.index0 }}"><td>{{ r.title }}</td><td>{{ r.note }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% if not issue.counts.values()|sum %}<p>這一期沒有可以列出的內容。</p>{% endif %}
-<details id="srcw"><summary>來源權重（自訂排序，只存這台裝置）</summary>{# 193：只是建議排序，不改可信度等級、不改正式規則、不寫伺服器 #}
-<p class="muted">替來源打分數（數字越大越優先），這一頁的卡片和表格會依權重排前面，最高分的標「建議優先看」。只影響這台裝置的週報頁排序；可信度等級 A～E 與正式規則都不變。沒設定時照原本順序。</p>
+<details id="srcw"><summary>來源權重（自訂排序）</summary>{# 193：只是建議排序，不改可信度等級、不改正式規則、不寫伺服器 #}
+<p class="muted">替來源打分數（數字越大越優先），這一頁的卡片和表格會依權重排前面，最高分的標「建議優先看」。只影響週報頁排序（存在 NAS，換裝置也一樣）；可信度等級 A～E 與正式規則都不變。沒設定時照原本順序。</p>
 <div id="srcwlist"></div><p><button type="button" class="small" id="srcwsave">套用權重</button> <button type="button" class="small" id="srcwclear">清除權重</button></p></details>
 <p class="muted">面板廠產線、平台、產業動態寫錯時，人工更正表改不到，要改程式或資料庫（待修清單 DI-022）。</p>{% endblock %}

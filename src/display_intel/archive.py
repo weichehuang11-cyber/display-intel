@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -37,11 +38,40 @@ def safe_url(u: str | None) -> str:
     return u if u.lower().startswith(("https://", "http://")) else ""
 
 
-def issue_date(reported_at: str) -> str:
+def issue_date(reported_at: str, cfg: dict | None = None) -> str:
+    """這期的日期＝排程那天（config.slot_date：台灣時間往前推 12 小時）。DI-082：GitHub 排程延遲到週一凌晨才寄出，
+    仍算週日那期，不會變成週一。"""
+    from .config import slot_date
     dt = datetime.fromisoformat(reported_at)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=ZoneInfo("UTC"))
-    return dt.astimezone(TZ).strftime("%Y-%m-%d")
+    return slot_date(cfg or {}, dt.astimezone(TZ)).strftime("%Y-%m-%d")
+
+
+_SUBJ_DATE = re.compile(r"(20\d\d-\d\d-\d\d)")
+
+
+def mail_dates(db: DB) -> dict[str, str]:
+    """DI-082（12-29）：期別日期改成排程那天以前，延遲到週一凌晨寄出的信主旨寫的是週一。
+    回傳 {網頁期別日期: 當時信件主旨上的日期}（只列兩者不同的）。主旨從 runs 表的 report 紀錄讀。"""
+    out: dict[str, str] = {}
+    try:
+        rows = db.conn.execute("SELECT finished, started, stats FROM runs WHERE stage = 'report' ORDER BY id").fetchall()
+    except Exception:
+        return out
+    for fin, start, stats in rows:
+        try:
+            subj = (json.loads(stats or "{}") or {}).get("subject") or ""
+        except ValueError:
+            continue
+        m = _SUBJ_DATE.search(subj)
+        at = fin or start
+        if not m or not at:
+            continue
+        d = issue_date(at)
+        if m.group(1) != d:
+            out[d] = m.group(1)
+    return out
 
 
 def reported_events(db: DB) -> dict[str, list[dict]]:
@@ -113,7 +143,8 @@ def build_issue(db: DB, events: list[dict]) -> dict:
                  "source_name": e.get("source_name") or "", "source_url": safe_url(e.get("source_url"))}
                 for e in events if e["category"] == "industry" and keep(e)]
     counts = {k: len(v) for k, v in sections.items()} | {"platform": len(platform), "fab": len(fab), "industry": len(industry)}
-    return {"sections": sections, "platform": platform, "fab": fab, "industry": industry, "counts": counts}
+    return {"sections": sections, "platform": platform, "fab": fab, "industry": industry, "counts": counts,
+            "sent": sent_summary(db, events)}
 
 
 CSS = """
@@ -212,3 +243,32 @@ def build_archive(db: DB, cfg: dict, out_dir: str | Path | None = None) -> Path:
     (out / "index.html").write_text(index, encoding="utf-8")
     log.info("週報存檔：%d 期，寫到 %s（只在本機，不公開）", len(dates), out.resolve())
     return out
+
+
+def sent_new_count(sent: str) -> int | None:
+    """DI-095 補修：從寄出時的主旨數字（「新機 132・更新 57…」）取出新機款數；沒有回 None。"""
+    import re
+    m = re.search(r"新機\s*(\d+)", sent or "")
+    return int(m.group(1)) if m else None
+
+
+def sent_summary(db: DB, events: list[dict]) -> str:
+    """DI-095（12-29）：這一期寄出時信件主旨上的數字（例如「新機 132・更新 57・平台 1・產線 15・傳聞 0」）。
+    網頁版每次用現在的資料和規則重算，數字會和當時寄出的不同；兩個都留著、標清楚。找不到寄出紀錄回空字串。"""
+    sent = [e["reported_at"] for e in events if e.get("reported_at")]
+    if not sent:
+        return ""
+    last = max(sent)
+    try:
+        row = db.conn.execute("SELECT stats FROM runs WHERE stage = 'report' AND finished >= ? ORDER BY finished LIMIT 1",
+                              (last,)).fetchone()
+    except Exception:
+        return ""
+    if not row:
+        return ""
+    try:
+        subj = (json.loads(row[0] or "{}") or {}).get("subject") or ""
+    except ValueError:
+        return ""
+    _, _, nums = subj.partition("｜")
+    return nums.strip()[:120]

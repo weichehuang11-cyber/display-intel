@@ -12,7 +12,7 @@
 {# Wave 7A：36／I63 筆記貼在機型、料號、技術；37 收藏；I66 已寫進報告；142 只給自己的備註 #}
 <h2 id="notes">我的筆記與標籤<span class="muted small-note">只存在 NAS、只有你看得到，不送 GitHub、不寫進週報</span></h2>
 <div class="notes-grid">{% for t in note_targets %}
-<details class="note-box"{% if t.note or t.tags or t.cmts or loop.first %} open{% endif %} data-type="{{ t.type }}" data-val="{{ t.val }}" data-label="{{ t.label }}">
+<details class="note-box"{% if t.note or t.tags or t.cmts or t.cmp or loop.first %} open{% endif %} data-type="{{ t.type }}" data-val="{{ t.val }}" data-label="{{ t.label }}">
 <summary><b>{{ t.type_label }}</b> {{ t.label }}{% for g in t.tags %} <span class="tag">#{{ g }}</span>{% endfor %}{% if t.report %} <span class="tag ok">已寫進報告</span>{% endif %}</summary>
 <form class="note-form"><label>筆記<textarea name="note" rows="3" maxlength="2000">{{ t.note }}</textarea></label>
 <label>標籤（逗號或空白分開）<input name="tags" value="{{ t.tags|join(', ') }}" maxlength="300"></label>
@@ -21,6 +21,7 @@
 <label class="note-rep"><input type="checkbox" class="note-flag-ck" data-flag="report"{% if t.report %} checked{% endif %}> 已寫進報告</label></div></form>
 <div class="note-cmts"><b class="small">備註（只給自己）</b><ul class="list note-cl">{% for c in t.cmts %}<li><span class="muted">{{ c.at|tw }}</span> {{ c.text }} <button type="button" class="small note-cdel" data-i="{{ loop.index0 }}" aria-label="刪除這則備註">刪除</button></li>{% endfor %}</ul>
 <form class="note-cmt row"><input name="text" maxlength="500" placeholder="加一則備註…" aria-label="加一則備註"><button class="small">加入</button></form></div>
+{% if t.cmp %}<p class="muted">比較表的備註：{{ t.cmp }}（在並排比較頁改）</p>{% endif %}
 <p class="muted note-msg" role="status"></p></details>{% endfor %}</div>
 <p class="muted">全部筆記、收藏與「已寫進報告」在畫面角落的「筆記」按鈕裡看，也能收藏目前這一頁。</p>
 <p>{{ card.screen }}{% if card.bright %}<br>{{ card.bright }}{% endif %}{% if card.gamut %}<br>{{ card.gamut }}{% endif %}<br>{{ card.panel }}{% if card.price %}・{{ card.price }}{% endif %}</p>
@@ -65,9 +66,9 @@
 {% for t in timeline %}<tr><td>{{ t.label }}</td><td>{% for p in t.points %}<span class="tlp"><span class="muted">{{ p.at }}</span> {{ p.v }}</span>{% if not loop.last %} → {% endif %}{% endfor %}</td>
 <td>{% if t.spark %}<svg class="spark" width="{{ tw_w }}" height="{{ tw_h }}" viewBox="0 0 {{ tw_w }} {{ tw_h }}" role="img" aria-label="{{ t.label }} 從 {{ t.lo }} 到 {{ t.hi }}"><polyline points="{{ t.spark }}" fill="none" stroke="currentColor" stroke-width="2"/></svg>{% endif %}</td></tr>{% endfor %}</table></div>
 <p class="muted">只列有變過的欄位；「之前」是第一次變更前的值。價格是文章寫的上市起價，不是即時售價。</p>{% endif %}
-{% if terms %}<h2 id="terms">這頁用到的名詞<span class="muted small-note">點一下看解釋</span></h2><div class="terms">
+{% if terms %}<details class="termsbox"><summary><h2 id="terms">這頁用到的名詞（{{ terms|length }}）</h2></summary><div class="terms">
 {% for t, d in terms %}<details class="term"><summary>{{ t }}</summary><p>{{ d }}</p></details>{% endfor %}</div>
-<p class="muted">全部名詞與縮寫見<a href="/howto">怎麼用</a>。</p>{% endif %}
+<p class="muted">全部名詞與縮寫見<a href="/howto">怎麼用</a>。</p></details>{% endif %}
 <h2>歷次變更</h2>{% if events %}<ul class="list">{% for e in events %}<li><span class="tag">{{ e.kind }}</span>{% if e.tag %}<span class="tag">{{ e.tag }}</span>{% endif %}{{ e.at }}
 {% if e.sent %}<span class="muted">（{{ e.sent }} 週報）</span>{% endif %}{% if e.changes %}<div>{{ e.changes }}</div>{% endif %}
 {% if e.url %}<div class="muted"><a href="{{ e.url }}" rel="noopener noreferrer" target="_blank">{{ e.src or "出處" }}</a>{% if safe_url(e.url) %} <button type="button" class="small bm-art" data-val="{{ e.url }}" data-label="{{ (rec.spec.brand ~ ' ' ~ rec.spec.model ~ '：' ~ (e.src or '出處') ~ ' ' ~ e.at)[:150] }}" aria-pressed="{{ 'true' if e.url in art_bm else 'false' }}">{{ "★ 已收藏文章" if e.url in art_bm else "☆ 收藏文章" }}</button>{% endif %}</div>{% elif e.src %}<div class="muted">{{ e.src }}</div>{% endif %}</li>{% endfor %}</ul>
@@ -85,7 +86,7 @@
 <label><input type="checkbox" name="exclude"> 排除：這筆不是筆電或不該列入週報</label>
 <label>來源說明（必填，會顯示在週報出處）<input name="note" value="網頁更正 {{ today }}" maxlength="200" required></label>
 <p class="warn">送到 GitHub 前想一下：周報 repo 是<b>公開</b>的，送出的數值和來源說明任何人都看得到。供應商或公司內部、還沒公開的資料請選「只存在 NAS」。</p>
-<div class="row"><button type="submit" name="act" value="nas">只存在 NAS</button>
+<div class="row"><button type="button" id="fixpreview" class="small">先預覽影響（不存）</button><button type="submit" name="act" value="nas">只存在 NAS</button>
 <button type="submit" name="act" value="push" {% if not can_push %}disabled title="NAS 沒有設定 WEB_GITHUB_TOKEN"{% endif %}>存並送到 GitHub（公開）</button></div>
 <p id="fixmsg" class="muted" role="status"></p></form>
 {% endblock %}

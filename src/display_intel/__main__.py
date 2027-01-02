@@ -424,6 +424,42 @@ def cmd_archive(cfg: dict, args) -> int:
     return 0
 
 
+def preview_merge(db_path, limit: int = 200) -> dict:
+    """DI-088（12-29）：改資料規則的 PR 合併前先看「下一次蒐集會合併幾筆、哪幾筆」。
+    在暫存複本上跑一次重算＋合併，原本的資料庫完全不動。"""
+    import shutil
+    import tempfile
+    from .db import DB
+    from . import verify
+    src = Path(db_path)
+    with tempfile.TemporaryDirectory(prefix="di-preview-") as td:
+        tmp = Path(td) / "preview.sqlite"
+        shutil.copyfile(src, tmp)
+        db = DB(tmp)
+        try:
+            before = {r.key: r for r in db.all_panels()}
+            db.conn.execute("DELETE FROM key_moves")
+            rederived = verify.rederive_all(db)
+            merged = verify.consolidate(db)
+            moves = db.key_moves()
+            after = db.conn.execute("SELECT count(*) FROM panels").fetchone()[0]
+        finally:
+            db.conn.close()
+    rows = []
+    for old, new in sorted(moves.items())[:limit]:
+        r = before.get(old)
+        rows.append({"old": old, "new": new, "name": f"{r.spec.brand} {r.spec.model}" if r else ""})
+    return {"before": len(before), "after": after, "merged": merged, "rederived": rederived, "moves": rows}
+
+
+def cmd_preview_merge(cfg: dict, args) -> int:
+    res = preview_merge(args.db or cfg["report"]["database"])
+    print(f"資料庫 {res['before']} 筆 → 下一次蒐集後 {res['after']} 筆：會合併 {res['merged']} 筆、重算 {res['rederived']} 筆（原檔沒動）")
+    for m in res["moves"]:
+        print(f"  {m['name']}：{m['old']} → {m['new']}")
+    return 0
+
+
 def cmd_web(cfg: dict, args) -> int:
     """NAS 網頁版：只有你連得到（Tailscale），要密碼登入。蒐集和週報照舊在 GitHub Actions。"""
     from .web import serve
@@ -442,9 +478,10 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     p = argparse.ArgumentParser(prog="display_intel", description="筆電顯示器情報 agent")
     p.add_argument("command", choices=["collect", "report", "run", "check-sources", "test-email", "demo", "doctor", "archive", "web",
-                                        "web-update"])
+                                        "web-update", "preview-merge"])
     p.add_argument("--config", default=None)
     p.add_argument("--out", default=None, help="archive：網頁存檔要寫到哪個資料夾（預設 output/archive）")
+    p.add_argument("--db", default=None, help="preview-merge：要預覽的資料庫（預設設定檔裡的那份；只讀，不會改）")
     p.add_argument("--dry-run", action="store_true", help="不寄信，只產生報告檔案")
     p.add_argument("--no-wait", action="store_true", help="不等到寄送時間，立刻寄出")
     p.add_argument("--skip-if-done", action="store_true", help="同一個蒐集日已完成同模式的蒐集就跳過（備援排程用）")
@@ -456,7 +493,7 @@ def main(argv: list[str] | None = None) -> int:
     handler = {"collect": cmd_collect, "report": cmd_report, "run": cmd_run,
                "check-sources": cmd_check_sources, "test-email": cmd_test_email, "demo": cmd_demo,
                "doctor": cmd_doctor, "archive": cmd_archive,
-               "web": cmd_web, "web-update": cmd_web_update}[args.command]
+               "web": cmd_web, "web-update": cmd_web_update, "preview-merge": cmd_preview_merge}[args.command]
     return handler(cfg, args)
 
 

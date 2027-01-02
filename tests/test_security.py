@@ -201,6 +201,11 @@ def make_fake_base(tmp_path, old_env=False):
     return base, web_dir, binp, log
 
 
+# DI-071：setup.sh 的 DI_SETUP_TEST 開關刻意只在非 root 有效（root 時一定照正式路徑檢查），所以用 root 跑測試時略過
+needs_non_root = pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                                    reason="setup.sh 測試開關只在非 root 有效；請用一般使用者跑")
+
+
 def run_setup(web_dir, binp, base):
     env = dict(os.environ, PATH=f"{binp}:{os.environ['PATH']}", DI_SETUP_TEST="1")
     # 模擬文件寫法：先 cd 進 nas/web，再用相對路徑執行
@@ -212,6 +217,7 @@ def mode(p):
     return stat.S_IMODE(p.stat().st_mode)
 
 
+@needs_non_root
 def test_setup_fresh_puts_env_in_web_secrets(tmp_path):
     base, web_dir, binp, log = make_fake_base(tmp_path)
     r = run_setup(web_dir, binp, base)
@@ -223,6 +229,7 @@ def test_setup_fresh_puts_env_in_web_secrets(tmp_path):
     assert "compose up -d --build" in log.read_text()
 
 
+@needs_non_root
 def test_setup_migrates_old_env_from_web_state(tmp_path):
     base, web_dir, binp, log = make_fake_base(tmp_path, old_env=True)
     r = run_setup(web_dir, binp, base)
@@ -233,6 +240,7 @@ def test_setup_migrates_old_env_from_web_state(tmp_path):
     assert mode(base / "web-secrets" / ".env") == 0o600
 
 
+@needs_non_root
 def test_setup_refuses_when_both_env_exist(tmp_path):
     base, web_dir, binp, log = make_fake_base(tmp_path, old_env=True)
     (base / "web-secrets").mkdir()
@@ -381,6 +389,7 @@ def test_set_token_temp_file_is_private_even_with_open_umask(tmp_path):
 
 
 # ---------------------------------------------------------------- 0010：setup.sh 符號連結檢查
+@needs_non_root
 @pytest.mark.parametrize("which", ["web-state", "web-secrets", "web-state/.env", "web-secrets/.env", "repo"])
 def test_setup_rejects_symlinks(tmp_path, which):
     base, web_dir, binp, log = make_fake_base(tmp_path, old_env=(which != "web-state/.env"))
@@ -477,7 +486,7 @@ def post_login(port, headers):
 def assert_allowed(port, headers):
     code, data = post_login(port, headers)
     assert code != 403 and "來源不對" not in data, (headers, code, data)
-    assert code == 303          # 密碼錯 → 導回登入頁，代表通過了來源檢查
+    assert code == 401          # 密碼錯 → 登入頁顯示「密碼不對」，代表通過了來源檢查
 
 
 def assert_forbidden(port, headers):

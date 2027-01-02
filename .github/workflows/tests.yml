@@ -2,8 +2,12 @@
 name: 測試
 
 on:
+  # DI-086（12-29）：以前只看 src/、tests/、requirements.txt、config.yaml，改 NAS 腳本、workflow、config/ 的 commit 不會跑測試。
+  # 改成「除了資料以外都跑」：每天的資料 commit（data/、corrections/、output/）不跑，其他任何改動都跑；PR 也跑。
   push:
-    paths: ["src/**", "tests/**", "requirements.txt", "config.yaml"]
+    paths-ignore: ["data/**", "corrections/**", "output/**"]
+  pull_request:
+    paths-ignore: ["data/**", "corrections/**", "output/**"]
   workflow_dispatch:
 
 permissions:

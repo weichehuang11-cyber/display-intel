@@ -1,9 +1,74 @@
-(function(){
-'use strict';
+// 共用小工具：$、$$、post（送 JSON、帶 X-DI 標頭；回來的 JSON 多一個 _status）。下面各區塊都用這一份（12-29 瘦身：原本複製了 3 份）
+var DI=(function(){
 function $(s,r){return (r||document).querySelector(s)}
 function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
 function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify(body||{})})
   .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
+return {$:$,$$:$$,post:post}})();
+
+// DI-113（12-29）：我的設定也存在 NAS（web-state/prefs.json），電腦設好、手機打開就一樣；瀏覽器那份當快取。
+// 頁面帶一份 NAS 上的設定（#di-prefs），這段要在讀 localStorage 的區塊（自訂選單起）之前跑：下面各區塊開頁時讀 localStorage，讀到的就已經是 NAS 的版本。
+// 之後各區塊照舊寫 localStorage，這裡接手把列在 NAS 設定裡的鍵送上去（0.8 秒內合併成一次）。
+// 「只用在這台裝置」的鍵（di-local-only）不送、也不拿 NAS 的。di-prefs-at 記每一項上次跟 NAS 對齊的時間。
+var DIPREFS=(function(){var box=document.getElementById('di-prefs');if(!box||typeof Storage==='undefined'||!window.localStorage)return null;
+  var data;try{data=JSON.parse(box.textContent)}catch(e){return null}
+  var KEYS=data.labels||{},srv=data.prefs||{},LO='di-local-only',AT='di-prefs-at',S=Storage.prototype,oset=S.setItem,orem=S.removeItem;
+  function jget(k,d){try{var v=JSON.parse(localStorage.getItem(k)||'null');return v==null?d:v}catch(e){return d}}
+  var lo=jget(LO,[]);if(!Array.isArray(lo))lo=[];var at=jget(AT,{});if(!at||typeof at!=='object'||Array.isArray(at))at={};
+  var pending={},timer=null,failed=false;
+  function saveAt(){try{oset.call(localStorage,AT,JSON.stringify(at))}catch(e){}}
+  function send(){timer=null;var ks=Object.keys(pending);pending={};
+    ks.forEach(function(k){var v=localStorage.getItem(k);
+      fetch('/api/prefs',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify({op:'set',key:k,v:v})})
+        .then(function(r){return r.json()}).then(function(j){if(j&&j.ok&&j.at){at[k]=j.at;srv[k]={v:v,at:j.at};saveAt()}else failed=true})
+        .catch(function(){failed=true})})}
+  function queue(k){if(!Object.prototype.hasOwnProperty.call(KEYS,k)||lo.indexOf(k)>=0)return;pending[k]=1;if(!timer)timer=setTimeout(send,800)}
+  Object.keys(KEYS).forEach(function(k){if(lo.indexOf(k)>=0)return;var s=srv[k],loc=localStorage.getItem(k);
+    if(s&&s.at&&(!at[k]||s.at>at[k])){try{if(s.v==null)orem.call(localStorage,k);else oset.call(localStorage,k,s.v)}catch(e){}at[k]=s.at}
+    else if(!s&&loc!=null)queue(k);                     // 第一次用新版：把這台的設定送上去
+    else if(s&&s.at===at[k]&&loc!==s.v)queue(k)});       // 上次改的時候沒送成功（離線）：再送一次
+  saveAt();
+  S.setItem=function(k,v){oset.call(this,k,v);if(this===localStorage)queue(k)};
+  S.removeItem=function(k){orem.call(this,k);if(this===localStorage)queue(k)};
+  return {keys:KEYS,server:function(){return srv},localOnly:function(){return lo.slice()},failed:function(){return failed},
+    setLocalOnly:function(k,on){lo=lo.filter(function(x){return x!==k});if(on)lo.push(k);
+      try{oset.call(localStorage,LO,JSON.stringify(lo))}catch(e){}
+      if(!on){var s=srv[k];if(s&&s.at){try{if(s.v==null)orem.call(localStorage,k);else oset.call(localStorage,k,s.v)}catch(e){}at[k]=s.at;saveAt()}else queue(k)}},
+    adopt:function(p){Object.keys(p||{}).forEach(function(k){var s=p[k];if(!s||lo.indexOf(k)>=0||!Object.prototype.hasOwnProperty.call(KEYS,k))return;
+      try{if(s.v==null)orem.call(localStorage,k);else oset.call(localStorage,k,s.v)}catch(e){}at[k]=s.at;srv[k]=s});saveAt()}}})();
+
+// 自訂選單（12-29）：哪些頁放上方選單、哪些放手機分頁列（最多 5 個）、順序。只記在這台裝置（localStorage di-nav）。
+// 沒改過就完全照伺服器排好的預設，不動畫面。要在下面大區塊之前跑，目前頁面的標示（aria-current）才會落在新位置。
+var NAVCFG=(function(){var src=document.getElementById('navall');if(!src)return null;var cfg;try{cfg=JSON.parse(src.textContent)}catch(e){return null}
+  var K='di-nav',MAXTAB=5,BY={};cfg.items.forEach(function(n){BY[n.href]=n});
+  function clean(a){var out=[];(Array.isArray(a)?a:[]).forEach(function(h){if(BY[h]&&out.indexOf(h)<0)out.push(h)});return out}
+  function def(){return {order:cfg.items.map(function(n){return n.href}),main:cfg.default.main.slice(),tabs:cfg.default.tabs.slice()}}
+  function get(){try{var v=JSON.parse(localStorage.getItem(K)||'null');if(!v||typeof v!=='object')return null;
+      var o={order:clean(v.order),main:clean(v.main),tabs:clean(v.tabs).slice(0,MAXTAB)};
+      cfg.items.forEach(function(n){if(o.order.indexOf(n.href)<0)o.order.push(n.href)});return o}catch(e){return null}}
+  function put(o){try{localStorage.setItem(K,JSON.stringify(o))}catch(e){}}
+  function reset(){try{localStorage.removeItem(K)}catch(e){}}
+  function tabLink(n){var a=document.createElement('a');a.href=n.href;
+    if(n.icon){var i=document.createElement('span');i.className='ic';i.setAttribute('aria-hidden','true');i.textContent=n.icon;a.appendChild(i)}
+    var s=document.createElement('span');s.textContent=n.short;a.appendChild(s);
+    if(n.href==='/unseen'&&cfg.unseen){var b=document.createElement('span');b.className='badge';b.textContent=String(cfg.unseen);a.appendChild(b)}
+    if(n.href==='/'?location.pathname==='/':location.pathname.indexOf(n.href)===0)a.setAttribute('aria-current','page');return a}
+  function apply(o){
+    var desk=document.querySelector('nav.desk'),dmore=desk&&desk.querySelector('details.more'),dmenu=dmore&&dmore.querySelector('.menu');
+    if(desk&&dmenu){var have={};Array.prototype.forEach.call(desk.querySelectorAll('a[href]'),function(a){have[a.getAttribute('href')]=a});
+      o.order.forEach(function(h){var a=have[h];if(!a)return;if(o.main.indexOf(h)>=0)desk.insertBefore(a,dmore);else dmenu.appendChild(a)})}
+    var bar=document.querySelector('nav.tabbar'),tmore=bar&&bar.querySelector('details.tabmore'),tmenu=tmore&&tmore.querySelector('.menu');
+    if(bar&&tmenu){Array.prototype.forEach.call(bar.querySelectorAll(':scope>a'),function(a){a.remove()});while(tmenu.firstChild)tmenu.removeChild(tmenu.firstChild);
+      o.order.forEach(function(h){var n=BY[h];if(o.tabs.indexOf(h)>=0)bar.insertBefore(tabLink(n),tmore);
+        else{var a=document.createElement('a');a.href=h;a.textContent=n.label;tmenu.appendChild(a)}})}}
+  var cur=get();if(cur)apply(cur);
+  return {cfg:cfg,get:function(){return get()||def()},put:put,reset:reset,apply:apply,def:def,MAXTAB:MAXTAB,BY:BY}})();
+
+(function(){
+'use strict';
+var $=DI.$,$$=DI.$$,post=DI.post;
+// DI-105（12-29）：el、toast 也放進 DI，給這個大區塊外面的區塊用（我的儀表板原本直接用，在外面看不到，分析頁的程式會停掉）
+DI.el=el;DI.toast=toast;
 function norm(s){return String(s==null?'':s).toLowerCase()}
 // DI-UI-03/04：解析度叫法（HD、FHD、QHD、WQXGA…）要整個詞才算中，HD 不中 FHD／QHD、2K 不中 2.2K；
 // 詞的邊界是空白、標點、中文等非英數字（. 與 + 算詞的一部分，因為 2.5K、QHD+ 是一個詞）。其他字照舊子字串比對（1920x1080、zenbook 打一半也行）。
@@ -92,6 +157,8 @@ function el(tag,text,attrs){var e=document.createElement(tag);if(text!=null)e.te
 $$('.top nav a,.tabbar a').forEach(function(a){var p=a.getAttribute('href');if(p==='/'?location.pathname==='/':location.pathname.indexOf(p)===0)a.setAttribute('aria-current','page')});
 // 「更多」選單：點外面或按 Esc 收起來
 document.addEventListener('click',function(e){$$('details.more[open]').forEach(function(d){if(!d.contains(e.target))d.removeAttribute('open')})});
+// DI-098（12-29）：登出改成 POST（同主機別的服務放一張圖片就能讓你登出的那招沒用了）；按一下照樣直接登出，沒 JS 時 /logout 會給一個登出按鈕
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a.logout');if(!a)return;e.preventDefault();var f=document.createElement('form');f.method='post';f.action='/logout';document.body.appendChild(f);f.submit()});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')$$('details.more[open]').forEach(function(d){d.removeAttribute('open')})});
 
 // ---------- 並排比較 ----------
@@ -113,21 +180,38 @@ if(ck){var keys=JSON.parse(ck.textContent);if(keys.length)cmpSet(keys);
   $$('button.cmpdel').forEach(function(b){b.addEventListener('click',function(){var v=cmpGet().filter(function(k){return k!==b.getAttribute('data-k')});cmpSet(v);location.href=cmpUrl(v)})});
   var cc=$('#cmpclear');if(cc)cc.addEventListener('click',function(){cmpSet([]);location.href='/compare'})
   // I28 自己的備註：重新整理仍在；這幾款全部空白時備註列隱藏（按「加備註」才出現，清空離開輸入框後再隱藏）
+  // DI-113（12-29）：備註改存 NAS（機型筆記的「比較表備註」），換裝置也在；以前存在這台瀏覽器的（di-cmp-notes）第一次開時搬上去
   var nt=$('#cmpnotes'),NK='di-cmp-notes';
-  function notesGet(){try{var v=JSON.parse(localStorage.getItem(NK)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch(e){return {}}}
-  function notesPut(o){try{if(Object.keys(o).length)localStorage.setItem(NK,JSON.stringify(o));else localStorage.removeItem(NK)}catch(e){}}
-  if(nt){var nin=$$('input.cmpnote',nt),nks=nin.map(function(x){return x.getAttribute('data-k')}),nv=notesGet();
-    nin.forEach(function(x){x.value=nv[x.getAttribute('data-k')]||'';
-      x.addEventListener('input',function(){notesPut(noteSet(notesGet(),x.getAttribute('data-k'),x.value))});
-      x.addEventListener('change',function(){if(!notesAny(notesGet(),nks))nt.hidden=true})});
-    nt.hidden=!notesAny(nv,nks);
+  function localNotes(){try{var v=JSON.parse(localStorage.getItem(NK)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch(e){return {}}}
+  if(nt){var nin=$$('input.cmpnote',nt),nks=nin.map(function(x){return x.getAttribute('data-k')}),nv={},ntm={};
+    function nlabel(x){return String(x.getAttribute('aria-label')||'').replace(/ 的備註$/,'')}
+    function nfill(){nin.forEach(function(x){x.value=nv[x.getAttribute('data-k')]||''});nt.hidden=!notesAny(nv,nks)}
+    function nsave(x){var k=x.getAttribute('data-k');clearTimeout(ntm[k]);ntm[k]=setTimeout(function(){
+      post('/api/notes',{type:'model',val:k,label:nlabel(x),op:'cmp',text:x.value}).then(function(j){if(!j.ok)toast(j.error||'備註沒存成功')})
+        .catch(function(){toast('連不到 NAS，備註沒存成功')})},600)}
+    fetch('/api/notes?type=model',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
+      ((j&&j.items)||[]).forEach(function(e){if(e.cmp)nv[e.val]=e.cmp});
+      var old=localNotes(),jobs=[];
+      Object.keys(old).forEach(function(k){var v=String(old[k]||'').slice(0,200);if(v.trim()&&!nv[k]){nv[k]=v;
+        jobs.push(post('/api/notes',{type:'model',val:k,label:k.split('|').slice(0,2).join(' '),op:'cmp',text:v}))}});
+      if(Object.keys(old).length)Promise.all(jobs).then(function(rs){if(rs.every(function(r){return r&&r.ok})){try{localStorage.removeItem(NK)}catch(e){}
+        if(jobs.length)toast('比較表的備註已搬到 NAS（'+jobs.length+' 款），換裝置也看得到')}}).catch(function(){});
+      nfill()}).catch(function(){nv=localNotes();nfill()});  // 連不到 NAS：先顯示這台以前存的
+    nin.forEach(function(x){
+      x.addEventListener('input',function(){nv[x.getAttribute('data-k')]=x.value;nsave(x)});
+      x.addEventListener('change',function(){if(!notesAny(nv,nks))nt.hidden=true})});
     var na=$('#cmpnoteadd');if(na)na.addEventListener('click',function(){nt.hidden=false;if(nin[0])nin[0].focus()})}
 }
 cmpShow();
 
 // ---------- Ctrl+K 指令面板 ----------
 // 任何一頁按 Ctrl+K／⌘K 或右上角「⌕」：打字找頁面、機型（品牌、機型、尺寸、技術）、期數（日期），Enter 打開。
-var PAGES=[['本週重點（首頁）','/'],['市場訊號','/signals'],['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['策略分析','/strategy'],['發想室','/innovation'],['新增點子','/innovation/new'],['面板填報','/submit'],['新增面板填報','/submit/new'],['趨勢雷達','/strategy#radar'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status']];
+// DI-116（12-29）：指令面板的頁面清單由選單（navall）產生，選單排的順序就是這裡的順序；底下另外加幾個常用的子頁。
+var PAGE_EXTRA=[['市場訊號：近 7 天','/signals?days=7'],['市場訊號：只看 A、B','/signals?conf=AB'],['新增點子','/innovation/new'],['新增面板填報','/submit/new'],['趨勢雷達','/strategy#radar'],['字級、選單、靜音','/settings']];
+var PAGES=(function(){var base=[['本週重點（首頁）','/'],['市場訊號','/signals'],['策略分析','/strategy'],['發想室','/innovation'],['面板填報','/submit'],['怎麼用','/howto'],['查找機型','/search'],['歷期週報','/issues'],['分析','/analysis'],['排行榜','/rank'],['並排比較','/compare'],['沒看過的','/unseen'],['更正','/corrections'],['狀態與更新','/status'],['設定','/settings']];
+  var ALIAS={'/':'本週重點（首頁）','/search':'查找機型'};
+  if(typeof NAVCFG!=='undefined'&&NAVCFG){var o=NAVCFG.get();base=o.order.map(function(h){return [ALIAS[h]||NAVCFG.BY[h].label,h]})}
+  return base.concat(PAGE_EXTRA)})();
 var pal=null,palData=null,palSel=0,palHits=[];
 function palLoad(){if(palData)return Promise.resolve(palData);
   return fetch('/api/palette',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){palData=j;return j})}
@@ -393,7 +477,7 @@ if(iq&&DATA){
     if(Object.prototype.hasOwnProperty.call(w0,s))inp.value=w0[s];lb.appendChild(inp);list.appendChild(lb);list.appendChild(document.createTextNode(' '))});
   $('#srcwsave').addEventListener('click',function(){var w=wGet();$$('input.srcwin',list).forEach(function(i){var s=i.getAttribute('data-s'),v=parseFloat(i.value);
       if(i.value.trim()===''||!isFinite(v))delete w[s];else w[s]=v});
-    try{if(Object.keys(w).length)localStorage.setItem(WK,JSON.stringify(w));else localStorage.removeItem(WK)}catch(e){}apply();toast('已套用來源權重（只在這台裝置）')});
+    try{if(Object.keys(w).length)localStorage.setItem(WK,JSON.stringify(w));else localStorage.removeItem(WK)}catch(e){}apply();toast('已套用來源權重')});
   $('#srcwclear').addEventListener('click',function(){try{localStorage.removeItem(WK)}catch(e){}$$('input.srcwin',list).forEach(function(i){i.value=''});apply();toast('已清除來源權重，回到原本順序')});
   if(Object.keys(w0).length)apply()})();
 
@@ -461,6 +545,13 @@ if(fx){var act='nas';$$('button[type=submit]',fx).forEach(function(b){b.addEvent
     post('/api/correct',{key:fx.getAttribute('data-key'),values:vals,exclude:ex,note:fx.querySelector('[name=note]').value,push:act==='push'})
       .then(function(j){msg.textContent=j.ok?j.message+'。重新整理就會看到新數值。':('沒有存：'+j.error);if(j.ok){$$('.grid input',fx).forEach(function(i){i.value=''});if(j.undo)toast('更正已存在 NAS',j.undo)}})
       .catch(function(){msg.textContent='連不到 NAS，沒有存'})})}
+// DI-110（12-29）：更正表單「先預覽影響」：用填的第一格到更正頁試算（只在複本，不存）；不用再抄機型 key
+var fxp=$('#fixpreview');
+if(fx&&fxp)fxp.addEventListener('click',function(){var msg=$('#fixmsg'),hit=null,n=0;
+  $$('.grid input',fx).forEach(function(i){if(i.value.trim()&&i.name!=='source_url'){n++;if(!hit)hit=i}});
+  if(!hit){msg.textContent='先填一個要改的欄位，再按預覽';return}
+  if(n>1)toastLater('預覽一次看一個欄位，這次看「'+((hit.closest('label')||{}).textContent||hit.name).trim()+'」');
+  location.href='/corrections?pk='+encodeURIComponent(fx.getAttribute('data-key'))+'&pf='+encodeURIComponent(hit.name)+'&pv='+encodeURIComponent(hit.value.trim())+'#preview'});
 $$('button.push').forEach(function(b){b.addEventListener('click',function(){
   if(!confirm('周報 repo 是公開的，這筆更正的數值和來源說明任何人都看得到。確定送到 GitHub？'))return;
   var tr=b.closest('tr');b.disabled=true;post('/api/push',{csv:tr.getAttribute('data-csv')}).then(function(j){$('#cmsg').textContent=j.ok?j.message:j.error;if(j.ok)location.reload();else b.disabled=false})})});
@@ -530,14 +621,44 @@ window.addEventListener('pagehide',function(){try{sessionStorage.setItem('di-scr
   var go=function(){if((window.scrollY||0)<5)window.scrollTo(0,s.y)};go();window.addEventListener('load',go)})();
 
 // ---------- 立即更新 ----------
+// DI-114（12-29）：立即更新的結果講清楚。message 一行；note（要在 NAS 重 build、已退回上一版、這台沒開同步）另起一行警告樣式；
+// 失敗用錯誤樣式。有新程式時每 3 秒看 /version.json（最多 2 分鐘），換了就自動重新整理並說換到哪一版。更新流程本身不變。
 var up=$('#update');
-if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m.textContent='更新中，最多幾分鐘…';
-  post('/api/update',{}).then(function(j){m.textContent=j.message||j.error;up.disabled=false}).catch(function(){m.textContent='網頁正在重開，請過 30 秒重新整理';up.disabled=false})});
+function upWait(before,m){var t0=Date.now();m.className='muted';m.textContent='有新程式，等網頁重開…';
+  (function tick(){if(Date.now()-t0>120000){m.className='warn';m.textContent='網頁 2 分鐘內沒有重開，看下面「上次同步」或到 NAS 看容器狀態';up.disabled=false;return}
+    fetch('/version.json',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(v){
+      if(v&&v.commit&&before&&v.commit.indexOf(before)!==0&&before.indexOf(v.commit)!==0){toastLater('已更新到網頁版 '+v.version+'（'+v.commit+'）');location.reload()}
+      else setTimeout(tick,3000)}).catch(function(){setTimeout(tick,3000)})})()}
+if(up)up.addEventListener('click',function(){var m=$('#umsg'),nt=$('#unote');up.disabled=true;m.className='muted';m.textContent='更新中，最多幾分鐘…';if(nt)nt.hidden=true;
+  post('/api/update',{}).then(function(j){m.className=j.ok?'muted':'err';m.textContent=j.message||j.error||'';
+    if(nt&&j.note){nt.textContent=j.note;nt.hidden=false}
+    if(j.ok&&j.code_changed)upWait(j.before||up.getAttribute('data-commit')||'',m);else up.disabled=false})
+    .catch(function(){upWait(up.getAttribute('data-commit')||'',m)})});
+// DI-113（12-29）：我的設定。每一項可勾「只用在這台裝置」；匯出成 JSON、匯入前可復原（伺服器留一份原本的值）
+var pb=$('#prefsbox');
+if(pb&&DIPREFS){var lo=DIPREFS.localOnly(),srvp=DIPREFS.server();
+  Object.keys(DIPREFS.keys).forEach(function(k){var row=el('div',null,{'class':'row prefrow'}),lb=el('label'),cb=el('input',null,{type:'checkbox','data-k':k});
+    cb.checked=lo.indexOf(k)>=0;lb.appendChild(cb);lb.appendChild(document.createTextNode(' 只用在這台裝置'));
+    var has=localStorage.getItem(k)!=null,s=srvp[k];
+    row.appendChild(el('b',DIPREFS.keys[k]));row.appendChild(el('span',has?'有自訂':'用預設',{'class':'muted'}));
+    if(s&&s.at)row.appendChild(el('span','NAS 上次更新 '+String(s.at).slice(0,16).replace('T',' ')+'（UTC）',{'class':'muted small-note'}));
+    row.appendChild(lb);
+    cb.addEventListener('change',function(){DIPREFS.setLocalOnly(k,cb.checked);
+      toast(cb.checked?'「'+DIPREFS.keys[k]+'」之後只用在這台裝置，不跟 NAS 同步':'「'+DIPREFS.keys[k]+'」改回跟 NAS 同步，重新整理後套用 NAS 上的版本')});
+    pb.appendChild(row)});
+  var pi=$('#prefsimport');if(pi)pi.addEventListener('change',function(){var f=pi.files&&pi.files[0];if(!f)return;
+    var rd=new FileReader();rd.onload=function(){var j;try{j=JSON.parse(rd.result)}catch(e){toast('這個檔案不是設定檔（JSON）');pi.value='';return}
+      var p=(j&&j.prefs)||j,n=Object.keys(p||{}).filter(function(k){return DIPREFS.keys.hasOwnProperty(k)}).length;
+      if(!n){toast('檔案裡沒有認得的設定');pi.value='';return}
+      if(!window.confirm('匯入 '+n+' 項設定，會換掉 NAS 上的這幾項（匯入後 30 分鐘內可以按「復原」）。要匯入嗎？')){pi.value='';return}
+      post('/api/prefs',{op:'import',prefs:p}).then(function(r){pi.value='';if(!r.ok){toast(r.error||'匯入失敗');return}
+        DIPREFS.adopt(r.prefs);toastLater('已匯入 '+r.n+' 項設定',r.undo);location.reload()}).catch(function(){pi.value='';toast('連不到 NAS，沒有匯入')})};
+    rd.readAsText(f)})}
 })();
 
 // ---------- 列印／存成 PDF（32）：用瀏覽器自己的列印，app.css 的 @media print 只留內容；列印前把名詞解釋全部展開
 (function(){var opened=[];
-  window.addEventListener('beforeprint',function(){opened=[];Array.prototype.forEach.call(document.querySelectorAll('details.term:not([open])'),function(d){d.setAttribute('open','');opened.push(d)})});
+  window.addEventListener('beforeprint',function(){opened=[];Array.prototype.forEach.call(document.querySelectorAll('details.term:not([open]),details.termsbox:not([open])'),function(d){d.setAttribute('open','');opened.push(d)})});
   window.addEventListener('afterprint',function(){opened.forEach(function(d){d.removeAttribute('open')});opened=[]});
   Array.prototype.forEach.call(document.querySelectorAll('button.printbtn'),function(b){b.addEventListener('click',function(){window.print()})});
 })();
@@ -561,8 +682,7 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
 // Wave 7A：筆記、收藏與報告狀態（36 機型筆記與標籤、I63 料號／技術筆記、37 文章與訊號收藏、I66 已寫進報告、142 只給自己的備註）。
 // 全部只存 NAS 的 notes.json，只給自己看。手機：右下「筆記」打開下方抽屜；桌機：右側面板。畫面一律用 DOM 組，不用 HTML 字串。
 (function(){
-  function $(s,r){return (r||document).querySelector(s)}
-  function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
+  var $=DI.$,$$=DI.$$;
   function h(tag,attrs,kids){var e=document.createElement(tag);Object.keys(attrs||{}).forEach(function(k){var v=attrs[k];if(v==null||v===false)return;
       if(k==='text')e.textContent=v;else if(k==='cls')e.className=v;else e.setAttribute(k,v===true?'':v)});
     (kids||[]).forEach(function(c){if(c!=null)e.appendChild(typeof c==='string'?document.createTextNode(c):c)});return e}
@@ -607,6 +727,7 @@ if(up)up.addEventListener('click',function(){var m=$('#umsg');up.disabled=true;m
     var last=(e.cmts||[]).slice(-1)[0],kids=[h('span',{cls:'tag',text:e.type_label}),lk];
     (e.tags||[]).forEach(function(g){kids.push(' ',h('span',{cls:'tag',text:'#'+g}))});
     if(e.note)kids.push(h('div',{cls:'small',text:e.note.slice(0,160)}));
+    if(e.cmp)kids.push(h('div',{cls:'small muted',text:'比較表備註：'+e.cmp.slice(0,160)}));
     if(last)kids.push(h('div',{cls:'muted small',text:'備註 '+fmt(last.at)+'：'+String(last.text).slice(0,120)}));
     kids.push(h('div',{cls:'row'},[h('button',{type:'button',cls:'small nd-bm','data-i':String(i),'aria-pressed':e.bm?'true':'false',text:e.bm?'★ 已收藏':'☆ 收藏'}),
       h('label',{cls:'note-rep'},[h('input',{type:'checkbox',cls:'nd-rep','data-i':String(i),checked:!!e.report}),' 已寫進報告']),h('span',{cls:'muted small',text:e.at_tw||''})]));
@@ -644,6 +765,7 @@ var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
   guess:function(log,dash,known){var best=null;Object.keys(log.c).forEach(function(k){
     if(known.indexOf(k)>=0&&dash.indexOf(k)<0&&log.no.indexOf(k)<0&&log.c[k]>=DASH7B.MIN_CLICKS&&(!best||log.c[k]>log.c[best]))best=k});return best}};
 (function(){
+  var $=DI.$,$$=DI.$$,el=DI.el,toast=DI.toast;  // DI-105：這區塊在大區塊外面，共用小工具要從 DI 拿
   function ld(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}}
   function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
   function clear(n){while(n.firstChild)n.removeChild(n.firstChild)}
@@ -697,10 +819,9 @@ var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
   draw()})();
 
 // 發想室：存卡片、封存／還原、匯入（資料只送到這台 NAS）
-// 這個區塊在上面那個大區塊外面，看不到那裡的 post，所以自己定義一個；回來的已經是 JSON，不要再 .json()
+// 回來的已經是 JSON（DI.post 已經 .json() 過），不要再 .json()
 (function(){var f=document.getElementById('innoform');
-  function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify(body||{})})
-    .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
+  var post=DI.post;
   if(f)f.addEventListener('submit',function(e){e.preventDefault();var d={id:f.getAttribute('data-id')||''};
     Array.prototype.forEach.call(f.elements,function(x){if(x.name)d[x.name]=x.value});
     d.tags=(d.tags||'').split(/[,，、]/).map(function(s){return s.trim()}).filter(Boolean);
@@ -723,8 +844,7 @@ var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
 // 面板填報：表單依 data-f（存放路徑）／data-t（型別）組成巢狀資料；手機分步；審核；預測快照；JSON 匯入預覽。資料只送到這台 NAS
 // 沒填的：數字、日期、下拉送 null，文字送 ""（零腦補，伺服器也會再檢查）
 (function(){
-  function post(url,body){return fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-DI':'1'},body:JSON.stringify(body||{})})
-    .then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
+  var post=DI.post;
   function each(root,sel,fn){Array.prototype.forEach.call(root.querySelectorAll(sel),fn)}
   function setp(o,path,v){var ps=path.split('.'),c=o;for(var i=0;i<ps.length-1;i++){c=c[ps[i]]=c[ps[i]]||{}}c[ps[ps.length-1]]=v}
   function custom(root,path){var c=root.querySelector('input.custom[data-for="'+path+'"]');return c&&c.value.trim()}
@@ -801,3 +921,30 @@ var DASH7B={KEY:'di-dash',LOG:'di-dash-log',MAX:12,MIN_CLICKS:3,
   window.addEventListener('beforeprint',function(){each(function(d){d.open=true})});
 })();
 
+// 自訂選單的設定框（「設定」頁）：勾「上方」「手機分頁」、↑ ↓ 排順序、還原預設
+(function(){var box=document.getElementById('navcfgbox');if(!box||!NAVCFG)return;
+  function draw(msg){var o=NAVCFG.get();while(box.firstChild)box.removeChild(box.firstChild);
+    var p=document.createElement('p');p.className='muted';p.textContent=msg||('上方＝電腦的上方選單；手機分頁＝手機下方那一列（最多 '+NAVCFG.MAXTAB+' 個）。沒勾的都在「更多」裡。');box.appendChild(p);
+    var ol=document.createElement('ol');ol.className='navlist';
+    o.order.forEach(function(h,i){var n=NAVCFG.BY[h],li=document.createElement('li');
+      var nm=document.createElement('span');nm.className='navname';nm.textContent=n.label;li.appendChild(nm);
+      [['main','上方'],['tabs','手機分頁']].forEach(function(x){var l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';
+        c.checked=o[x[0]].indexOf(h)>=0;c.setAttribute('data-k',x[0]);c.setAttribute('data-h',h);l.appendChild(c);l.appendChild(document.createTextNode(' '+x[1]));li.appendChild(l)});
+      [['up','↑','往前'],['dn','↓','往後']].forEach(function(x){var b=document.createElement('button');b.type='button';b.className='small';b.textContent=x[1];
+        b.setAttribute('aria-label',n.label+' '+x[2]);b.setAttribute('data-mv',x[0]);b.setAttribute('data-i',String(i));
+        if((x[0]==='up'&&i===0)||(x[0]==='dn'&&i===o.order.length-1))b.disabled=true;li.appendChild(b)});
+      ol.appendChild(li)});
+    box.appendChild(ol);
+    var r=document.createElement('button');r.type='button';r.className='small';r.id='navreset';r.textContent='還原預設';box.appendChild(r)}
+  function save(o,msg){NAVCFG.put(o);NAVCFG.apply(o);draw(msg)}
+  box.addEventListener('change',function(e){var c=e.target;if(!c.getAttribute||!c.getAttribute('data-k'))return;var o=NAVCFG.get(),k=c.getAttribute('data-k'),h=c.getAttribute('data-h');
+    var arr=o[k].filter(function(x){return x!==h});if(c.checked)arr.push(h);
+    if(k==='tabs'&&arr.length>NAVCFG.MAXTAB){c.checked=false;draw('手機分頁列最多 '+NAVCFG.MAXTAB+' 個，先取消一個再勾。');return}
+    o[k]=o.order.filter(function(x){return arr.indexOf(x)>=0});save(o)});
+  box.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button');if(!b||!box.contains(b))return;
+    if(b.id==='navreset'){NAVCFG.reset();NAVCFG.apply(NAVCFG.def());draw('已還原預設。');return}
+    var mv=b.getAttribute('data-mv');if(!mv)return;var o=NAVCFG.get(),i=+b.getAttribute('data-i'),j=mv==='up'?i-1:i+1;if(j<0||j>=o.order.length)return;
+    var x=o.order[i];o.order[i]=o.order[j];o.order[j]=x;o.main=o.order.filter(function(h){return o.main.indexOf(h)>=0});o.tabs=o.order.filter(function(h){return o.tabs.indexOf(h)>=0});
+    save(o);var nb=box.querySelector('button[data-mv="'+mv+'"][data-i="'+j+'"]');if(nb&&!nb.disabled)nb.focus()});
+  draw();  // DI-116：自訂選單在「設定」頁，打開就畫好
+})();

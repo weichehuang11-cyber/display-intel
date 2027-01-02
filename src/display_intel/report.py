@@ -17,11 +17,12 @@ from openpyxl.utils import get_column_letter
 
 from . import analytics, derive, health, ihv
 from .db import DB
-from .xlsx_safe import excel_safe
+from .xlsx_safe import excel_safe, safe_href
 from .panel_decode import canonical_maker
 from .schema import Confidence, PanelRecord, PanelSpec
 
 log = logging.getLogger(__name__)
+WOW_MIN_N = 20  # DI-107：與上期比較時，任一邊少於 20 款不畫箭頭（樣本太少，變化只是雜訊）
 
 TEMPLATES = Path(__file__).parent / "templates"
 
@@ -144,6 +145,32 @@ def _fmt(v) -> str:
         return "是" if v else "否"
     if isinstance(v, float):
         return f"{v:g}"
+    if isinstance(v, list):
+        return "、".join(map(str, v))
+    return str(v)
+
+
+# DI-115（12-29）：Excel 規格欄的單位，表頭寫成「SDR 亮度（nits）」，和「人工更正」頁「刷新率（Hz）」同一種寫法
+FIELD_UNITS = {"size_inch": "吋", "res_w": "px", "res_h": "px", "sdr_nits": "nits", "hdr_peak_nits": "nits",
+               "srgb_pct": "%", "dci_p3_pct": "%", "adobe_rgb_pct": "%", "ntsc_pct": "%", "color_depth_bit": "bit",
+               "refresh_hz": "Hz", "response_ms": "ms", "pwm_hz": "Hz", "mini_led_zones": "區", "screen_to_body_pct": "%"}
+
+
+def xl_head(f: str) -> str:
+    label = FIELD_LABELS.get(f, f)
+    u = FIELD_UNITS.get(f)
+    return f"{label}（{u}）" if u and u not in label else label
+
+
+def _xl(v):
+    """DI-115：寫進 Excel 的值。數字照數字寫（篩選「大於 600」、由大到小排序才對），其他和 _fmt 一樣轉成文字。
+    _fmt 只給信和網頁用。"""
+    if v is None or v == [] or v == "":
+        return None
+    if isinstance(v, bool):
+        return "是" if v else "否"
+    if isinstance(v, (int, float)):
+        return v
     if isinstance(v, list):
         return "、".join(map(str, v))
     return str(v)
@@ -311,16 +338,56 @@ def backfill_status(db: DB, cfg: dict, added: int) -> dict | None:
             "start_on": cfg["backfill"].get("start_on")}
 
 
+def report_boundaries(db: DB, before: datetime) -> list[datetime]:
+    """之前每一次真的寄出週報的時間（runs 表 report 紀錄，有主旨的才算；dry-run 不寫）。由舊到新、只取 before 之前的。"""
+    from datetime import timezone
+    b = before if before.tzinfo else before.replace(tzinfo=timezone.utc)
+    out = []
+    try:
+        rows = db.conn.execute("SELECT finished, stats FROM runs WHERE stage = 'report' ORDER BY id").fetchall()
+    except Exception:
+        return out
+    for fin, stats in rows:
+        if not fin or '"subject"' not in (stats or ""):
+            continue
+        try:
+            t = datetime.fromisoformat(fin)
+        except ValueError:
+            continue
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        if t < b:
+            out.append(t)
+    return sorted(out)
+
+
+def report_periods(db: DB, today: datetime, days: int) -> tuple[datetime, datetime]:
+    """DI-089（12-29）：本期＝上次寄出之後；上一期＝再上一次到上一次。以前用「今天往前 7 天的 0 點」，
+    會把上一期週日完整蒐集（上一期已經報過）又算進本期。還沒寄過的時候照舊。回傳（本期起點, 上一期起點）。"""
+    bounds = report_boundaries(db, today)
+    fallback = (today - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+    if not bounds:
+        return fallback, fallback - timedelta(days=days)
+    start = bounds[-1]
+    if not today.tzinfo:
+        start = start.replace(tzinfo=None)
+    prev = bounds[-2] if len(bounds) > 1 else start - timedelta(days=days)
+    if not today.tzinfo:
+        prev = prev.replace(tzinfo=None)
+    return start, prev
+
+
 def ctx_label(weekly: bool) -> str:
     return "本週" if weekly else "今日"
 
 
-def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dict:
-    weekly = (cfg.get("schedule") or {}).get("cadence", "daily") == "weekly"
-    analytics.configure_price(cfg)
-    period_start = (today - timedelta(days=7 if weekly else 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+def _issue_day(cfg: dict, today: datetime):
+    from .config import slot_date
+    return slot_date(cfg, today) if today.tzinfo else today.date()
 
-    # 同一款機型在本期可能有多個事件（新增後又補規格），合併成一張卡片
+
+def group_panel_events(db: DB, events: list[dict], today) -> tuple[dict, list[dict], int]:
+    """同一款機型在一期裡可能有多個事件（新增後又補規格），合併成一張卡片。回溯、待確認（E）拿掉。
+    回傳（合併後, 不算新機的清單, 回溯筆數）。本期與上一期（DI-107）共用，規則才會一樣。"""
     priority = {"rumor_confirmed": 3, "new": 2, "updated": 1}
     grouped: dict[str, dict] = {}
     for e in (e for e in events if e["category"] == "panel"):
@@ -336,10 +403,58 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
     not_new = mark_not_new(db, grouped, today)
     backfilled = sum(1 for g in grouped.values() if g["backfill"])
     grouped = {k: g for k, g in grouped.items() if not g["backfill"]}
-    all_records = db.all_panels()
     grouped = {k: g for k, g in grouped.items() if g["rec"].confidence != Confidence.E}  # 待確認（例如不是筆電）不列入
-    period_new = [{"rec": g["rec"]} for g in grouped.values()
-                  if g["kind"] == "new" and not g["watch_seed"] and not g.get("not_new") and g["rec"].confidence != Confidence.D]
+    return grouped, not_new, backfilled
+
+
+def period_new_records(grouped: dict) -> list[PanelRecord]:
+    """本期新機（信頭「新機型」卡片那批）：排除關注建檔、看不出是新發表的、傳聞。"""
+    return [g["rec"] for g in grouped.values()
+            if g["kind"] == "new" and not g["watch_seed"] and not g.get("not_new") and g["rec"].confidence != Confidence.D]
+
+
+def reported_events(db: DB, after: datetime, upto: datetime) -> list[dict]:
+    """DI-107：在 (after, upto] 之間寄出過的事件（上一期）。寄出時間存在 events.reported_at（UTC）。"""
+    from datetime import timezone
+    a = after if after.tzinfo else after.replace(tzinfo=timezone.utc)
+    b = upto if upto.tzinfo else upto.replace(tzinfo=timezone.utc)
+    lo = (a - timedelta(days=1)).astimezone(timezone.utc).isoformat()
+    rows = db.conn.execute("SELECT * FROM events WHERE reported_at IS NOT NULL AND reported_at >= ? ORDER BY id", (lo,)).fetchall()
+    out = []
+    for r in rows:
+        try:
+            t = datetime.fromisoformat(r["reported_at"])
+        except (TypeError, ValueError):
+            continue
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        if a < t <= b + timedelta(minutes=30):  # 寄出後才寫 runs.finished，事件的 reported_at 會早一點；留 30 分鐘緩衝
+            out.append(dict(r) | {"payload": json.loads(r["payload"])})
+    return out
+
+
+def _sent_new_records(db: DB, after: datetime, upto: datetime) -> list[PanelRecord] | None:
+    """DI-107：(after, upto] 寄出過的新機，用和本期相同的規則重算。讀不到就回 None（照舊用 first_seen）。"""
+    try:
+        return period_new_records(group_panel_events(db, reported_events(db, after, upto), upto)[0])
+    except Exception as exc:  # 舊事件格式讀不到時不影響寄信
+        log.warning("上一期新機重算失敗，週對週改用舊算法：%s", exc)
+        return None
+
+
+def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dict:
+    weekly = (cfg.get("schedule") or {}).get("cadence", "daily") == "weekly"
+    analytics.configure_price(cfg)
+    period_start, prev_start = report_periods(db, today, 7 if weekly else 1)
+
+    grouped, not_new, backfilled = group_panel_events(db, events, today)
+    all_records = db.all_panels()
+    period_new = [{"rec": r} for r in period_new_records(grouped)]
+    # DI-107（12-29）：週對週、技術提及率的「本期」就是信頭那批新機（同一套排除規則）；
+    # 「上一期」是上一次寄出的那批，用同一套規則重算。從沒寄過時照舊用 first_seen 篩。
+    cur_new = [x["rec"] for x in period_new]
+    has_sent = bool(report_boundaries(db, today))
+    prev_new = _sent_new_records(db, prev_start, period_start) if has_sent else None
+    base_new = _sent_new_records(db, period_start - timedelta(days=30), period_start) if has_sent else None
     standout_lines, tags = analytics.standouts(period_new, all_records, period_start)
 
     def card(g):
@@ -379,7 +494,8 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
                 for e in events if e["category"] == "industry"]
 
     ctx = {
-        "date": today.strftime("%Y-%m-%d"), "weekday": "一二三四五六日"[today.weekday()],
+        # DI-082：主旨和報告日期用排程那天（延遲到週一凌晨寄出仍寫週日）
+        "date": _issue_day(cfg, today).strftime("%Y-%m-%d"), "weekday": "一二三四五六日"[_issue_day(cfg, today).weekday()],
         "new_panels": new_panels, "updates": updates, "confirmed": confirmed, "not_new": not_new,
         "rumor_panels": rumor_panels,
         "platform": [r for r in platform_rows if not r["rumor"]],
@@ -389,8 +505,9 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
         "kpis": analytics.kpis(new_panels),
         "new_options": len(new_panels),
         "standouts": standout_lines,
-        "wow": analytics.week_over_week(all_records, period_start, 7 if weekly else 1),
-        "mentions": analytics.tech_mentions(all_records, period_start),
+        "wow": analytics.week_over_week(all_records, period_start, 7 if weekly else 1, prev_start=prev_start,
+                                        cur=cur_new, prev=prev_new, min_n=WOW_MIN_N),
+        "mentions": analytics.tech_mentions(all_records, period_start, cur=cur_new, base=base_new),
         "matrix": analytics.brand_maker_matrix(all_records),
         "rumor_tracker": analytics.rumor_tracker(all_records, today),
         "to_fill": analytics.to_fill(all_records, today),
@@ -413,6 +530,25 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
     # 詳細規格附錄：有亮點、資料多的排前面（手機版只顯示前 mobile_cards 款）
     ctx["appendix"] = sorted(ctx["new_panels"], key=lambda c: (not c.get("tags"), -c["score_pct"], c["brand"].lower()))
     ctx["mobile_cards"] = (cfg.get("report") or {}).get("mobile_cards", 8)
+    # DI-106（12-29）：信只留這期要看的（Gmail 超過約 102 KB 會截斷），其他收在附件 Excel 與網頁版，信裡每段寫在哪一頁
+    rcfg = cfg.get("report") or {}
+    ctx["mail_cards"] = rcfg.get("mail_cards", ctx["mobile_cards"])           # 新機詳細規格卡片
+    ctx["mail_max_updates"] = rcfg.get("mail_max_updates", 15)                 # 規格更新列幾款
+    pick_n = rcfg.get("mail_max_models", 12)                                   # 新機比較表列幾款
+    pick = {o["rec"].key for c in ctx["appendix"][:pick_n] for o in (c.get("options") or [c])}
+    ctx["compare_mail"] = []
+    for seg in ctx["compare_new"]:
+        rows, keep = [], False
+        for r in seg["rows"]:
+            if r["label"]:
+                keep = r["rec"].key in pick
+            if keep:
+                rows.append(r)
+        if rows:
+            ctx["compare_mail"].append({"name": seg["name"], "rows": rows, "shown": sum(1 for r in rows if r["label"]),
+                                        "total": sum(1 for r in seg["rows"] if r["label"])})
+    ctx["compare_mail_n"] = sum(x["shown"] for x in ctx["compare_mail"])
+    ctx["mail_grid"] = [[{"key": k, "head": h, "unit": u, "span": n} for k, h, u, n in row] for row in MAIL_GRID]
     if ctx["kpis"]:
         ctx["kpis"][0] = {"label": "新機型", "value": str(len(ctx["new_panels"])),
                           "note": f"共 {len(new_panels)} 種螢幕選配"}
@@ -429,7 +565,10 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
     ctx["title"] = "筆電顯示器情報週報" if weekly else "筆電顯示器情報日報"
     ctx["period_label"] = "本週" if weekly else "今日"
     ctx["prev_label"] = "上週" if weekly else "昨日"
-    if weekly:
+    if weekly and has_sent:  # DI-107：寫真正的起點（上次寄出之後），不是固定往前 7 天
+        st = period_start.astimezone(today.tzinfo) if today.tzinfo and period_start.tzinfo else period_start
+        ctx["period"] = f"資料期間：{st.strftime('%m/%d %H:%M')}（上次寄出）之後到 {today.strftime('%m/%d')}"
+    elif weekly:
         ctx["period"] = f"資料期間：{(today - timedelta(days=6)).strftime('%m/%d')}–{today.strftime('%m/%d')}（過去 7 天）"
     else:
         ctx["period"] = "資料期間：前一日報告後至今"
@@ -531,6 +670,7 @@ def highlights(ctx: dict, llm=None) -> list[str]:
 
 def render_html(ctx: dict) -> str:
     env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=select_autoescape(["html", "j2"]))
+    env.filters["href"] = safe_href  # DI-100：出處連結只收 http、https
     return env.get_template("report.html.j2").render(**ctx)
 
 
@@ -604,9 +744,9 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
                         ("傳聞證實", ctx.get("confirmed_flat", ctx["confirmed"])), ("傳聞", ctx.get("rumor_panels_flat", ctx["rumor_panels"]))]:
         for r in items:
             s, rec = r["spec"], r["record"]
-            rows.append([kind, r["confidence"]] + [_fmt(s.get(f)) for f in fields]
+            rows.append([kind, r["confidence"]] + [_xl(s.get(f)) for f in fields]
                         + [rec.get("ppi"), rec.get("aspect_ratio"), rec.get("density_class"), r["changes"], r["source_name"], r["source_url"]])
-    heads = ["類型", "可信度", "變更"] + [FIELD_LABELS[f] for f in fields] + ["PPI", "長寬比", "像素密度", "來源", "網址"]
+    heads = ["類型", "可信度", "變更"] + [xl_head(f) for f in fields] + ["PPI", "長寬比", "像素密度", "來源", "網址"]
     rows = [r[:2] + [r[-3]] + r[2:-3] + r[-2:] for r in rows]  # 「變更」移到第三欄
     keep = [j for j in range(len(heads)) if j < 3 or heads[j] in ("品牌", "機型", "來源", "網址") or any(r[j] not in (None, "") for r in rows)]
     sheet(ws, [heads[j] for j in keep], [[r[j] for j in keep] for r in rows])  # 本期全部空白的欄位不列
@@ -619,9 +759,9 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
     ws.freeze_panes = "E2"
 
     ws2 = wb.create_sheet("全部面板紀錄")
-    sheet(ws2, ["可信度"] + [FIELD_LABELS[f] for f in fields]
+    sheet(ws2, ["可信度"] + [xl_head(f) for f in fields]
           + ["表面代碼", "面板廠（含推算）", "PPI", "長寬比", "像素密度", "首次出現", "最後更新", "來源", "網址", "查核標記"],
-          [[rec.confidence.label] + [_fmt(getattr(rec.spec, f)) for f in fields]
+          [[rec.confidence.label] + [_xl(getattr(rec.spec, f)) for f in fields]
            + [derive.surface_code(rec.spec.surface) or "", (f"{rec.maker}（推算）" if rec.panel_maker_inferred else rec.maker) or "",
               rec.ppi, rec.aspect_ratio, rec.density_class, rec.first_seen.strftime("%Y-%m-%d"),
               rec.last_updated.strftime("%Y-%m-%d"), rec.source_name, rec.source_url, "；".join(rec.flags)]
@@ -641,9 +781,9 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
             item = next((i for i in items if watch_matches(i, rec.spec)), None)
             if item and rec.confidence.rank >= Confidence.C.rank:
                 rows7.append([item["name"], rec.confidence.label, "%d/%d" % analytics.completeness(rec)]
-                             + [_fmt(getattr(rec.spec, f)) for f in fields]
+                             + [_xl(getattr(rec.spec, f)) for f in fields]
                              + [rec.ppi, rec.last_updated.strftime("%Y-%m-%d"), rec.source_name, rec.source_url])
-        sheet(ws7, ["關注項目", "可信度", "完整度"] + [FIELD_LABELS[f] for f in fields] + ["PPI", "最後更新", "來源", "網址"],
+        sheet(ws7, ["關注項目", "可信度", "完整度"] + [xl_head(f) for f in fields] + ["PPI", "最後更新", "來源", "網址"],
               sorted(rows7, key=lambda r: (r[0], r[4] or "")))
         ws7.auto_filter.ref = ws7.dimensions
     qt = ctx.get("quarterly")
@@ -666,14 +806,34 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
         write_profile_sheet(wb.create_sheet("綜合比較"), ctx)
     ws6 = wb.create_sheet("平台適配")
     names = [i["name"] for i in ihv.evaluate(PanelSpec())]
-    sheet(ws6, ["品牌", "機型", "螢幕", "處理器", "處理器平台", "顯示卡", "獨顯廠商", "顯示切換"] + names + ["說明"],
-          [[rec.spec.brand, rec.spec.model, f"{_fmt(rec.spec.size_inch)} {rec.spec.panel_tech or ''} {_fmt(rec.spec.refresh_hz)}Hz".strip(),
-            rec.spec.cpu_platform or "", ihv.cpu_vendor(rec.spec) or "", rec.spec.gpu or "", ihv.gpu_vendor(rec.spec) or "",
-            rec.spec.gpu_switching or ""]
-           + [i["status"] for i in ihv.evaluate(rec.spec)]
-           + ["；".join(f"{i['name']}：{i['note']}" for i in ihv.evaluate(rec.spec) if i["note"])]
-           for rec in db.all_panels() if rec.confidence.rank >= Confidence.C.rank])
-    ws6.auto_filter.ref = ws6.dimensions
+    # DI-109（12-29）：刷新率空白不接「Hz」；本期新機、關注機型排前面，五欄全是「?」的排最後；全部機型照樣都在
+    new_keys = {c["record"]["key"] for c in ctx.get("new_panels_flat", ctx.get("new_panels", [])) if c.get("record")}
+    from .enrich import watch_items, watch_matches
+    w_items = watch_items(ctx.get("_cfg") or {}) if ctx.get("watch") else []
+    rows6 = []
+    for rec in db.all_panels():
+        if rec.confidence.rank < Confidence.C.rank:
+            continue
+        ev = ihv.evaluate(rec.spec)
+        scope = "本期新機" if rec.key in new_keys else ("關注" if any(watch_matches(x, rec.spec) for x in w_items) else "其他")
+        screen = " ".join(x for x in [_fmt(rec.spec.size_inch), rec.spec.panel_tech or "",
+                                      f"{_fmt(rec.spec.refresh_hz)}Hz" if rec.spec.refresh_hz else ""] if x)
+        unknown = all(i["status"] in ("?", "—") for i in ev)
+        rows6.append(((0 if scope == "本期新機" else 1 if scope == "關注" else 2) + (3 if unknown else 0),
+                      [scope, rec.spec.brand, rec.spec.model, screen,
+                       rec.spec.cpu_platform or "", ihv.cpu_vendor(rec.spec) or "", rec.spec.gpu or "", ihv.gpu_vendor(rec.spec) or "",
+                       rec.spec.gpu_switching or ""] + [i["status"] for i in ev]
+                      + ["；".join(f"{i['name']}：{i['note']}" for i in ev if i["note"])]))
+    rows6.sort(key=lambda x: x[0])
+    sheet(ws6, ["範圍", "品牌", "機型", "螢幕", "處理器", "處理器平台", "顯示卡", "獨顯廠商", "顯示切換"] + names + ["說明"],
+          [r for _, r in rows6])
+    ws6.insert_rows(1)
+    ws6.cell(row=1, column=1, value="符號：✓＝文章有寫支援；✗＝寫了但對不上（例如 G-SYNC 卻不是 NVIDIA 獨顯）；?＝文章沒寫；—＝不適用（例如只有內顯）。"
+                                    "排序：本期新機、關注機型在前，五項全是 ? 或 — 的排最後；全部機型都在這頁。")
+    ws6.cell(row=1, column=1).font = Font(italic=True, color="555555")
+    ws6.merge_cells(start_row=1, start_column=1, end_row=1, end_column=min(12, ws6.max_column))
+    ws6.freeze_panes = "B3"
+    ws6.auto_filter.ref = f"A2:{get_column_letter(ws6.max_column)}{ws6.max_row}"
     if ctx.get("mentions"):
         ws5 = wb.create_sheet("技術提及率")
         sheet(ws5, ["技術", "說明", f"{ctx.get('period_label', '本期')}款數", f"{ctx.get('period_label', '本期')}提及率", "前 30 天提及率"],
@@ -693,6 +853,12 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
             prefill.append(row)
     write_template(wb.create_sheet("人工更正", 1), prefill)  # 放在第二頁，方便找
 
+    # DI-111（12-29）：名詞解釋從信尾搬到這裡（全部名詞都列，這期信裡出現的標「本期」）
+    wsg = wb.create_sheet("名詞")
+    used = {t for t, _ in ctx.get("glossary") or []}
+    sheet(wsg, ["名詞", "說明", "本期信裡有"], [[t, desc, "本期" if t in used else ""] for t, desc in analytics.TERMS])
+    wsg.column_dimensions["B"].width = 90
+
     wsf = wb.create_sheet("欄位來源")
     rows_f = []
     for rec in db.all_panels():
@@ -702,8 +868,8 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
             if f in PROV_SKIP or v in (None, [], ""):
                 continue
             fs = rec.source_of(f)
-            val = f"{rec.spec.res_w}×{rec.spec.res_h}" if f == "res_w" else _fmt(v)
-            rows_f.append([rec.spec.brand, rec.spec.model, rec.key, FIELD_LABELS.get(f, f).replace("水平解析度", "解析度"), val,
+            val = f"{rec.spec.res_w}×{rec.spec.res_h}" if f == "res_w" else _xl(v)
+            rows_f.append([rec.spec.brand, rec.spec.model, rec.key, xl_head(f).replace("水平解析度", "解析度"), val,
                            fs.label.split("・")[0], fs.domain or fs.source, str(rec.spec.evidence.get(f) or "")[:200],
                            "、".join(rec.corroborated.get(f, [])), fs.at.strftime("%Y-%m-%d") if fs.at else "", fs.url])
     sheet(wsf, ["品牌", "機型", "紀錄代碼", "欄位", "數值", "可信度／類型", "來源網站", "原文", "佐證網站", "取得日期", "網址"], rows_f)
@@ -714,7 +880,7 @@ def write_excel(ctx: dict, db: DB, path: Path) -> Path:
     hc = ctx.get("health")
     if hc:
         wsh = wb.create_sheet("資料查核")
-        rows_h = [[sec, c["icon"] + " " + {"ok": "正常", "warn": "注意", "bad": "需處理"}[c["level"]], c["name"], c["detail"], it]
+        rows_h = [[sec, c["label"], c["name"], c["detail"], it]
                   for sec, key in (("運作", "ops"), ("資料", "quality")) for c in hc[key] for it in (c["notes"] or [""])]
         rows_h += [["抽樣稽核", a["confidence"], a["model"], f"{ln['field']}：{_fmt(ln['value'])}", f"原文：「{ln['quote']}」　{a['source_url']}"]
                    for a in hc["audit"] for ln in a["lines"]]
@@ -745,6 +911,9 @@ def build_report(db: DB, cfg: dict, llm=None) -> tuple[dict, str, Path, list[int
     from .archive import safe_url
     from .config import env
     ctx["web_url"] = safe_url(env("WEB_URL")) if env("WEB_URL").lower().startswith("https://") else ""
+    base = ctx["web_url"].rstrip("/")
+    ctx["web_issue"] = f"{base}/issue/{ctx['date']}" if base else ""  # DI-106：「全部 N 筆」連到網頁版這一期
+    ctx["web_howto"] = f"{base}/howto#glossary" if base else ""
     ctx["highlights"] = highlights(ctx, llm)
     ctx["glossary"] = []
     html = render_html(ctx)
@@ -850,11 +1019,13 @@ def _tech_cell(rec: PanelRecord) -> str:
 DESKTOP_COLS = [("size", "尺寸", "吋", 6), ("tech", "面板", "", 9), ("res", "解析度", "", 13), ("refresh", "刷新", "Hz", 7),
                 ("response", "反應", "ms", 6), ("sdr", "SDR", "nits", 7), ("hdr", "HDR", "nits", 7), ("gamut", "色域", "%", 17),
                 ("surface", "表面", "", 9), ("touch", "觸控", "", 5), ("maker", "面板廠", "", 14)]
-# 手機版：一個選配兩排、每排 4 格，上下排欄位固定
+# DI-106（12-29）：信裡的比較表電腦、手機同一份：一個選配兩排、每排 6 格（電腦版的 11 項規格都在）
+MAIL_GRID = [[("sizetech", "尺寸／面板", "吋", 1), ("res", "解析度", "", 1), ("refresh", "刷新", "Hz", 1), ("response", "反應", "ms", 1),
+              ("sdr", "SDR", "nits", 1), ("hdr", "HDR", "nits", 1)],
+             [("gamut", "色域", "%", 2), ("surface", "表面", "", 1), ("touch", "觸控", "", 1), ("maker", "面板廠", "", 2)]]
+# 手機版：一個選配兩排、每排 4 格，上下排欄位固定（網頁版與舊信用）
 MOBILE_GRID = [[("sizetech", "尺寸／面板", "吋"), ("res", "解析度", ""), ("refresh", "刷新", "Hz"), ("sdr", "亮度", "nits")],
                [("gamut", "色域", "%"), ("surface", "表面", ""), ("maker", "面板廠", ""), ("touch", "觸控", "")]]
-# 為了相容舊程式（Excel 等）保留的欄位清單
-SPEC_COLS = [(k, h, u, True, True, None) for k, h, u, _ in DESKTOP_COLS]
 
 
 def spec_cells(rec: PanelRecord) -> dict[str, dict]:
@@ -1168,7 +1339,7 @@ def write_compare_sheet(ws, ctx: dict):
                         c.font = Font(color="B4580A", bold=c.font.bold)
             if r["label"]:
                 ws.cell(row=rr, column=1).font = Font(bold=True)
-            url = r.get("source_url")
+            url = safe_href(r.get("source_url"))  # DI-100
             if url:
                 c = ws.cell(row=rr, column=n)
                 c.hyperlink, c.font = url, Font(color="0563C1", underline="single")
