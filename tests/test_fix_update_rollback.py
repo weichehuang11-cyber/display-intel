@@ -82,6 +82,32 @@ def test_image_outdated(tmp_path, monkeypatch):
     assert any("Dockerfile" in n for n in web.startup_notes(repo, tmp_path))
 
 
+def test_image_outdated_unreadable_built_copy_is_unknown(tmp_path, monkeypatch):
+    """映像裡的 Dockerfile 複本讀不到（NAS 上 COPY 保留了 600）不當成過期；repo 檔不見了仍要報。"""
+    repo, built = tmp_path / "repo", tmp_path / "built"
+    (repo / "nas" / "web").mkdir(parents=True)
+    built.mkdir()
+    for n in ("Dockerfile", "docker-compose.yml"):
+        (repo / "nas" / "web" / n).write_text("v1", encoding="utf-8")
+        (built / n).write_text("v1", encoding="utf-8")
+    monkeypatch.setenv("DI_BUILD_DIR", str(built))
+    real = Path.read_bytes
+
+    def guarded(self):
+        if self.parent == built:
+            raise PermissionError("Permission denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded)
+    assert web.image_outdated(repo) == []
+    assert not any("--build" in n for n in web.startup_notes(repo, tmp_path))
+    monkeypatch.setattr(Path, "read_bytes", real)
+    (repo / "nas" / "web" / "Dockerfile").unlink()
+    assert web.image_outdated(repo) == ["Dockerfile"]
+    df = (ROOT / "nas" / "web" / "Dockerfile").read_text(encoding="utf-8")
+    assert "chmod 0644 /opt/di-build/Dockerfile" in df
+
+
 def test_startup_notes_rollback_and_pydeps(tmp_path, monkeypatch):
     monkeypatch.delenv("DI_BUILD_DIR", raising=False)
     (tmp_path / "rollback.json").write_text('{"at": "2026-12-28T00:00:00Z", "bad": "bbbbbbbbb", "to": "aaaaaaaaa"}', encoding="utf-8")
