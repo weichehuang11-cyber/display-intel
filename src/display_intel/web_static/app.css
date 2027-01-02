@@ -347,3 +347,56 @@ ol.navlist input[type=checkbox]{width:20px;height:20px}
  #preview .filters,#batch .filters{flex-direction:column;align-items:stretch}
  #preview .filters input,#batch .filters input,#preview .filters select,#batch .filters select,#preview .filters button,#batch .filters button{width:100%;min-height:44px;font-size:16px}
 }
+/* 1.23.0：常用頁再排一次。桌機 ≥1024 用寬度、表單對齊；手機 ≤640 單欄、長標題換行、底部分頁不擋內容 */
+html{scroll-padding-top:72px}
+main,footer{max-width:1280px}
+.list li,.card,.list li a,.list li b,.list.inno li b,h1,.sig a,.sig b,.notice{overflow-wrap:anywhere}
+.list li .muted.small,.list.sigs .muted.small,.home-main .muted.small{display:block;margin-top:2px}
+@media (min-width:1024px){
+ main,footer{max-width:1400px;padding-left:20px;padding-right:20px}
+ .home{grid-template-columns:minmax(0,1fr) 360px;gap:12px 32px}
+ .home-main .list li.sig a,.list.sigs li>a,.list.sigs li>b{line-height:1.45}
+ .list.sigs{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+ .list.sigs>li{margin:0;min-width:0}
+ #previewform.filters{display:grid;grid-template-columns:minmax(16em,2.2fr) minmax(8em,.9fr) minmax(10em,1.2fr) auto;align-items:end;gap:10px 12px}
+ #batchform.filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:end;gap:10px 12px}
+ #previewform.filters label,#batchform.filters label{min-width:0}
+ #previewform.filters input,#previewform.filters select,#batchform.filters input,#batchform.filters select{min-width:0;width:100%}
+ #batchform.filters .scroll,#batchform.filters>p,#batchform.filters>button[name=bstep]{grid-column:1/-1}
+ .list.inno{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}
+ .list.inno>li{margin:0;min-width:0}
+ .settings{display:grid;grid-template-columns:1fr 1fr;gap:4px 32px;align-items:start}
+ .settings>h1,.settings>p{grid-column:1/-1}
+ .settings .setsec{min-width:0}
+ ol.navlist{max-width:none}
+ .srch{grid-template-columns:230px minmax(0,1fr);gap:14px}
+ #ftable{font-size:.88rem}
+ #ftable td,#ftable th{padding:6px 6px}
+ #ftable td,#ftable th{word-break:normal;overflow-wrap:break-word}
+ #ftable td:nth-child(2){min-width:8.5em}
+ #ftable td:nth-child(12),#ftable td:nth-child(13),#ftable th:nth-child(12),#ftable th:nth-child(13),#ftable td:last-child,#ftable th:last-child{white-space:nowrap}
+ #ftable td:last-child button{white-space:nowrap;min-width:4.8em}
+ table.checks th{min-width:7.5em}
+ .status-wrap table.data{max-width:52em}
+}
+@media (max-width:640px){
+ html,body{overflow-x:hidden}
+ html{scroll-padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+ body{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+ main{padding:10px 12px 16px}
+ h1 .small-note,h1 .muted{display:block;margin:4px 0 0;font-weight:normal}
+ .list li a,.list li b,.fchead a,.list.inno li b{overflow-wrap:anywhere}
+ #sigform input[type=search],.sigf input[type=search]{width:100%;min-height:44px;font-size:16px}
+ #sigform select,.sigf select,#sigform button,.sigf button{min-height:44px}
+ .list.inno a,.list.inno button.small{min-height:44px;display:inline-flex;align-items:center}
+ .settings .row select,.settings .row button{min-height:44px}
+ .settings form.row{flex-direction:column;align-items:stretch}
+ .settings form.row select,.settings form.row button{width:100%}
+ table.data th{white-space:normal}
+ .fcard,.list.inno>li,.list.sigs>li{min-width:0}
+ footer{padding-bottom:8px}
+}
+@media print{
+ .list.sigs,.list.inno,.settings{display:block}
+ .list.sigs>li,.list.inno>li{margin:6px 0}
+}

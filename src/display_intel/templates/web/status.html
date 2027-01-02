@@ -1,11 +1,13 @@
 {% extends "base.html" %}{% block title %}狀態・顯示器情報{% endblock %}{% block body %}
 <h1>狀態與更新</h1>
+<div class="status-wrap">
 <table class="data"><tr><th>網頁版</th><td>{{ version }}</td></tr><tr><th>程式 commit</th><td>{{ snap.commit or "—" }}</td></tr>
 <tr><th>資料庫（GitHub 上最後寫入）</th><td>{{ snap.data_at or "—" }}</td></tr><tr><th>最近一次蒐集</th><td>{{ snap.last_run.stage or "—" }} {{ snap.last_run.finished or "" }}</td></tr>
 <tr><th>上次同步</th><td>{{ sync_at or "—" }}{% if sync.reason %}（{{ sync.reason }}）{% endif %}{% if not settings.git_sync %}<div class="muted">這台沒有開自動同步（WEB_GIT_SYNC=0）</div>{% endif %}{% if sync.error %}<div class="err">{{ sync.error }}</div>{% endif %}{% if sync.note %}<div class="muted">{{ sync.note }}</div>{% endif %}</td></tr>
 <tr><th>這次連線</th><td>{% if external %}<b class="warn">外網（Tailscale Funnel）</b>：登入 7 天、不能送到 GitHub{% else %}家裡網路（Tailscale）{% endif %}</td></tr>
 <tr><th>這頁的資料整理時間</th><td>{{ snap.built|tw }}</td></tr>
 {% if broken_files %}<tr><th>壞掉的狀態檔</th><td><div class="err">{% for n, why in broken_files.items() %}{{ n }}：{{ why }}{% if not loop.last %}；{% endif %}{% endfor %}</div><div class="muted">為了不蓋掉舊資料，這些檔案修好或移走之前不會存新的變更；原檔另存了一份 .broken-日期，寫入前的上一版在 .bak。</div></td></tr>{% endif %}</table>
+</div>
 {% set ck = snap.checks %}<h2 id="checks">系統健康與資料查核{% if ck %}（{{ ck.label }}：{{ ck.summary }}）{% endif %}</h2>
 {% if ck %}<p class="muted">和週報信文末、Excel「資料查核」分頁同一套程式檢查（本期＝最近 7 天），不用 AI 額度。</p>
 {% for title, rows in [("運作狀況", ck.ops), ("資料正確性", ck.quality)] %}<h3>{{ title }}</h3>

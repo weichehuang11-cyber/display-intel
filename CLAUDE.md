@@ -262,3 +262,8 @@ python -m display_intel demo # 產生 output/report-日期.html
 - `/corrections` 的機型、新值、品牌、關鍵字、來源說明、來源網址改成 `<input list>`＋`<datalist>`：可從建議挑，也可自己打。欄位仍是原本的下拉（只接受既有欄位代碼）。
 - 新值建議依所選欄位：允許值（觸控、面板技術等）在前，其餘用資料庫既有值、出現次數多的在前，最多 40 個，並附「清空」。改欄位時 app.js 換 datalist 與單位提示，不必重載。
 - 預覽在表單下顯示「目前值 → 新值」。建議值經 Jinja 轉義；更正 CSV 格式與驗證規則不變。測試 tests/test_corrections_suggest.py。
+
+## 2027-01-02 狀態頁重 build 誤報與常用頁排版（web 1.23.0）
+
+- 狀態頁一直出現「Dockerfile／compose 改了要重 build」：NAS 上 `COPY` 保留 600，容器 UID 10001 讀 `/opt/di-build` 會 Permission denied，`image_outdated` 把 OSError 當成過期。映像內 `chmod 0644`；讀不到複本視為不知道、不提示；repo 檔不見了仍列出。合併後要再重 build 一次，提示會再出現最後一次。測試 `tests/test_fix_update_rollback.py`。
+- 常用頁排版：桌機 ≥1024 加寬、訊號與發想室兩欄、更正表單對齊、查找表日期不折行；手機 ≤640 單欄、長標題換行、底部分頁不擋內容。設定頁區塊可兩欄。測試 `tests/test_layout_1230.py`。
