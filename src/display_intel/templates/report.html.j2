@@ -155,7 +155,7 @@ table.cmp tr.r2 td{border-top:1px dotted #edf0f3}
     <div class="sm g5">狀態：{{ r.status }}{% if r.milestone %}・{{ r.milestone }}{% endif %}{% if r.capacity %}・月產能 {{ "{:,}".format(r.capacity) }} 片{% endif %}</div>
     <div class="ln">{{ r.summary }}</div><div class="sm mt">{{ src(r) }}</div></div>
   {% endfor %}
-  {% for r in industry %}<p class="ln" style="margin:8px 0;">・{{ r.note }} {{ src(r) }}</p>{% endfor %}
+  {% for r in industry %}<p class="ln" style="margin:8px 0;">・{% if r.title %}<b>{{ r.title }}</b>：{% endif %}{{ r.note }} {{ src(r) }}{% if r.title_orig %}<div class="sm g5">原文：{{ r.title_orig }}</div>{% endif %}</p>{% endfor %}
   {% endif %}
 
   {{ h2("市場分析", "pu") }}

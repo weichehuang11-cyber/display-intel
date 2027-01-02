@@ -24,6 +24,7 @@ from markupsafe import Markup
 from . import derive, report
 from .db import DB
 from .schema import Confidence
+from .zh import display_title, to_zh_tw
 
 log = logging.getLogger(__name__)
 
@@ -126,7 +127,7 @@ def build_issue(db: DB, events: list[dict]) -> dict:
         v.sort(key=lambda c: (c["brand"].lower(), c["model"].lower()))
     keep = lambda e: (e.get("confidence") or "") != "E"
     platform = [{"vendor": e["payload"].get("vendor", ""), "tech": e["payload"].get("tech_name", ""),
-                 "summary": e["payload"].get("summary", ""), "confidence": _conf_label(e.get("confidence")),
+                 "summary": to_zh_tw(e["payload"].get("summary", "")), "confidence": _conf_label(e.get("confidence")),
                  "source_name": e.get("source_name") or "", "source_url": safe_url(e.get("source_url"))}
                 for e in events if e["category"] == "platform" and keep(e)]
     fab = []
@@ -135,13 +136,17 @@ def build_issue(db: DB, events: list[dict]) -> dict:
             continue
         fp, fst, _ = derive.clean_fab(e["payload"], e["kind"], e.get("created_at"))  # DI-022
         fab.append({"maker": report.canonical_maker(fp.get("maker") or ""), "site": fp.get("fab_site") or "",
-                    "status": report.FAB_STATUS.get(fst, fst), "summary": fp.get("summary", ""),
+                    "status": report.FAB_STATUS.get(fst, fst), "summary": to_zh_tw(fp.get("summary", "")),
                     "confidence": _conf_label(e.get("confidence")),
                     "source_name": e.get("source_name") or "", "source_url": safe_url(e.get("source_url"))})
-    industry = [{"title": e["payload"].get("title") or "", "note": e["payload"].get("note") or "",
-                 "confidence": _conf_label(e.get("confidence")),
-                 "source_name": e.get("source_name") or "", "source_url": safe_url(e.get("source_url"))}
-                for e in events if e["category"] == "industry" and keep(e)]
+    industry = []
+    for e in events:
+        if e["category"] != "industry" or not keep(e):
+            continue
+        shown, orig = display_title(e["payload"].get("title") or "", e["payload"].get("title_zh"))
+        industry.append({"title": shown, "title_orig": orig, "note": to_zh_tw(e["payload"].get("note") or ""),
+                         "confidence": _conf_label(e.get("confidence")),
+                         "source_name": e.get("source_name") or "", "source_url": safe_url(e.get("source_url"))})
     counts = {k: len(v) for k, v in sections.items()} | {"platform": len(platform), "fab": len(fab), "industry": len(industry)}
     return {"sections": sections, "platform": platform, "fab": fab, "industry": industry, "counts": counts,
             "sent": sent_summary(db, events)}
@@ -195,7 +200,7 @@ ISSUE = HEAD + """<nav><a href="index.html">← 全部期數</a>{% if prev %}<a 
 {% if issue.fab %}<h2>面板廠與世代線（{{ issue.fab|length }}）</h2><table><tr><th>面板廠</th><th>廠區</th><th>狀態</th><th>摘要</th><th>可信度</th><th>出處</th></tr>
 {% for r in issue.fab %}<tr><td>{{ r.maker }}</td><td>{{ r.site }}</td><td>{{ r.status }}</td><td>{{ r.summary }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table>{% endif %}
 {% if issue.industry %}<h2>產業動態（{{ issue.industry|length }}）</h2><table><tr><th>標題</th><th>重點</th><th>可信度</th><th>出處</th></tr>
-{% for r in issue.industry %}<tr><td>{{ r.title }}</td><td>{{ r.note }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table>{% endif %}
+{% for r in issue.industry %}<tr><td>{{ r.title }}{% if r.title_orig %}<div class="muted">原文：{{ r.title_orig }}</div>{% endif %}</td><td>{{ r.note }}</td><td>{{ r.confidence }}</td><td>{{ src(r) }}</td></tr>{% endfor %}</table>{% endif %}
 {% if not issue.counts.values()|sum %}<p>這一期沒有可以列出的內容。</p>{% endif %}
 </main></body></html>"""
 

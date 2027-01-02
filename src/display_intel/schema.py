@@ -145,7 +145,7 @@ class PlatformTech(BaseModel):
     event_type: Literal["announcement", "spec_update", "certification", "driver", "patent", "rumor", "other"]
     affected_specs: list[str] = Field(default_factory=list, description="影響的面板規格欄位，例如 refresh_hz")
     platforms: Optional[str] = Field(None, description="支援的處理器或 GPU 世代")
-    summary: str = Field(..., description="一到兩句繁體中文，說明對筆電螢幕的影響")
+    summary: str = Field(..., description="一到兩句台灣繁體中文，說明對筆電螢幕的影響")
     evidence: dict[str, str] = Field(default_factory=dict)
 
 
@@ -159,7 +159,7 @@ class PanelFab(BaseModel):
     status: Optional[Literal["planned", "construction", "equipment", "trial", "mass_production", "shutdown"]] = None
     milestone: Optional[str] = Field(None, description="關鍵時程，例如 2026 年量產")
     investment: Optional[str] = None
-    summary: str = Field(..., description="一到兩句繁體中文")
+    summary: str = Field(..., description="一到兩句台灣繁體中文")
     evidence: dict[str, str] = Field(default_factory=dict)
 
 
@@ -171,7 +171,8 @@ class Extraction(BaseModel):
     panels: list[PanelSpec] = Field(default_factory=list)
     platform_techs: list[PlatformTech] = Field(default_factory=list)
     fabs: list[PanelFab] = Field(default_factory=list)
-    industry_note: Optional[str] = Field(None, description="不屬於上述三類、但與面板產業相關的一句繁體中文摘要")
+    title_zh: Optional[str] = Field(None, description="新聞標題的台灣繁體中文；原文已是台灣繁體可與原標題相同。公司名、產品名、型號維持原文")
+    industry_note: Optional[str] = Field(None, description="不屬於上述三類、但與面板產業相關的一句台灣繁體中文摘要")
 
 
 # ---------- 查核後的紀錄 ----------
