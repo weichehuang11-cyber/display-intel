@@ -339,3 +339,11 @@ ol.navlist input[type=checkbox]{width:20px;height:20px}
 @media (pointer:coarse),(max-width:640px){.palbtn{min-height:44px;min-width:44px}}
 .mutebox summary{cursor:pointer;padding:6px 0}
 @media print{details.navcfg{display:none!important}}
+/* 1.22.0：更正頁建議清單；手機直向、輸入框好按 */
+#preview .filters label,#batch .filters label{display:flex;flex-direction:column;align-items:stretch;gap:4px;min-width:10em}
+#preview .filters input,#batch .filters input,#preview .filters select,#batch .filters select{min-width:12em;padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--card)}
+#pv-cur{margin:8px 0}
+@media (max-width:640px){
+ #preview .filters,#batch .filters{flex-direction:column;align-items:stretch}
+ #preview .filters input,#batch .filters input,#preview .filters select,#batch .filters select,#preview .filters button,#batch .filters button{width:100%;min-height:44px;font-size:16px}
+}

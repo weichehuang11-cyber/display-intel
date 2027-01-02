@@ -256,3 +256,9 @@ python -m display_intel demo # 產生 output/report-日期.html
 - 新頁 /submit（更多 → 面板填報）、/submit/new、/submit/edit、/submit/export.csv|json；API /api/submit/save、review、eval、import。
 - 手機：單欄分步（基本資料 → 模組 → 自訂欄位 → 確認送出）、精簡卡片、篩選在底部抽屜；桌機：雙欄表單、可橫捲資料表、審核佇列並排。
 - 規格：Drive SPEC-display-intel-open-submission-schema-2026-12-27。測試 tests/test_submission.py。
+
+## 2027-01-02 更正頁建議清單（web 1.22.0）
+
+- `/corrections` 的機型、新值、品牌、關鍵字、來源說明、來源網址改成 `<input list>`＋`<datalist>`：可從建議挑，也可自己打。欄位仍是原本的下拉（只接受既有欄位代碼）。
+- 新值建議依所選欄位：允許值（觸控、面板技術等）在前，其餘用資料庫既有值、出現次數多的在前，最多 40 個，並附「清空」。改欄位時 app.js 換 datalist 與單位提示，不必重載。
+- 預覽在表單下顯示「目前值 → 新值」。建議值經 Jinja 轉義；更正 CSV 格式與驗證規則不變。測試 tests/test_corrections_suggest.py。

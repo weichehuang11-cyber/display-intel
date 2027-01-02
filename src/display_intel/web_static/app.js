@@ -557,6 +557,17 @@ $$('button.push').forEach(function(b){b.addEventListener('click',function(){
   var tr=b.closest('tr');b.disabled=true;post('/api/push',{csv:tr.getAttribute('data-csv')}).then(function(j){$('#cmsg').textContent=j.ok?j.message:j.error;if(j.ok)location.reload();else b.disabled=false})})});
 $$('button.withdraw').forEach(function(b){b.addEventListener('click',function(){
   var tr=b.closest('tr');post('/api/withdraw',{csv:tr.getAttribute('data-csv')}).then(function(j){toastLater('已撤回這筆更正',j.undo);location.reload()})})});
+// 1.22.0：更正頁改欄位時，新值建議與單位提示跟著換（不用重新整理）；仍可自由輸入
+(function(){function bind(sel,inp){if(!sel||!inp)return;
+  function apply(){var f=sel.value;if(f)inp.setAttribute('list','dl-val-'+f);
+    var opt=sel.options[sel.selectedIndex],ph=opt&&opt.getAttribute('data-ph');
+    if(ph)inp.setAttribute('placeholder',ph);else inp.removeAttribute('placeholder')}
+  sel.addEventListener('change',apply);apply()}
+  bind(document.getElementById('pf'),document.getElementById('pv'));
+  bind(document.getElementById('bf'),document.getElementById('bv'));
+  var pf=document.getElementById('pf'),mapEl=document.getElementById('pv-curmap'),curEl=document.getElementById('pv-cur-val');
+  if(pf&&mapEl&&curEl){var cur;try{cur=JSON.parse(mapEl.textContent)}catch(e){cur=null}
+    if(cur)pf.addEventListener('change',function(){var v=cur[pf.value];curEl.textContent=(v==null||v==='')?'（空白）':String(v)})}})();
 
 // ---------- 圖表下載 SVG（140、178） ----------
 // 頁面的顏色寫在 app.css，單獨的 SVG 檔看不到，所以把算好的顏色、字型寫成 SVG 屬性（不用 style 屬性）再存檔；底色用頁面底色
