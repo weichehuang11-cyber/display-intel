@@ -18,6 +18,7 @@ from . import derive
 from .derive import clean_spec
 from .llm import LLM, BudgetExceeded, OutputTruncated
 from .schema import Extraction, PanelFab, PanelSpec, PlatformTech, RawArticle
+from .zh import to_zh_tw
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +30,9 @@ SYSTEM_PROMPT = """你是筆電顯示器產業分析師，負責從新聞中萃�
 3. 同一機型有多種螢幕選配，每種各列一筆 panel。
 4. 只收 Notebook、Laptop、AIO 內建螢幕；外接顯示器、手機、平板、電視不收（但面板廠產線消息可收）。
 5. 爆料、傳聞、"reportedly"、"leak"、"据传"、"傳出" 等未證實內容，is_rumor 設為 true。
-6. summary 類欄位用繁體中文，一到兩句。
+6. summary、industry_note、title_zh 一律用台灣繁體中文用語（例如「軟體」「品質」「資訊」「影片」「記憶體」），一到兩句。
+    公司名、產品名、型號維持原文（例如 BOE、ASUS Zenbook、ATNA60CL10），不要翻譯或改寫。
+    title_zh：把新聞標題譯成台灣繁體中文；原文已是台灣繁體中文時可與原標題相同。
 7. 數值欄位只填數字（不含單位）；解析度拆成 res_w、res_h。
 8. touch（觸控）：文章明確寫支援觸控（touchscreen、touch display、觸控螢幕）填 true；明確寫不支援（non-touch、非觸控）填 false；兩種都要附原文。沒提到就省略，不要猜。
    stylus（觸控筆）：有寫支援的觸控筆或協定（例如 MPP 2.0、USI、Active Pen）就填。
@@ -55,6 +58,7 @@ SYSTEM_PROMPT = """你是筆電顯示器產業分析師，負責從新聞中萃�
 
 FIELD_GUIDE = """輸出格式：
 {"results": [ { "article_id": 1, "relevant": true/false, "is_rumor": true/false,
+  "title_zh": "台灣繁體中文標題（公司名、產品名、型號維持原文）",
   "panels": [ {
     "brand","model","product_type"(laptop|notebook|aio),
     "panel_maker","panel_model","panel_tech"(IPS LCD|VA LCD|Mini LED LCD|OLED|Tandem OLED|其他),"display_marketing_name",
@@ -115,7 +119,7 @@ def _render_batch(batch: list[RawArticle], max_chars: int, max_chars_review: int
     for i, a in enumerate(batch, 1):
         date = a.published.strftime("%Y-%m-%d") if a.published else "未知"
         limit = article_limit(a, max_chars, max_chars_review)
-        parts.append(f"=== article_id: {i} | 來源: {a.source} | 日期: {date} ===\n{a.text[:limit]}\n")
+        parts.append(f"=== article_id: {i} | 來源: {a.source} | 日期: {date} | 標題: {a.title} ===\n{a.text[:limit]}\n")
     return "\n".join(parts)
 
 
@@ -135,10 +139,12 @@ def _salvage(item: dict) -> Extraction:
                 log.debug("捨棄無效項目：%s", exc.errors()[:1])
         return out
 
+    title_zh = item.get("title_zh") if isinstance(item.get("title_zh"), str) else None
     return Extraction(relevant=bool(item.get("relevant", True)), is_rumor=bool(item.get("is_rumor", False)),
                       panels=keep(PanelSpec, item.get("panels")),
                       platform_techs=keep(PlatformTech, item.get("platform_techs")),
                       fabs=keep(PanelFab, item.get("fabs")),
+                      title_zh=title_zh,
                       industry_note=item.get("industry_note") if isinstance(item.get("industry_note"), str) else None)
 
 
@@ -346,6 +352,14 @@ def postprocess(article: RawArticle, ex: Extraction) -> tuple[Extraction, list[s
         except Exception:
             fabs.append(f)
     ex.fabs = fabs
+    if ex.title_zh:
+        ex.title_zh = to_zh_tw(ex.title_zh.strip()) or None
+    if ex.industry_note:
+        ex.industry_note = to_zh_tw(ex.industry_note)
+    for item in ex.platform_techs:
+        item.summary = to_zh_tw(item.summary)
+    for item in ex.fabs:
+        item.summary = to_zh_tw(item.summary)
     return ex, flags
 
 

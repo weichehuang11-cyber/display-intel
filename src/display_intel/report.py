@@ -20,6 +20,7 @@ from .db import DB
 from .xlsx_safe import excel_safe, safe_href
 from .panel_decode import canonical_maker
 from .schema import Confidence, PanelRecord, PanelSpec
+from .zh import display_title, to_zh_tw
 
 log = logging.getLogger(__name__)
 WOW_MIN_N = 20  # DI-107：與上期比較時，任一邊少於 20 款不畫箭頭（樣本太少，變化只是雜訊）
@@ -473,7 +474,7 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
     platform_rows = sorted(
         [{"vendor": e["payload"]["vendor"], "tech": e["payload"]["tech_name"],
           "category": PLATFORM_CATEGORY.get(e["payload"]["category"], ""),
-          "summary": e["payload"]["summary"], "affected": "、".join(FIELD_LABELS.get(x, x) for x in e["payload"].get("affected_specs", [])),
+          "summary": to_zh_tw(e["payload"]["summary"]), "affected": "、".join(FIELD_LABELS.get(x, x) for x in e["payload"].get("affected_specs", [])),
           "confidence": Confidence(e["confidence"]).label if e.get("confidence") else "",
           "conf_code": e.get("confidence") or "C",
           "source_name": e["source_name"], "source_url": e["source_url"], "rumor": ev_rumor(e) or e["kind"] == "rumor"}
@@ -488,10 +489,15 @@ def build_context(events: list[dict], db: DB, cfg: dict, today: datetime) -> dic
                          "gen": fp.get("generation") or "", "tech": fp.get("technology") or "",
                          "status": FAB_STATUS.get(fst, fst), "milestone": fp.get("milestone") or "",
                          "capacity": fp.get("capacity_sheets_per_month"),
-                         "summary": fp["summary"], "confidence": Confidence(e["confidence"]).label if e.get("confidence") else "",
+                         "summary": to_zh_tw(fp["summary"]), "confidence": Confidence(e["confidence"]).label if e.get("confidence") else "",
                          "source_name": e["source_name"], "source_url": e["source_url"], "rumor": ev_rumor(e)})
-    industry = [{"note": e["payload"]["note"], "source_name": e["source_name"], "source_url": e["source_url"]}
-                for e in events if e["category"] == "industry"]
+    industry = []
+    for e in events:
+        if e["category"] != "industry":
+            continue
+        shown, orig = display_title(e["payload"].get("title") or "", e["payload"].get("title_zh"))
+        industry.append({"title": shown, "title_orig": orig, "note": to_zh_tw(e["payload"]["note"]),
+                         "source_name": e["source_name"], "source_url": e["source_url"]})
 
     ctx = {
         # DI-082：主旨和報告日期用排程那天（延遲到週一凌晨寄出仍寫週日）

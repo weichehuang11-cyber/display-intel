@@ -8,6 +8,7 @@ from difflib import SequenceMatcher
 
 from . import derive
 from .db import DB, utcnow
+from .zh import stored_title_zh, to_zh_tw
 from .panel_decode import canonical_maker, decode, laptop_vendor_panel_name, maker_supported
 from .schema import (SOURCE_TYPE_CONFIDENCE, Confidence, Extraction, FieldSource, PanelEvent,
                      PanelRecord, PanelSpec, RawArticle)
@@ -525,21 +526,28 @@ def ingest(db: DB, results: list[tuple[RawArticle, Extraction, list[str]]], tag:
                     payload["tag"] = tag
                 db.add_event("panel", ev.kind, payload, conf.value, article.url, article.source)
                 stats["panel_" + ev.kind if ev.kind != "rumor_confirmed" else "rumor_confirmed"] += 1
+        title_zh = stored_title_zh(article.title, ex.title_zh)
         for t in ex.platform_techs:
             key = _hash(t.vendor, t.tech_name, t.event_type)
             if not db.has_recent_event(key):
-                db.add_event("platform", t.event_type, t.model_dump(mode="json"), conf.value, article.url, article.source, key)
+                payload = t.model_dump(mode="json")
+                payload["summary"] = to_zh_tw(payload.get("summary") or "")
+                db.add_event("platform", t.event_type, payload, conf.value, article.url, article.source, key)
                 stats["platform"] += 1
         for f in ex.fabs:
             key = _hash(f.maker, f.generation, f.technology, f.status)  # 同廠同世代同狀態視為同一則（廠區名稱各家報導寫法不一）
             if not db.has_recent_event(key):
-                db.add_event("fab", f.status or "other", f.model_dump(mode="json"), conf.value, article.url, article.source, key)
+                payload = f.model_dump(mode="json")
+                payload["summary"] = to_zh_tw(payload.get("summary") or "")
+                db.add_event("fab", f.status or "other", payload, conf.value, article.url, article.source, key)
                 stats["fab"] += 1
         if ex.industry_note:
             key = _hash(article.title)
             if not db.has_recent_event(key):
-                db.add_event("industry", "note", {"note": ex.industry_note, "title": article.title},
-                             conf.value, article.url, article.source, key)
+                payload = {"note": to_zh_tw(ex.industry_note), "title": article.title}
+                if title_zh:
+                    payload["title_zh"] = title_zh
+                db.add_event("industry", "note", payload, conf.value, article.url, article.source, key)
                 stats["industry"] += 1
     stats["merged"] = consolidate(db)
     return stats

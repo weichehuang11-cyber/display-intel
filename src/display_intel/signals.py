@@ -13,6 +13,7 @@ from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
 
 from . import archive, derive, report
+from .zh import display_title, to_zh_tw
 from .archive import TZ
 
 CATS = {"panel": "競品機型", "fab": "面板廠", "platform": "平台技術", "industry": "產業"}
@@ -89,7 +90,7 @@ def build(db, by_key: dict, now: datetime) -> list[dict]:
         at = _at(e["created_at"])
         if not at:
             continue
-        cat, link, supplier, brand, bm, fst = e["category"], "", "", "", "", ""
+        cat, link, supplier, brand, bm, fst, title_orig = e["category"], "", "", "", "", "", ""
         if cat == "panel":
             if p.get("tag") == "backfill":
                 continue
@@ -121,22 +122,25 @@ def build(db, by_key: dict, now: datetime) -> list[dict]:
             status = report.FAB_STATUS.get(fst, fst)
             title = " ".join(x for x in [supplier, fp.get("fab_site") or "", fp.get("generation") or "",
                                          fp.get("technology") or "", status] if x)
-            summary = fp.get("summary") or ""
+            summary = to_zh_tw(fp.get("summary") or "")
+            title = to_zh_tw(title)
             text = title + " " + summary + " fab"
         elif cat == "platform":
             supplier = p.get("vendor") or ""
-            title = " ".join(x for x in [supplier, p.get("tech_name") or ""] if x) or "平台技術"
-            summary = p.get("summary") or ""
+            title = to_zh_tw(" ".join(x for x in [supplier, p.get("tech_name") or ""] if x) or "平台技術")
+            summary = to_zh_tw(p.get("summary") or "")
             text = title + " " + summary
         else:
-            title = p.get("title") or "產業消息"
-            summary = p.get("note") or ""
-            text = title + " " + summary
+            orig = p.get("title") or "產業消息"
+            title, title_orig = display_title(orig, p.get("title_zh"))
+            summary = to_zh_tw(p.get("note") or "")
+            text = title + " " + summary + " " + orig
         title, summary, supplier = str(title or ""), str(summary or ""), str(supplier or "")
         fr, fc = freshness(at, now)
         out.append({"id": e["id"], "iso": at.isoformat(), "date": at.astimezone(TZ).strftime("%Y-%m-%d"),
                     "age": (now - at).total_seconds() / 86400, "cat": cat, "cat_label": CATS[cat],
-                    "tags": tags_for(cat, text), "title": title[:160], "summary": summary[:300],
+                    "tags": tags_for(cat, text), "title": title[:160], "title_orig": title_orig[:160],
+                    "summary": summary[:300],
                     "conf": conf if conf in CONF_LABEL else "C", "supplier": supplier,
                     "fresh": fr, "fresh_c": fc, "src": e["source_name"] or "", "url": archive.safe_url(e["source_url"]),
                     "link": link, "brand": brand, "brand_model": bm, "fab_status": fst,

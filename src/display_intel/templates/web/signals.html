@@ -16,7 +16,8 @@
 
 <ul class="list sigs">{% for s in shown %}<li class="sig {{ s.fresh_c }}">
 <div class="sighead"><span class="tag fresh {{ s.fresh_c }}">{{ s.fresh }}</span><span class="tag conf c{{ s.conf }}">{{ conf_label[s.conf] }}</span><span class="tag">{{ s.cat_label }}</span>{% for t in s.tags %}{% if t != cat_tag.get(s.cat) %}<span class="tag tg">{{ tag_label[t] }}</span>{% endif %}{% endfor %}<span class="muted">{{ s.date }}</span></div>
-{% if s.link %}<a href="{{ s.link }}">{{ s.title }}</a>{% else %}<b>{{ s.title }}</b>{% endif %}
+{% if s.link %}<a href="{{ s.link }}"{% if s.title_orig %} title="原文：{{ s.title_orig }}"{% endif %}>{{ s.title }}</a>{% else %}<b{% if s.title_orig %} title="原文：{{ s.title_orig }}"{% endif %}>{{ s.title }}</b>{% endif %}
+{% if s.title_orig %}<div class="muted small">原文：{{ s.title_orig }}</div>{% endif %}
 {% if s.summary %}<div class="muted">{{ s.summary }}</div>{% endif %}
 <div class="muted small">{% if s.supplier %}<a href="/signals?days={{ r.args.days }}&amp;sup={{ s.supplier|urlencode }}">{{ s.supplier }}</a>・{% endif %}{% if s.url %}<a href="{{ s.url }}" rel="noopener noreferrer nofollow" target="_blank">{{ s.src or "出處" }}</a>{% else %}{{ s.src }}{% endif %}・<a href="/innovation/new?from={{ (s.url or s.link or "/signals")|urlencode }}&amp;t={{ s.title|urlencode }}">記到發想室</a></div>
 {% if s.conf == "D" %}{% set m = rv.marks.get(s.id|string) %}<form method="post" action="/signals/review" class="inline rumor-mark"><input type="hidden" name="id" value="{{ s.id }}"><input type="hidden" name="back" value="{{ back }}">
@@ -29,7 +30,7 @@
 <h3>到期仍未對答案</h3>
 <p class="muted">資料沒有到期日欄位，一律以傳聞蒐集日期加 {{ rv.days }} 天當到期日；標了「已證實」或「已推翻」就不再出現。</p>
 {% if rv.overdue %}{% set lo = (rv_page - 1) * rv_per %}<ul class="list rumor-due">{% for s in rv.overdue[lo:lo + rv_per] %}<li data-sid="{{ s.id }}"><span class="muted">{{ s.date }} 蒐集，{{ s.due }} 到期（已過 {{ s.over }} 天）</span>
-{% if s.link %}<a href="{{ s.link }}">{{ s.title }}</a>{% else %}<b>{{ s.title }}</b>{% endif %}<span class="muted">・{{ s.src or s.supplier or "未註明來源" }}</span>
+{% if s.link %}<a href="{{ s.link }}"{% if s.title_orig %} title="原文：{{ s.title_orig }}"{% endif %}>{{ s.title }}</a>{% else %}<b{% if s.title_orig %} title="原文：{{ s.title_orig }}"{% endif %}>{{ s.title }}</b>{% endif %}<span class="muted">・{{ s.src or s.supplier or "未註明來源" }}</span>
 <form method="post" action="/signals/review" class="inline"><input type="hidden" name="id" value="{{ s.id }}"><input type="hidden" name="back" value="{{ back }}">
 <button class="small" name="mark" value="confirmed">已證實</button><button class="small" name="mark" value="refuted">已推翻</button></form></li>{% endfor %}</ul>
 {% if rv_pages > 1 %}<p class="row pager" id="rvpager">{% if rv_page > 1 %}<a href="{{ rv_base }}&amp;rvp={{ rv_page - 1 }}#rumor-review">上 {{ rv_per }} 則</a>{% endif %}

@@ -1467,7 +1467,7 @@ def test_week4_fixes():
     recs = [_rec(f"d{i}", 1, brand="Lenovo", model=m) for i, m in enumerate(["Yoga 7", "Yoga 7i", "Legion 5a", "Legion 5i"])]
     assert health.possible_duplicates(recs) == []
     # 舊年份網址不收；關注清單比較顯示最新一代
-    assert old_page("https://news.lenovo.com/wp-content/uploads/2022/01/x.pdf", datetime(2026, 11, 21)) and not old_page("https://x.com/2025/12/a")
+    assert old_page("https://news.lenovo.com/wp-content/uploads/2022/01/x.pdf", datetime(2026, 11, 21)) and not old_page("https://x.com/2025/12/a", datetime(2026, 11, 21))
     assert _generation("ThinkPad X1 Carbon Gen 13") > _generation("ThinkPad X1 Carbon Gen 9") and _generation("MacBook Air 2025")[1] == 2025
 
 
@@ -2489,3 +2489,103 @@ def test_di022_report_and_archive_use_cleaned_fab(db):
     evs = db.unreported_events()
     iss = archive.build_issue(db, evs)
     assert iss["fab"][0]["site"] == "廣州 t8" and iss["fab"][0]["status"] == "規劃"
+
+
+# ---------- 新聞標題／摘要台灣繁體 ----------
+
+def test_zh_opencc_simplified_to_traditional():
+    from display_intel.zh import to_zh_tw
+    assert to_zh_tw("华硕预告新一代灵耀双屏笔记本，1月5日CES揭幕 - DoNews") == "華碩預告新一代靈耀雙屏筆記本，1月5日CES揭幕 - DoNews"
+    assert "韓國廠商YAS" in to_zh_tw("韩国厂商YAS即将获得中国BOE约300亿韩元的OLED设备订单。")
+    assert to_zh_tw("야스, 中 BOE OLED 장비 300억 수주 눈앞 - 디일렉") == "야스, 中 BOE OLED 장비 300억 수주 눈앞 - 디일렉"
+    assert to_zh_tw("華碩預告新一代靈耀雙屏筆記本") == "華碩預告新一代靈耀雙屏筆記本"
+
+
+def test_zh_opencc_fallback_when_missing(monkeypatch):
+    import builtins
+    import sys
+    from display_intel import zh
+    zh.reset()
+    saved = {k: sys.modules.pop(k) for k in list(sys.modules) if k == "opencc" or k.startswith("opencc.")}
+    real = builtins.__import__
+
+    def fake(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "opencc" or name.startswith("opencc."):
+            raise ImportError("no opencc")
+        return real(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake)
+    try:
+        assert zh.to_zh_tw("华硕预告") == "华硕预告"
+        shown, orig = zh.display_title("华硕预告新一代")
+        assert shown == "华硕预告新一代" and orig == ""
+    finally:
+        sys.modules.update(saved)
+        zh.reset()
+
+
+def test_title_zh_shown_original_preserved(db):
+    from display_intel import archive, report, signals
+    from display_intel.zh import to_zh_tw
+    ko = "야스, 中 BOE OLED 장비 300억 수주 눈앞 - 디일렉"
+    zh_title = to_zh_tw("YAS 即將取得中國 BOE 約 300 億韓元 OLED 設備訂單 - 디일렉")
+    a = art(ko, "YAS OLED equipment order from BOE.", url="https://thelec.example/yas")
+    ex = Extraction(relevant=True, title_zh="YAS 即將取得中國 BOE 約 300 億韓元 OLED 設備訂單 - 디일렉",
+                    industry_note="韩国厂商YAS即将获得中国BOE约300亿韩元的OLED设备订单。")
+    verify.ingest(db, [(a, ex, [])])
+    ev = db.unreported_events()[0]
+    assert ev["payload"]["title"] == ko
+    assert ev["payload"]["title_zh"] == zh_title
+    assert "韓國廠商YAS" in ev["payload"]["note"]
+    items = signals.build(db, {}, datetime.now(timezone.utc))
+    assert items[0]["title"] == zh_title
+    assert items[0]["title_orig"] == ko
+    assert "韓國廠商YAS" in items[0]["summary"]
+    rows = db.unreported_events()
+    cfg = {"schedule": {"timezone": "Asia/Taipei", "cadence": "weekly"},
+           "report": {"output_dir": "/tmp", "subject_prefix": "[T]"}}
+    ctx = report.build_context(rows, db, cfg, datetime.now(timezone.utc))
+    assert ctx["industry"][0]["title"] == zh_title
+    assert ctx["industry"][0]["title_orig"] == ko
+    assert "韓國廠商YAS" in ctx["industry"][0]["note"]
+    db.mark_reported([ev["id"]])
+    db.conn.execute("UPDATE events SET reported_at = '2027-01-02T14:00:00+00:00'")
+    db.conn.commit()
+    reported = [dict(r) | {"payload": json.loads(r["payload"])} for r in db.conn.execute("SELECT * FROM events")]
+    iss = archive.build_issue(db, reported)
+    assert iss["industry"][0]["title"] == zh_title and iss["industry"][0]["title_orig"] == ko
+
+
+def test_old_simplified_title_converted_on_display(db):
+    from display_intel import signals
+    db.add_event("industry", "note",
+                 {"title": "华硕预告新一代灵耀双屏笔记本，1月5日CES揭幕 - DoNews",
+                  "note": "华硕預告新一代灵耀双屏笔记本将于1月5日CES揭幕"},
+                 "C", "https://donews.example/asus", "DoNews")
+    items = signals.build(db, {}, datetime.now(timezone.utc))
+    assert items[0]["title"] == "華碩預告新一代靈耀雙屏筆記本，1月5日CES揭幕 - DoNews"
+    assert items[0]["title_orig"].startswith("华硕")
+    assert "華碩" in items[0]["summary"] and "灵耀" not in items[0]["summary"]
+
+
+def test_old_korean_title_stays_without_title_zh(db):
+    from display_intel import signals
+    ko = "노트북도 OLED 시대…K디스플레이 새 먹거리로 부상 - 이데일리"
+    db.add_event("industry", "note", {"title": ko, "note": "笔电正全面迈向OLED时代，成为韩国显示器产业的新增长动力。"},
+                 "C", "https://edaily.example/oled", "이데일리")
+    items = signals.build(db, {}, datetime.now(timezone.utc))
+    assert items[0]["title"] == ko
+    assert items[0]["title_orig"] == ""
+    assert "筆電" in items[0]["summary"]
+
+
+def test_extract_schema_and_prompt_require_zh_tw_title():
+    from display_intel.extract import FIELD_GUIDE, SYSTEM_PROMPT, _salvage
+    from display_intel.schema import Extraction
+    assert "title_zh" in Extraction.model_fields
+    assert "台灣繁體中文" in SYSTEM_PROMPT and "title_zh" in SYSTEM_PROMPT
+    assert "軟體" in SYSTEM_PROMPT and "型號維持原文" in SYSTEM_PROMPT
+    assert "title_zh" in FIELD_GUIDE
+    ex = _salvage({"article_id": 1, "relevant": True, "title_zh": "华硕预告新一代灵耀",
+                   "industry_note": "华硕预告"})
+    assert ex.title_zh == "华硕预告新一代灵耀"

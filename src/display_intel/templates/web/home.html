@@ -32,7 +32,7 @@
 {% if w.type != "model" %}<form method="post" action="/watch/target" class="row"><input type="hidden" name="type" value="{{ w.type }}"><input type="hidden" name="val" value="{{ w.val }}"><input type="hidden" name="on" value="0"><button class="small">取消關注</button></form>{% endif %}
 <p class="muted">門檻空白＝任何不同都算變動。</p></details></li>{% else %}<li class="muted">這個分組還沒有項目。</li>{% endfor %}</ul>{% endif %}
 {% if market_top %}<h2>最新市場訊號<span class="muted small-note">近 7 天 A、B 等級優先</span></h2><ul class="list">{% for s in market_top %}
-<li class="sig"><span class="tag fresh {{ s.fresh_c }}">{{ s.fresh }}</span><span class="tag">{{ s.cat_label }}</span>{% if s.link %}<a href="{{ s.link }}">{{ s.title }}</a>{% else %}{{ s.title }}{% endif %}<div class="muted">{{ s.summary }}</div></li>{% endfor %}</ul>
+<li class="sig"><span class="tag fresh {{ s.fresh_c }}">{{ s.fresh }}</span><span class="tag">{{ s.cat_label }}</span>{% if s.link %}<a href="{{ s.link }}"{% if s.title_orig %} title="原文：{{ s.title_orig }}"{% endif %}>{{ s.title }}</a>{% else %}<span{% if s.title_orig %} title="原文：{{ s.title_orig }}"{% endif %}>{{ s.title }}</span>{% endif %}{% if s.title_orig %}<div class="muted small">原文：{{ s.title_orig }}</div>{% endif %}<div class="muted">{{ s.summary }}</div></li>{% endfor %}</ul>
 <p><a class="more-link" href="/signals?days=7">看全部市場訊號</a></p>{% endif %}
 {% if un.signals %}<h2>你還沒看過的趨勢</h2><ul class="list">{% for g in un.signals[:4] %}
 <li class="sig"><span class="tag">{{ g.kind }}</span><a href="{{ g.link }}">{{ g.title }}</a><div class="muted">{{ g.detail }}</div></li>{% endfor %}</ul>

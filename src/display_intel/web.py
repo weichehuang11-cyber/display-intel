@@ -52,7 +52,7 @@ from .web_charts import (  # noqa: F401
 
 log = logging.getLogger(__name__)
 
-WEB_VERSION = "1.20.0"
+WEB_VERSION = "1.21.0"
 
 # 導覽（12-25 改版：顯示架構師視角）。桌機上方 nav_main＋「更多」；手機下方分頁列 nav_tabs＋「更多」
 NAV_MAIN = [{"href": "/", "label": "本週重點"}, {"href": "/signals", "label": "市場訊號"},
@@ -1197,7 +1197,8 @@ def build_snapshot(settings: Settings, state: State, cfg: dict) -> Snapshot:
                 search.append({"d": d, "k": "面板廠", "n": f"{r['maker']} {r['site']}".strip(), "s": r["summary"][:100],
                                "t": " ".join([r["maker"], r["site"], r["status"], r["summary"]])})
             for r in iss["industry"]:
-                search.append({"d": d, "k": "產業", "n": r["title"][:80], "s": r["note"][:100], "t": r["title"] + " " + r["note"]})
+                search.append({"d": d, "k": "產業", "n": r["title"][:80], "s": r["note"][:100],
+                               "t": r["title"] + " " + r["note"] + " " + (r.get("title_orig") or "")})
         an = compute_analysis(db, recs, cfg, now)
         sig = build_signals(recs, an, now)
         market = signals.build(db, by_key, now)
