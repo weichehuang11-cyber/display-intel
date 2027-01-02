@@ -1,0 +1,83 @@
+{% extends "base.html" %}{% block title %}更正・面板雷達{% endblock %}{% block body %}
+<h1>網頁更正</h1>
+<p class="muted">在機型頁最下面「更正這個機型」填。存在 NAS 的更正這個網站馬上套用；送到 GitHub 的會放上 corrections/web-* 分支並開 Pull Request，在 GitHub 合併到 main 後，下次蒐集和週報信才會用。
+{% if not can_push %}NAS 沒有設定 WEB_GITHUB_TOKEN，所以只能存在 NAS；要讓週報信也用，下載 CSV 回覆週報信附上，或上傳到 GitHub 的 corrections 資料夾。{% endif %}</p>
+{% if overlay.errors or overlay.unmatched %}<div class="notice warn"><b>有更正套不上</b><ul>{% for e in overlay.errors %}<li>{{ e }}</li>{% endfor %}{% for e in overlay.unmatched %}<li>找不到機型：{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+<p>目前這個網站套用了 repo 的更正檔和 {{ overlay.pending }} 筆還沒進 repo 的網頁更正，改變 {{ overlay.changed }} 筆資料。</p>
+{% if rs == "ok" %}<p class="notice" id="rs-msg">已還原這筆更正：欄位回到更正前的值，紀錄保留並標示「已還原」。</p>
+{% elif rs == "pushed" %}<p class="notice warn" id="rs-msg">這筆已送到 GitHub，不能在這裡還原；請照下面的說明在 GitHub 處理。</p>
+{% elif rs == "done" %}<p class="notice" id="rs-msg">這筆已經撤回或還原過了，沒有再改。</p>
+{% elif rs == "none" %}<p class="notice warn" id="rs-msg">找不到這筆更正。</p>{% endif %}
+{% if pending %}<div class="scroll" id="log"><table class="data"><tr><th>時間</th><th>機型</th><th>來源說明</th><th>狀態</th><th></th></tr>
+{% for p in pending %}<tr data-csv="{{ p.csv }}"><td>{{ p.created|tw }}</td><td><a href="/model?k={{ p.key|urlencode }}">{{ p.label }}</a></td><td>{{ p.note }}{% set cm = cmeta.get(p.csv) if cmeta else none %}{% if cm and safe_url(cm.source_url) %}<div><a class="srclink" href="{{ safe_url(cm.source_url) }}" rel="noopener noreferrer" target="_blank">來源連結</a></div>{% endif %}</td>
+<td>{% if p.status == "pushed" %}已開 PR{% if p.pr %} #{{ p.pr }}{% endif %}{% if p.branch %}（{{ p.branch }}）{% endif %} {{ p.commit }}{% if p.csv in overlay.in_repo %}・已合併進 repo{% else %}・等合併{% endif %}{% elif p.status == "withdrawn" %}已撤回{% elif p.status == "restored" %}<span class="tag restored">已還原</span>{% if p.pr_not_merged %}（PR 沒合併）{% endif %}{% if p.restored %} {{ p.restored|tw }}{% endif %}{% else %}只在 NAS{% endif %}
+{% if p.error %}<div class="err">{{ p.error }}</div>{% endif %}</td>
+<td><a href="/corrections/{{ p.csv }}">下載 CSV</a>{% if p.status == "nas" %} <button type="button" class="small push" {% if not can_push %}disabled{% endif %}>送到 GitHub（公開）</button>
+<button type="button" class="small withdraw">撤回</button>
+<form method="post" action="/corrections/restore" class="inline"><input type="hidden" name="csv" value="{{ p.csv }}"><button type="submit" class="small">還原</button></form>
+{% elif p.status == "pushed" and p.csv in overlay.in_repo %}<div class="muted">已合併進 repo，不能在這裡還原（見下方說明）</div>
+{% elif p.status == "pushed" %}<div class="muted">PR 在 GitHub 被關掉沒合併時：</div><form method="post" action="/corrections/restore" class="inline"><input type="hidden" name="csv" value="{{ p.csv }}"><button type="submit" class="small">PR 沒合併，停止套用</button></form>{% endif %}</td></tr>{% endfor %}</table></div>
+<p class="muted">「還原」：只在 NAS 的更正改成不再套用，欄位回到更正前的值；紀錄留著、標示「已還原」，不會刪掉。另外存檔後 30 分鐘內也可以用畫面下方提示的「復原」。</p>
+{% else %}<p>還沒有網頁更正。</p>{% endif %}
+<p class="muted">送到 GitHub 的更正要撤回：還沒合併就在 GitHub 關閉那個 PR 並刪除分支，再回這裡按「PR 沒合併，停止套用」；已經合併就在 GitHub 刪掉那個 CSV 檔（已改的數值要再更正一次才會換回來）。</p>
+<datalist id="dl-models">{% for m in model_opts %}<option value="{{ m.key }}" label="{{ m.label }}{% if m.screen %} · {{ m.screen }}{% endif %}">{{ m.label }}{% if m.screen %} · {{ m.screen }}{% endif %}</option>{% endfor %}</datalist>
+<datalist id="dl-brands">{% for x in batch.brands %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<datalist id="dl-kw">{% for x in kw_opts %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<datalist id="dl-notes">{% for x in note_opts %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<datalist id="dl-urls">{% for x in url_opts %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+{% for h, f in edit_fields %}<datalist id="dl-val-{{ f }}">{% for v in value_opts.get(f, []) %}<option value="{{ v }}"></option>{% endfor %}</datalist>
+{% endfor %}
+<section class="card" id="preview"><h2>更正預覽：會影響哪些統計</h2>
+<p class="muted">先看這筆更正會改到哪些頁面與統計，再決定要不要送出。預覽只在複本上試算，不存任何東西；不送出（或送出後撤回）統計就維持原樣。要真的更正，請到機型頁最下面「更正這個機型」。</p>
+<p class="muted">機型頁的更正表單也有「先預覽影響」，填好直接按就到這裡。輸入框可從建議挑選，也可以自己打字。</p>
+<form method="get" action="/corrections#preview" class="filters" id="previewform"><label>機型（名稱或 key）<input name="pk" value="{{ pk_q or (pv.key if pv else '') }}" placeholder="例如 ASUS Zenbook 14" aria-label="機型名稱或 key" list="dl-models" maxlength="200" autocomplete="off"></label>
+<label>欄位 <select name="pf" id="pf">{% for h, f in edit_fields %}<option value="{{ f }}" data-ph="{{ field_ph.get(f, '') }}"{% if pf_sel == f %} selected{% endif %}>{{ h }}</option>{% endfor %}</select></label>
+<label>新值 <input name="pv" id="pv" value="{{ pv.v if pv else (pv_q or '') }}" aria-label="新值" list="dl-val-{{ pf_sel }}" placeholder="{{ field_ph.get(pf_sel, '') }}" maxlength="200" autocomplete="off"></label><button>預覽</button></form>
+{% if pv and pv.cur_txt is defined %}<p id="pv-cur">目前值：<span id="pv-cur-val">{{ pv.cur_txt }}</span> → 新值：{{ pv.v or "（未填）" }}</p>{% endif %}
+{% if pv_cur_json %}<script type="application/json" id="pv-curmap">{{ pv_cur_json|safe }}</script>{% endif %}
+{% if pk_cands %}<p id="pk-cands">「{{ pk_q }}」對到 {{ pk_cands|length }} 款{% if pk_cands|length >= 20 %}（只列前 20 款，可以多打幾個字）{% endif %}，選一款預覽：</p><ul class="list">{% for c in pk_cands %}
+<li><a href="/corrections?pk={{ c.key|urlencode }}&amp;pf={{ pf_q|urlencode }}&amp;pv={{ pv_q|urlencode }}#preview">{{ c.label }}</a> <span class="muted">{{ c.screen }}</span></li>{% endfor %}</ul>
+{% endif %}
+{% if pv %}{% if pv.error %}<p class="err">{{ pv.error }}</p>{% else %}
+<p>預覽：<a href="/model?k={{ pv.key|urlencode }}">{{ pv.label }}</a>（尚未送出）</p>
+{% if pv.changes %}<ul>{% for c in pv.changes %}<li>{{ c.label }}：{{ c.old }} → {{ c.new }}</li>{% endfor %}</ul>{% endif %}
+{% if pv.stats %}<p><b>受影響的統計</b></p><ul id="impact">{% for x in pv.stats %}<li>{{ x }}</li>{% endfor %}</ul>
+{% else %}<p id="impact-none">這筆更正不會改變任何數值（只會把出處記成人工更正），沒有統計受影響。</p>{% endif %}
+<p><a href="/model?k={{ pv.key|urlencode }}">確認無誤，到機型頁送出更正</a>・<a href="/corrections">取消預覽</a></p>{% endif %}{% endif %}</section>
+<section class="card" id="batch"><h2>一次更正多台</h2>
+<p class="muted">同一個欄位、同一個新值套到多台機型。先篩出候選、勾選，按「預覽」只列出每台的舊值 → 新值，<b>不會寫入</b>；在預覽按「確認套用」才會為每台各存一筆 NAS 網頁更正（不送 GitHub）。按「取消」什麼都不會改。</p>
+{% if bt == "ok" %}<p class="notice" id="bt-msg">已存 {{ bcount }} 筆 NAS 網頁更正，這個網站馬上套用。</p>{% elif bt == "cancel" %}<p class="notice" id="bt-msg">已取消，沒有寫入任何更正。</p>{% endif %}
+{% set b = batch %}{% if b %}
+<form method="get" action="/corrections#batch" class="filters" id="batchform">
+<label>品牌 <input name="bb" value="{{ b.brand }}" list="dl-brands" maxlength="80" placeholder="全部品牌可留空" aria-label="品牌" autocomplete="off"></label>
+<label>關鍵字 <input name="bq" value="{{ b.kw }}" placeholder="機型名稱的一部分" aria-label="關鍵字" list="dl-kw" maxlength="80" autocomplete="off"></label>
+<label>欄位 <select name="bf" id="bf">{% for h, f in edit_fields %}<option value="{{ f }}" data-ph="{{ field_ph.get(f, '') }}"{% if bf_sel == f %} selected{% endif %}>{{ h }}</option>{% endfor %}</select></label>
+<label>新值 <input name="bv" id="bv" value="{{ b.v }}" maxlength="200" aria-label="批次新值" list="dl-val-{{ bf_sel }}" placeholder="{{ field_ph.get(bf_sel, '') }}" autocomplete="off"></label>
+<label>來源說明 <input name="bn" value="{{ b.note }}" maxlength="200" aria-label="批次來源說明" list="dl-notes" autocomplete="off"></label>
+<label>來源網址（選填） <input name="bu" value="{{ b.url }}" maxlength="500" placeholder="https://…" aria-label="批次來源網址" list="dl-urls" autocomplete="off"></label>
+<button type="submit" name="bstep" value="filter">篩出候選</button>
+{% if b.cands %}<div class="scroll"><table class="data" id="batch-cands"><tr><th>勾選</th><th>機型</th><th>目前值</th></tr>
+{% for c in b.cands %}<tr><td><input type="checkbox" name="bk" value="{{ c.key }}" aria-label="勾選 {{ c.label }}"{% if c.key in b.sel %} checked{% endif %}></td>
+<td><a href="/model?k={{ c.key|urlencode }}">{{ c.label }}</a></td><td>{{ c.cur or "（空白）" }}</td></tr>{% endfor %}</table></div>
+<button type="submit" name="bstep" value="preview">預覽（不寫入）</button>
+{% elif b.brand or b.kw %}<p class="muted">沒有符合的機型。</p>{% else %}<p class="muted">先選品牌或填關鍵字，按「篩出候選」。</p>{% endif %}
+</form>
+{% if b.pv %}<div class="notice" id="batch-preview"><b>批次更正預覽（尚未寫入）</b>：{{ b.pv.flabel }} → {{ b.pv.v or "—" }}
+{% if b.pv.errors %}<ul class="err">{% for e in b.pv.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+{% if b.pv.rows %}<div class="scroll"><table class="data"><tr><th>機型</th><th>舊值</th><th>新值</th><th>檢查</th></tr>
+{% for r in b.pv.rows %}<tr class="bprow"><td>{{ r.label }}</td><td>{{ r.old }}</td><td>{{ r.new }}</td><td>{% if r.error %}<span class="err">{{ r.error }}</span>{% else %}可套用{% endif %}</td></tr>{% endfor %}</table></div>{% endif %}
+{% if b.pv.ok %}<form method="post" action="/corrections/batch" class="row">{% for r in b.pv.rows %}<input type="hidden" name="bk" value="{{ r.key }}">{% endfor %}
+<input type="hidden" name="bf" value="{{ b.pv.f }}"><input type="hidden" name="bv" value="{{ b.pv.v }}"><input type="hidden" name="bn" value="{{ b.pv.note }}"><input type="hidden" name="bu" value="{{ b.url }}">
+<button type="submit" name="act" value="confirm">確認套用 {{ b.pv.rows|length }} 台（只存在 NAS）</button> <a href="/corrections?bt=cancel#batch" id="batch-cancel">取消</a></form>
+{% else %}<p><a href="/corrections#batch" id="batch-cancel">取消</a>（有問題的機型請取消勾選或改值後重新預覽）</p>{% endif %}</div>{% endif %}
+{% endif %}</section>
+<section class="card" id="hints"><h2>更正過的規則：類似機型提示</h2>
+<p class="muted">從已套用的更正找出「某機型某欄位被更正」，提示同品牌、同系列或同面板料號、而且這個欄位原值相同或相近（數值差 5% 內）的其他機型也看一下。只是提示，不會自動套用。</p>
+{% set strong = hints|selectattr("old_known")|list %}{% set weak = hints|rejectattr("old_known")|list %}
+{% macro hint_rows(rows) %}<div class="scroll"><table class="data"><tr><th>建議檢查</th><th>欄位</th><th>目前值</th><th>參考更正</th><th>相似依據</th><th></th></tr>
+{% for h in rows %}<tr class="hint"><td><a href="/model?k={{ h.key|urlencode }}">{{ h.label }}</a></td><td>{{ h.flabel }}</td><td>{{ h.cur_txt }}</td>
+<td><a href="/model?k={{ h.from_key|urlencode }}">{{ h.from_label }}</a>：{{ h.old_txt }} → {{ h.new_txt }}</td><td>{{ h.why|join("、") }}</td>
+<td>{% if h.edit %}<a href="/corrections?pk={{ h.key|urlencode }}&amp;pf={{ h.edit|urlencode }}&amp;pv={{ h.pv|urlencode }}#preview">預覽影響</a>{% endif %}</td></tr>{% endfor %}</table></div>{% endmacro %}
+{% if strong %}{{ hint_rows(strong) }}{% elif not weak %}<p>目前沒有類似機型提示。</p>{% else %}<p>沒有原值相同或相近的類似機型。</p>{% endif %}
+{% if weak %}<details id="hints-weak"><summary>其他可能（{{ weak|length }}）：被更正的原值不明，只靠同料號或同系列，常常不是同一件事</summary>{{ hint_rows(weak) }}</details>{% endif %}</section>
+<p id="cmsg" class="muted" role="status"></p>{% endblock %}

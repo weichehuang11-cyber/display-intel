@@ -1,5 +1,5 @@
 """Wave 5A（I16–I20）：關注分組、料號／品牌／技術關注、存下條件的新機提醒、各自門檻、靜音品牌。
-只用虛構的合成資料，不讀 data/intel.sqlite。"""
+只用虛構的合成資料，不讀 data/panel-radar.sqlite。"""
 from __future__ import annotations
 
 import http.client
@@ -14,8 +14,8 @@ from urllib.parse import quote, urlencode
 
 import pytest
 
-from display_intel import signals, web
-from display_intel.schema import Confidence, PanelRecord, PanelSpec
+from panel_radar import signals, web
+from panel_radar.schema import Confidence, PanelRecord, PanelSpec
 
 APP_JS = Path(web.__file__).parent / "web_static" / "app.js"
 PW = "test-only-password-0001"

@@ -1,8 +1,8 @@
 {
  "schema_version": "1.0.0",
- "schema_name": "display-intel-open-submission",
+ "schema_name": "panel-radar-open-submission",
  "generated_at": "2026-12-27",
- "note": "依 SPEC-display-intel-open-submission-schema-2026-12-27 第 1.2 節。這個檔只有欄位設定、沒有任何資料；填報資料只存 NAS web-state/submissions.json。要關掉欄位或模組，把 enabled 改成 false。",
+ "note": "依 SPEC-panel-radar-open-submission-schema-2026-12-27 第 1.2 節。這個檔只有欄位設定、沒有任何資料；填報資料只存 NAS web-state/submissions.json。要關掉欄位或模組，把 enabled 改成 false。",
  "status_values": [
   "pending",
   "approved",

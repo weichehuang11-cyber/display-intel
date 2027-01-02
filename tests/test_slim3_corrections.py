@@ -2,8 +2,8 @@
 沿用 test_rumor_review 的虛構機型（Alpha Book 14 的 SDR 已人工更正 300 → 400）。"""
 import urllib.parse
 
-from display_intel import corrections, web
-from display_intel.schema import Confidence, PanelRecord, PanelSpec
+from panel_radar import corrections, web
+from panel_radar.schema import Confidence, PanelRecord, PanelSpec
 
 from test_rumor_review import NOW, _req, site  # noqa: F401  （site 是 pytest fixture）
 

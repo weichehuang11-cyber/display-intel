@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from display_intel import archive, report
+from panel_radar import archive, report
 
 ROOT = Path(__file__).resolve().parents[1]
 TW = ZoneInfo("Asia/Taipei")
@@ -56,7 +56,7 @@ def gh(tmp_path):
     seed.mkdir()
     _git(seed, "init", "-q", "-b", "main")
     (seed / "data").mkdir()
-    (seed / "data" / "intel.sqlite").write_bytes(b"DB-0")
+    (seed / "data" / "panel-radar.sqlite").write_bytes(b"DB-0")
     (seed / "src.txt").write_text("code-0")
     _git(seed, "add", "-A")
     _git(seed, "commit", "-qm", "seed")
@@ -76,13 +76,13 @@ def _save(w, msg="data: 虛構"):
 
 
 def _origin_db(origin):
-    return subprocess.run(["git", "--git-dir", str(origin), "show", "main:data/intel.sqlite"], capture_output=True).stdout
+    return subprocess.run(["git", "--git-dir", str(origin), "show", "main:data/panel-radar.sqlite"], capture_output=True).stdout
 
 
 def test_di085_saves_when_nothing_changed_meanwhile(gh):
     origin, job = gh
     w = job("a")
-    (w / "data" / "intel.sqlite").write_bytes(b"DB-A")
+    (w / "data" / "panel-radar.sqlite").write_bytes(b"DB-A")
     r = _save(w)
     assert r.returncode == 0, r.stdout + r.stderr
     assert _origin_db(origin) == b"DB-A"
@@ -92,9 +92,9 @@ def test_di085_refuses_to_overwrite_newer_db(gh):
     """B 從舊版本開始跑；A 先存了新資料庫：B 不能用舊資料算出來的資料庫靜默蓋掉 A 的。"""
     origin, job = gh
     a, b = job("a"), job("b")
-    (a / "data" / "intel.sqlite").write_bytes("DB-A 週報已寄出".encode())
+    (a / "data" / "panel-radar.sqlite").write_bytes("DB-A 週報已寄出".encode())
     assert _save(a).returncode == 0
-    (b / "data" / "intel.sqlite").write_bytes("DB-B 舊資料上的蒐集".encode())
+    (b / "data" / "panel-radar.sqlite").write_bytes("DB-B 舊資料上的蒐集".encode())
     r = _save(b)
     assert r.returncode == 1 and "::error::" in r.stdout and "別的工作" in r.stdout
     assert _origin_db(origin) == "DB-A 週報已寄出".encode()
@@ -106,7 +106,7 @@ def test_di085_rebases_over_code_only_change(gh):
     (a / "src.txt").write_text("code-1")
     _git(a, "commit", "-qam", "code")
     _git(a, "push", "-q", "origin", "HEAD:main")
-    (b / "data" / "intel.sqlite").write_bytes(b"DB-B")
+    (b / "data" / "panel-radar.sqlite").write_bytes(b"DB-B")
     r = _save(b)
     assert r.returncode == 0, r.stdout + r.stderr
     assert _origin_db(origin) == b"DB-B"
@@ -115,10 +115,10 @@ def test_di085_rebases_over_code_only_change(gh):
 def test_di082_old_issue_dates_from_report_subjects(tmp_path):
     """舊的 3 期：期別改成排程那天後，信件主旨上的日期（週一）要對得上、舊網址要轉過去。"""
     import json as _json
-    from display_intel.db import DB
+    from panel_radar.db import DB
     db = DB(tmp_path / "x.sqlite")
-    for fin, subj in (("2026-12-13T19:52:01+00:00", "[顯示器情報週報] 2026-12-14｜新機 6"),
-                      ("2026-12-20T14:00:04+00:00", "[顯示器情報週報] 2026-12-20｜新機 1")):
+    for fin, subj in (("2026-12-13T19:52:01+00:00", "[面板雷達週報] 2026-12-14｜新機 6"),
+                      ("2026-12-20T14:00:04+00:00", "[面板雷達週報] 2026-12-20｜新機 1")):
         db.conn.execute("INSERT INTO runs (stage, started, finished, stats) VALUES (?,?,?,?)",
                         ("report", fin, fin, _json.dumps({"subject": subj}, ensure_ascii=False)))
     assert archive.mail_dates(db) == {"2026-12-13": "2026-12-14"}
@@ -129,7 +129,7 @@ def test_di082_old_issue_url_redirects(tmp_path):
     import http.client
     import threading
     from http.server import ThreadingHTTPServer
-    from display_intel import web
+    from panel_radar import web
     pw = "fake-password-for-tests-0001"
     app = web.App(web.Settings(state_dir=tmp_path / "state", password=pw, cookie_secure=False), {})
     iss = {"sections": {}, "counts": {}, "mail_date": "2026-12-14"}

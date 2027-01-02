@@ -1,4 +1,4 @@
-"""display-intel Wave 3 Batch 3A（DI-UI-05／06／09／10／11）：手機 × 桌機分版 UI 收尾。資料全是虛構的，不需網路與金鑰。
+"""panel-radar Wave 3 Batch 3A（DI-UI-05／06／09／10／11）：手機 × 桌機分版 UI 收尾。資料全是虛構的，不需網路與金鑰。
 
 瀏覽器量測（390×844、1440×900）用 Playwright：Python 在 DI_PW_PYTHON（預設 /workspace/felix-src/venv-fl/bin/python），
 瀏覽器在 DI_PW_CHROME（預設 /usr/bin/google-chrome）；找不到就 skip 並寫明原因。
@@ -18,9 +18,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from display_intel import verify, web
-from display_intel.db import DB
-from display_intel.schema import Confidence, Extraction, PanelRecord, PanelSpec, RawArticle
+from panel_radar import verify, web
+from panel_radar.db import DB
+from panel_radar.schema import Confidence, Extraction, PanelRecord, PanelSpec, RawArticle
 
 NOW = datetime(2026, 12, 20, tzinfo=timezone.utc)
 
@@ -155,7 +155,7 @@ def _get(url, cookie="", data=None):
 
 @pytest.fixture
 def site(tmp_path):
-    db = DB(tmp_path / "intel.sqlite")
+    db = DB(tmp_path / "panel-radar.sqlite")
     for d in DEMO:
         a = RawArticle(url=f"https://example.com/{d[0].lower()}", title=f"{d[0]} {d[1]} laptop", source="S",
                        source_type="official", content=f"{d[0]} {d[1]} has a {d[2]}-inch {d[3]} panel.",
@@ -167,7 +167,7 @@ def site(tmp_path):
     db.conn.commit()
     db.close()
     (tmp_path / "corr").mkdir()
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
     app = web.App(web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="demo pass 123",
                                cookie_secure=False), cfg)

@@ -52,12 +52,12 @@ jobs:
           WEB_URL: ${{ secrets.WEB_URL }}   # 選用：NAS 網頁版的 Tailscale 網址，週報信頂端會放連結（不設就不顯示）
         run: |
           if [ "${{ inputs.mode }}" = "test" ]; then
-            python -m display_intel report --dry-run
+            python -m panel_radar report --dry-run
           elif [ "${{ inputs.mode }}" = "now" ]; then
-            python -m display_intel report --no-wait
+            python -m panel_radar report --no-wait
           else
             # 排程寄送：今天已寄過就跳過；太早就交給後面的排程；週日完整蒐集還沒跑就先補跑，等到 22:00 寄出
-            python -m display_intel report --ensure-full --skip-if-done
+            python -m panel_radar report --ensure-full --skip-if-done
           fi
       - name: 保存報告檔（可在 Actions 頁面下載）
         if: always()

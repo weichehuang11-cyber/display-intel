@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from display_intel import submission as S
+from panel_radar import submission as S
 
 ROOT = Path(__file__).resolve().parents[1]
 EV = "ground_truth_eval"

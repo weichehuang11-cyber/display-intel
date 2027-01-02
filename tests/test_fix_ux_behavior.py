@@ -1,10 +1,10 @@
-"""步驟 4 行為修正（12-29 UX 攻擊 display-intel-0087、裁定 judge-0006）：DI-107、DI-091 補修、DI-108、DI-115、DI-113。
+"""步驟 4 行為修正（12-29 UX 攻擊 panel-radar-0087、裁定 judge-0006）：DI-107、DI-091 補修、DI-108、DI-115、DI-113。
 全部用虛構資料，不需網路與金鑰。"""
 from datetime import datetime, timedelta, timezone
 
-from display_intel import analytics, report, verify
-from display_intel.db import DB, utcnow
-from display_intel.schema import Confidence, Extraction, PanelSpec, RawArticle
+from panel_radar import analytics, report, verify
+from panel_radar.db import DB, utcnow
+from panel_radar.schema import Confidence, Extraction, PanelSpec, RawArticle
 
 
 def _art(i, tag="x"):
@@ -76,7 +76,7 @@ def test_di107_arrow_only_with_enough_models(tmp_path):
 
 def test_di107_counts_models_not_screen_options():
     now = utcnow()
-    from display_intel.schema import PanelRecord
+    from panel_radar.schema import PanelRecord
 
     def rec(key, model, res_w, seen):
         return PanelRecord(key=key, spec=PanelSpec(brand="Fakebrand", model=model, size_inch=16, res_w=res_w, res_h=1200),
@@ -90,8 +90,8 @@ def test_di107_counts_models_not_screen_options():
 
 def test_di107_web_labels_are_rolling_7_days():
     from pathlib import Path
-    import display_intel
-    t = (Path(display_intel.__file__).parent / "templates/web/analysis.html").read_text()
+    import panel_radar
+    t = (Path(panel_radar.__file__).parent / "templates/web/analysis.html").read_text()
     sec = t.split('id="wow"')[1].split("</details>")[0]
     assert "<th>最近 7 天</th><th>前 7 天</th>" in sec and "<th>本週</th>" not in sec
 
@@ -104,7 +104,7 @@ class _R:
 
 
 def test_di091_lg_philips_not_split_and_old_correction_matches():
-    from display_intel import corrections, extract
+    from panel_radar import corrections, extract
     assert extract._split_brand_field("LG PHILIPS", "Lp154wp1") == ("LG PHILIPS", "Lp154wp1")
     s = extract.normalize_identity(PanelSpec(brand="LG PHILIPS", model="Lp154wp1"))
     c = {"brand": "LG PHILIPS", "model": "Lp154wp1", "set": {}, "match": {}}
@@ -112,7 +112,7 @@ def test_di091_lg_philips_not_split_and_old_correction_matches():
 
 
 def test_di091_value_correction_still_matches_after_split():
-    from display_intel import corrections, extract
+    from panel_radar import corrections, extract
     s = extract.normalize_identity(PanelSpec(brand="Lenovo ThinkPad", model="X1 Carbon"))
     assert (s.brand, s.model) == ("Lenovo", "ThinkPad X1 Carbon")
     for brand, model in [("Lenovo ThinkPad", "X1 Carbon"), ("Lenovo", "ThinkPad X1 Carbon")]:  # 拆分前、後的寫法都要對到
@@ -127,13 +127,13 @@ def test_di091_value_correction_still_matches_after_split():
 def _site(tmp_path):
     import threading
     from http.server import ThreadingHTTPServer
-    from display_intel import web
-    db = DB(tmp_path / "intel.sqlite")
+    from panel_radar import web
+    db = DB(tmp_path / "panel-radar.sqlite")
     _ingest(db, 3, "a")
     db.log_run("collect", utcnow() - timedelta(days=9), {"sources": {"A": 1}})  # 9 天前蒐集過：運作狀況有「要注意」
     db.conn.commit(); db.close()
     (tmp_path / "corr").mkdir()
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"),
            "corrections": [{"brand": "Nobrand", "model": "Ghost 1", "set": {"refresh_hz": 120}}], "price": {}}
     st = web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="fake-pass", cookie_secure=False)
@@ -173,7 +173,7 @@ def _login(base):
 
 
 def test_di108_home_and_status_show_mail_checks(tmp_path):
-    from display_intel import health
+    from panel_radar import health
     app, srv, base, cfg = _site(tmp_path)
     try:
         ck = app.snap.checks
@@ -203,7 +203,7 @@ def test_di108_home_and_status_show_mail_checks(tmp_path):
 
 
 def test_di108_health_line_merges_checks():
-    from display_intel import web
+    from panel_radar import web
     now = utcnow()
     lr = {"iso": (now - timedelta(hours=3)).isoformat(), "stats": {"sources": {"A": 1, "B": 1}, "source_errors": {"A": True}}}
     checks = {"level": "warn", "ops": [{"name": "新聞來源", "level": "warn", "label": "注意", "detail": "3 個來源本期沒有貢獻資料", "anchor": "check-2"}],
@@ -247,7 +247,7 @@ def test_di115_excel_spec_columns_are_numbers_with_units(tmp_path):
     rows = [r for r in fs.iter_rows(min_row=2, values_only=True) if r[hdr.index("欄位")] == "SDR 亮度（nits）"]
     assert rows and all(isinstance(r[hdr.index("數值")], (int, float)) for r in rows)
     # 人工更正頁的表頭不動（回信更正靠它解析），而且和其他頁同一種「名稱（單位）」寫法
-    from display_intel.corrections import SHEET_COLUMNS
+    from panel_radar.corrections import SHEET_COLUMNS
     corr = [c.value for c in wb["人工更正"][3]]
     assert corr[:len(SHEET_COLUMNS)] == [h for h, _ in SHEET_COLUMNS] and "SDR 亮度（nits）" in corr
     db.close()
@@ -275,7 +275,7 @@ def _post(base, path, obj, cookie):
 
 def test_di113_prefs_api_set_get_import_undo(tmp_path):
     import json as _j
-    from display_intel import web
+    from panel_radar import web
     app, srv, base, cfg = _site(tmp_path)
     try:
         c = _login(base)
@@ -313,7 +313,7 @@ def test_di113_prefs_api_set_get_import_undo(tmp_path):
 
 def test_di113_compare_note_lives_in_model_notes(tmp_path):
     import json as _j
-    from display_intel import web
+    from panel_radar import web
     app, srv, base, cfg = _site(tmp_path)
     try:
         c = _login(base)
@@ -336,7 +336,7 @@ def _node_prefs(scen):
     import json as _j, shutil, subprocess
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    out = subprocess.run(["node", str(root / "tests/js/prefs_sync_run.js"), str(root / "src/display_intel/web_static/app.js"),
+    out = subprocess.run(["node", str(root / "tests/js/prefs_sync_run.js"), str(root / "src/panel_radar/web_static/app.js"),
                           _j.dumps(scen)], capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     return _j.loads(out.stdout)

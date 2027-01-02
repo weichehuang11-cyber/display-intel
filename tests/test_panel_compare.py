@@ -1,6 +1,6 @@
-"""display-intel Wave 2A（124／152／I58／159／158）：面板料號對照、料號反查與時間線、同系列前後代。
+"""panel-radar Wave 2A（124／152／I58／159／158）：面板料號對照、料號反查與時間線、同系列前後代。
 
-不需網路與金鑰；資料全是虛構的，資料庫建在 pytest 的暫存目錄，不碰 data/intel.sqlite。
+不需網路與金鑰；資料全是虛構的，資料庫建在 pytest 的暫存目錄，不碰 data/panel-radar.sqlite。
 """
 
 import threading
@@ -12,9 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from display_intel import verify, web
-from display_intel.db import DB
-from display_intel.schema import Confidence, Extraction, PanelRecord, PanelSpec, RawArticle
+from panel_radar import verify, web
+from panel_radar.db import DB
+from panel_radar.schema import Confidence, Extraction, PanelRecord, PanelSpec, RawArticle
 
 
 def _dt(s):
@@ -169,7 +169,7 @@ def _get(url, cookie="", data=None):
 
 @pytest.fixture
 def site(tmp_path):
-    db = DB(tmp_path / "intel.sqlite")
+    db = DB(tmp_path / "panel-radar.sqlite")
     a = RawArticle(url="https://example.com/x", title="Demo X laptop", source="S", source_type="official",
                    content="Demo X has a 14-inch OLED panel.", published=datetime.now(timezone.utc))
     verify.ingest(db, [(a, Extraction(relevant=True, panels=[PanelSpec(brand="Demo", model="X", size_inch=14,
@@ -177,7 +177,7 @@ def site(tmp_path):
     db.conn.commit()
     db.close()
     (tmp_path / "corr").mkdir()
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
     app = web.App(web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="demo pass 123",
                                cookie_secure=False), cfg)

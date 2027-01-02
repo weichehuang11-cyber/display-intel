@@ -1,6 +1,6 @@
 """Wave 4B：時程表（47）、面板量產時程（165）、週摘要草稿（I67）、主題簡報大綱（I68）、查找頁虛擬捲動（I82）。
 
-全部用虛構的品牌、型號與面板廠（Fakebrand、Zeta、Fakefab 等），不讀 data/intel.sqlite。
+全部用虛構的品牌、型號與面板廠（Fakebrand、Zeta、Fakefab 等），不讀 data/panel-radar.sqlite。
 """
 
 import inspect
@@ -15,10 +15,10 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape  # noqa: E402
 
-from display_intel import archive, report, web  # noqa: E402
-from display_intel.schema import Confidence, PanelRecord, PanelSpec  # noqa: E402
+from panel_radar import archive, report, web  # noqa: E402
+from panel_radar.schema import Confidence, PanelRecord, PanelSpec  # noqa: E402
 
-APP_JS = ROOT / "src" / "display_intel" / "web_static" / "app.js"
+APP_JS = ROOT / "src" / "panel_radar" / "web_static" / "app.js"
 
 
 def rec(key, brand, model, *, launch=None, conf=Confidence.C, tech="OLED", size=14.0, hz=120, day="2026-12-20"):
@@ -66,7 +66,7 @@ def sample_snap():
 
 
 def env():
-    e = Environment(loader=FileSystemLoader(str(ROOT / "src" / "display_intel" / "templates" / "web")),
+    e = Environment(loader=FileSystemLoader(str(ROOT / "src" / "panel_radar" / "templates" / "web")),
                     autoescape=select_autoescape(default=True, default_for_string=True))
     e.filters["pct"] = lambda v: "" if v is None else f"{v * 100:.0f}%"
     e.filters["num"] = web._num
@@ -186,5 +186,5 @@ def test_search_virtual_scroll_no_500_cap():
 
 
 def test_rank_links_to_timeline():
-    html = (ROOT / "src" / "display_intel" / "templates" / "web" / "rank.html").read_text(encoding="utf-8")
+    html = (ROOT / "src" / "panel_radar" / "templates" / "web" / "rank.html").read_text(encoding="utf-8")
     assert 'href="/timeline"' in html

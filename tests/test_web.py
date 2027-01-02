@@ -11,9 +11,9 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from display_intel import verify, web
-from display_intel.db import DB
-from display_intel.schema import Extraction, PanelSpec, RawArticle
+from panel_radar import verify, web
+from panel_radar.db import DB
+from panel_radar.schema import Extraction, PanelSpec, RawArticle
 
 
 def art(title, body, url):
@@ -38,9 +38,9 @@ def make_db(path):
 
 @pytest.fixture
 def site(tmp_path):
-    make_db(tmp_path / "intel.sqlite")
+    make_db(tmp_path / "panel-radar.sqlite")
     (tmp_path / "corr").mkdir()
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
     st = web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="correct horse", cookie_secure=False)
     app = web.App(st, cfg)
@@ -102,7 +102,7 @@ def test_login_required_and_lockout(site):
     cookie = login(base, "correct%20horse")
     assert cookie.startswith("di_s=")
     code, h, body = req(base + "/", headers={"Cookie": cookie})
-    assert code == 200 and "顯示器情報" in body
+    assert code == 200 and "面板雷達" in body
     assert "script-src 'self'" in h["Content-Security-Policy"] and h["X-Robots-Tag"].startswith("noindex")
     # GET /logout 不會登出（DI-098：同主機別的服務放一張圖片就能讓你登出），只給一個登出按鈕
     code, _, body = req(base + "/logout", headers={"Cookie": cookie})
@@ -183,7 +183,7 @@ def test_correction_saved_applied_and_validated(site):
     rec = app.snap.records[key]
     assert rec.spec.sdr_nits == 400 and rec.spec.touch is True and rec.source_of("sdr_nits").kind == "manual"
     # 原本的資料庫沒被改（只在 NAS 的檢視複本套用）
-    orig = DB(tmp / "intel.sqlite")
+    orig = DB(tmp / "panel-radar.sqlite")
     assert orig.get_panel(key).spec.sdr_nits is None
     orig.close()
     p = app.state.pending()[0]
@@ -217,7 +217,7 @@ def test_git_sync_detects_code_and_data(tmp_path):
     g(origin, "config", "user.name", "t")
     (origin / "data").mkdir()
     (origin / "src").mkdir()
-    (origin / "data" / "intel.sqlite").write_text("1")
+    (origin / "data" / "panel-radar.sqlite").write_text("1")
     (origin / "src" / "a.py").write_text("1")
     g(origin, "add", ".")
     g(origin, "commit", "-qm", "1")
@@ -225,10 +225,10 @@ def test_git_sync_detects_code_and_data(tmp_path):
     subprocess.run(["git", "clone", "-q", f"file://{origin}", str(repo)], check=True)
     st = tmp_path / "state"
     assert web.git_sync(repo, st)["changed"] is False
-    (origin / "data" / "intel.sqlite").write_text("2")
+    (origin / "data" / "panel-radar.sqlite").write_text("2")
     g(origin, "commit", "-qam", "data")
     r = web.git_sync(repo, st)
-    assert r["changed"] and not r["code_changed"] and (repo / "data" / "intel.sqlite").read_text() == "2"
+    assert r["changed"] and not r["code_changed"] and (repo / "data" / "panel-radar.sqlite").read_text() == "2"
     (origin / "src" / "a.py").write_text("2")
     g(origin, "commit", "-qam", "code")
     r = web.git_sync(repo, st)
@@ -240,7 +240,7 @@ def test_serve_refuses_without_password(tmp_path):
     assert web.serve({"report": {"database": str(tmp_path / "x")}}, st) == 2
 
 
-# ---------------------------------------------------------------- 12-22 徹底修好（display-intel-0013）
+# ---------------------------------------------------------------- 12-22 徹底修好（panel-radar-0013）
 
 
 def test_old_model_key_redirects_to_current_record(site):
@@ -303,7 +303,7 @@ def test_status_and_corrections_show_taipei_time(site):
     assert " UTC" not in body and "（）" not in body and "WEB_GIT_SYNC=0" in body
 
 
-# ---------------------------------------------------------------- 12-22 外網（Tailscale Funnel）加強（display-intel-0017）
+# ---------------------------------------------------------------- 12-22 外網（Tailscale Funnel）加強（panel-radar-0017）
 
 
 def test_lockout_is_per_client_so_attacker_cannot_lock_owner(site):
@@ -589,7 +589,7 @@ def test_market_signals_page_filters_and_badges(site):
 
 def test_signals_rules():
     from datetime import datetime, timedelta, timezone
-    from display_intel import signals
+    from panel_radar import signals
     now = datetime(2026, 12, 25, 6, 0, tzinfo=timezone.utc)
     assert signals.tags_for("fab", "BOE B16 8.6 代 OLED 量產") == ["SupplyChain", "Panel"]
     assert signals.tags_for("industry", "") == ["Standard-Event"]
@@ -611,7 +611,7 @@ def test_signals_rules():
 
 def test_strategy_page_and_rules(site, tmp_path):
     """PR-C：/strategy 有 So What、趨勢雷達、取捨矩陣、供應商動態；取捨矩陣沒有 https 出處的列不顯示。"""
-    from display_intel import strategy
+    from panel_radar import strategy
     _, base, _ = site
     c = login(base, "correct%20horse")
     code, _, page = req(base + "/strategy", headers={"Cookie": c})
@@ -641,7 +641,7 @@ def test_strategy_page_and_rules(site, tmp_path):
 
 def test_innovation_room_store_pages_and_privacy(site):
     """PR-D：發想室卡片只存在 web-state（不進資料庫）；存、封存、匯入、匯出；出處只收站內路徑或 https；寫入前備份，留 20 份。"""
-    from display_intel import innovation
+    from panel_radar import innovation
     app, base, tmp = site
     c = login(base, "correct%20horse")
     code, j = api(base, "/api/innovation/save", c, {"title": "低反射 <x> OLED 給會議室", "pains": "反光\n反光\n開會看不清楚",
@@ -654,7 +654,7 @@ def test_innovation_room_store_pages_and_privacy(site):
     assert card["pains"] == ["反光", "開會看不清楚"] and card["sources"] == ["/model?k=a", "https://ok.org/a"] and card["stage"] == "評估中"
     assert (tmp / "state" / "innovations.json").exists() and oct((tmp / "state" / "innovations.json").stat().st_mode)[-3:] == "600"
     import sqlite3
-    db = sqlite3.connect(tmp / "intel.sqlite")
+    db = sqlite3.connect(tmp / "panel-radar.sqlite")
     assert "低反射" not in json.dumps(db.execute("SELECT * FROM events").fetchall(), ensure_ascii=False)  # 不進資料庫
     _, _, page = req(base + "/innovation", headers={"Cookie": c})
     assert "低反射 &lt;x&gt; OLED" in page and "<x>" not in page and "痛點 × 使能技術" in page and "style=" not in page.split("<main")[-1]
@@ -848,7 +848,7 @@ def test_batch_1226b_innovation_js_top3_glossary_svg(site):
 # ---------------------------------------------------------------- 1.13.0（清單 146、30、I85、161）
 
 def _rec(key, brand, model, conf="C", price=None, cur="USD", lp=None, size=14, tech="OLED"):
-    from display_intel.schema import Confidence, PanelRecord
+    from panel_radar.schema import Confidence, PanelRecord
     now = datetime(2026, 12, 20, tzinfo=timezone.utc)
     return PanelRecord(key=key, spec=PanelSpec(brand=brand, model=model, size_inch=size, panel_tech=tech, price=price,
                                                price_currency=cur if price else None, launch_period=lp),

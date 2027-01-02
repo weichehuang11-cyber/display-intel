@@ -1,4 +1,4 @@
-"""資安加強（display-intel-0009）：P1-1 網頁更正改開 PR、P1-2 容器非 root 與 .env 不掛進容器、P2 set-token.sh。
+"""資安加強（panel-radar-0009）：P1-1 網頁更正改開 PR、P1-2 容器非 root 與 .env 不掛進容器、P2 set-token.sh。
 全部用假資料、假權杖，不連 GitHub。python -m pytest tests/test_security.py"""
 
 import base64
@@ -13,7 +13,7 @@ import httpx
 import pytest
 import yaml
 
-from display_intel import web
+from panel_radar import web
 
 ROOT = Path(__file__).resolve().parents[1]
 NAS = ROOT / "nas" / "web"
@@ -455,7 +455,7 @@ def login_site(tmp_path, monkeypatch):
     import threading
     from http.server import ThreadingHTTPServer
     monkeypatch.delenv("WEB_ALLOWED_ORIGINS", raising=False)
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
     (tmp_path / "corr").mkdir()
     st = web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="correct horse", cookie_secure=False)
@@ -627,7 +627,7 @@ def test_login_origin_null_still_403(login_site):
 
 # ---- base.html 的 <meta name="referrer">：meta 會覆寫 HTTP 標頭，須與 Referrer-Policy 一致（same-origin）----
 
-BASE_HTML = ROOT / "src" / "display_intel" / "templates" / "web" / "base.html"
+BASE_HTML = ROOT / "src" / "panel_radar" / "templates" / "web" / "base.html"
 META_SAME_ORIGIN = '<meta name="referrer" content="same-origin">'
 
 
@@ -643,7 +643,7 @@ def authed_site(tmp_path, monkeypatch):
     import threading
     from http.server import ThreadingHTTPServer
     monkeypatch.delenv("WEB_ALLOWED_ORIGINS", raising=False)
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
     (tmp_path / "corr").mkdir()
     st = web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="correct horse", cookie_secure=False)
@@ -683,7 +683,7 @@ def test_authed_page_meta_referrer_same_origin(authed_site):
     assert "no-referrer" not in page
 
 
-# ---- 12-22：Sec-Fetch-Site（display-intel-0015）----
+# ---- 12-22：Sec-Fetch-Site（panel-radar-0015）----
 
 
 def test_login_sec_fetch_site_same_origin_accepted_even_with_null_origin(login_site):

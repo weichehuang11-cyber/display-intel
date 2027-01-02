@@ -1,5 +1,5 @@
 """Wave 5B：更正來源連結（I47）、批次更正（I48）、更正還原（I49）、可信度原因（I52）、這筆抓錯（I96）。
-只用虛構／合成資料（tmp_path 裡新建的 sqlite），不讀 data/intel.sqlite、不需網路。"""
+只用虛構／合成資料（tmp_path 裡新建的 sqlite），不讀 data/panel-radar.sqlite、不需網路。"""
 
 import json
 import threading
@@ -13,9 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from display_intel import verify, web
-from display_intel.db import DB
-from display_intel.schema import Extraction, PanelSpec, RawArticle
+from panel_radar import verify, web
+from panel_radar.db import DB
+from panel_radar.schema import Extraction, PanelSpec, RawArticle
 
 
 def _art(title, body, url):
@@ -40,9 +40,9 @@ def _make_db(path):
 
 @pytest.fixture
 def site(tmp_path):
-    _make_db(tmp_path / "intel.sqlite")
+    _make_db(tmp_path / "panel-radar.sqlite")
     (tmp_path / "corr").mkdir()
-    cfg = {"report": {"database": str(tmp_path / "intel.sqlite"), "output_dir": str(tmp_path / "out")},
+    cfg = {"report": {"database": str(tmp_path / "panel-radar.sqlite"), "output_dir": str(tmp_path / "out")},
            "corrections_dir": str(tmp_path / "corr"), "corrections": [], "price": {}}
     st = web.Settings(repo_dir=tmp_path, state_dir=tmp_path / "state", password="correct horse", cookie_secure=False)
     app = web.App(st, cfg)

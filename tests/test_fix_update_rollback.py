@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from display_intel import web
+from panel_radar import web
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = ROOT / "nas" / "web" / "entry.sh"
@@ -179,7 +179,7 @@ def shallow(tmp_path):
     git(origin, "init", "-q", "-b", "main")
     (origin / "requirements.txt").write_text("", encoding="utf-8")
     commit(origin, "src/app.txt", "GOOD\n")
-    g = commit(origin, "data/intel.sqlite", "data-1\n")
+    g = commit(origin, "data/panel-radar.sqlite", "data-1\n")
     work = tmp_path / "work"
     git(tmp_path, "clone", "-q", "--depth", "1", "file://" + str(origin), str(work))
     state = tmp_path / "state"
@@ -200,11 +200,11 @@ def test_data_commit_after_bad_code_keeps_good_code_and_updates_data(shallow, tm
         run_entry(tmp_path, work, state, python_ok=False)
     assert git(work, "rev-parse", "HEAD") == g
     assert (state / "bad-commit").read_text().strip() == x
-    commit(origin, "data/intel.sqlite", "data-2\n")  # GitHub 上 main 在壞版上多了資料
+    commit(origin, "data/panel-radar.sqlite", "data-2\n")  # GitHub 上 main 在壞版上多了資料
     res = web.git_sync(work, state)
     assert not res["error"] and res["changed"] and not res["code_changed"]
     assert git(work, "rev-parse", "HEAD") == g
-    assert (work / "src/app.txt").read_text() == "GOOD\n" and (work / "data/intel.sqlite").read_text() == "data-2\n"
+    assert (work / "src/app.txt").read_text() == "GOOD\n" and (work / "data/panel-radar.sqlite").read_text() == "data-2\n"
     assert "只更新資料" in res["note"]
     again = web.git_sync(work, state)  # 同一個 commit 不重做
     assert not again["changed"] and not again["error"]
@@ -223,7 +223,7 @@ def test_rollback_prefers_known_good_over_previous(shallow, tmp_path):
     commit(origin, "src/app.txt", "BROKEN\n")
     web.git_sync(work, state)
     run_entry(tmp_path, work, state, python_ok=False)
-    d = commit(origin, "data/intel.sqlite", "data-2\n")
+    d = commit(origin, "data/panel-radar.sqlite", "data-2\n")
     web.git_sync(work, state)  # serve() 先同步才建快照：這時 HEAD 是沒啟動成功過的 X，不能記成「上一版」
     assert git(work, "rev-parse", "refs/keep/previous") == g
     git(work, "update-ref", "refs/keep/previous", "HEAD^0")  # 就算 previous 已經是壞的（舊版程式記的），也要退到 good

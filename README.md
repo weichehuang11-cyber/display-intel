@@ -1,4 +1,4 @@
-# Display Intel：筆電顯示器情報 Agent
+# Panel Radar：筆電面板雷達 Agent
 
 定期自動蒐集全球 Notebook、Laptop、AIO 的螢幕規格（LCD／OLED）、平台廠（Intel、NVIDIA、AMD、Qualcomm）顯示技術、面板廠世代線動態，每週日台灣時間 **22:00** 把整理好的週報寄到你的信箱，附完整 Excel 規格表。（也可改回每天寄日報，見「日常調整」）
 
@@ -19,14 +19,14 @@
 1. 用電腦打開 <https://myaccount.google.com/security>
 2. 確認「**兩步驟驗證**」是「開啟」。如果是關閉，先點進去開啟（需要手機）
 3. 打開 <https://myaccount.google.com/apppasswords>
-4. 「應用程式名稱」輸入 `display-intel`，按「**建立**」
+4. 「應用程式名稱」輸入 `panel-radar`，按「**建立**」
 5. 畫面會出現 16 個英文字母（例如 `abcd efgh ijkl mnop`），**複製下來**，等一下要用。這組密碼只會顯示一次
 
 ### 步驟 2：把金鑰存進 GitHub（Secrets）
 
 Secrets 是 GitHub 的保險箱，存進去後任何人（包括你自己）都看不到內容，只有程式執行時能用。
 
-1. 打開你的 repo 頁面（網址像 `https://github.com/你的帳號/display-intel`）
+1. 打開你的 repo 頁面（網址像 `https://github.com/你的帳號/display-intel`；GitHub 改名之前仍是這個網址，改名後舊網址會自動轉過去）
 2. 點上方的 **Settings**（齒輪圖示，在最右邊）
 3. 左側選單找到 **Secrets and variables** → 點 **Actions**
 4. 點綠色按鈕 **New repository secret**，依序新增以下四個（每個新增完按 **Add secret**）：
@@ -321,7 +321,7 @@ Google 新聞大多只給標題和摘要，Tavily 可以抓到文章全文，解
 
 把寄出過的每一期週報整理成一個小網站：首頁列出每一期，還能一次搜尋全部期數的品牌、機型、面板廠或技術（例如輸入 `ASUS OLED 120Hz`）。點進去是那一期的新機、規格更新、傳聞、平台、面板廠與產業動態，每一筆附原文出處。
 
-- 產生方式：在自己的電腦或 NAS 執行 `python -m display_intel archive`（NAS：`docker compose run --rm agent archive`），檔案寫到 `output/archive/`，用瀏覽器打開裡面的 `index.html` 就能看
+- 產生方式：在自己的電腦或 NAS 執行 `python -m panel_radar archive`（NAS：`docker compose run --rm agent archive`），檔案寫到 `output/archive/`，用瀏覽器打開裡面的 `index.html` 就能看
 - **只在本機**：這個 repo 是公開的，所以存檔不放 GitHub Pages、不上傳成 Actions 檔案、不寄信；`output/` 已排除在 GitHub 之外。不要把 `output/archive/` 放到公開的網站或共用連結
 - 網頁本身不連任何外部網站（只有你點「出處」才會開原文），也告訴搜尋引擎不要收錄
 - 只給你自己看：不做家人共用，也不開任何網址（12/18 決定）
@@ -342,15 +342,15 @@ Google 新聞大多只給標題和摘要，Tavily 可以抓到文章全文，解
 
 目前全部在 GitHub 執行，不需要 NAS。若之後想改在 NAS 執行（資料留在自己手上），需要 NAS 支援 Docker（Synology 叫 Container Manager，QNAP 叫 Container Station）。
 
-1. 把整個 repo 下載到 NAS，例如 `/volume1/docker/display-intel`（這就是「程式資料夾」）
-2. 把 GitHub 上最新的 `data/intel.sqlite` 放進程式資料夾的 `data/`（否則會從零開始）
+1. 把整個 repo 下載到 NAS，例如 `/volume1/docker/panel-radar`（這就是「程式資料夾」）
+2. 把 GitHub 上最新的 `data/panel-radar.sqlite` 放進程式資料夾的 `data/`（否則會從零開始）
 3. 在程式資料夾建立 `.env`，照 `.env.example` 填入金鑰
 4. 任務排程表（使用者選 root）：
 
    | 時間 | 指令 |
    |---|---|
-   | 週一、二、三、五 19:17 | `cd /volume1/docker/display-intel && docker compose run --rm agent collect` |
-   | 週日 19:17 | `cd /volume1/docker/display-intel && docker compose run --rm agent run`（蒐集後等到 22:00 寄出） |
+   | 週一、二、三、五 19:17 | `cd /volume1/docker/panel-radar && docker compose run --rm agent collect` |
+   | 週日 19:17 | `cd /volume1/docker/panel-radar && docker compose run --rm agent run`（蒐集後等到 22:00 寄出） |
 
 5. 改用 NAS 後，到 GitHub Actions 把兩個排程按「Disable workflow」，否則會收到兩封信；人工更正的 Excel 改放 NAS 程式資料夾的 `corrections/`
 6. 資料夾搬動後：整個程式資料夾一起搬、把任務排程表的路徑改成新位置，再執行 `docker compose run --rm agent doctor` 自我檢查（逐項列出設定檔、資料庫、報告資料夾、人工更正資料夾能不能讀寫，以及金鑰有沒有設定，有 ❌ 會附修正方法）
@@ -362,12 +362,12 @@ Google 新聞大多只給標題和摘要，Tavily 可以抓到文章全文，解
 ```bash
 pip install -r requirements.txt
 export PYTHONPATH=src
-python -m display_intel demo            # 用虛構資料產生範例報告，不需金鑰
-python -m display_intel check-sources   # 測試來源連線
-python -m display_intel collect         # 蒐集＋萃取
-python -m display_intel report --dry-run
-python -m display_intel archive         # 週報網頁存檔到 output/archive（只在本機）
-WEB_PASSWORD=至少10字 WEB_COOKIE_SECURE=0 python -m display_intel web   # NAS 網頁版，本機試跑 http://127.0.0.1:8792
+python -m panel_radar demo            # 用虛構資料產生範例報告，不需金鑰
+python -m panel_radar check-sources   # 測試來源連線
+python -m panel_radar collect         # 蒐集＋萃取
+python -m panel_radar report --dry-run
+python -m panel_radar archive         # 週報網頁存檔到 output/archive（只在本機）
+WEB_PASSWORD=至少10字 WEB_COOKIE_SECURE=0 python -m panel_radar web   # NAS 網頁版，本機試跑 http://127.0.0.1:8792
 python -m pytest -q
 ```
 

@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import pytest
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from display_intel import analytics, panel_decode as pd, web
-from display_intel.schema import Confidence, PanelRecord, PanelSpec
+from panel_radar import analytics, panel_decode as pd, web
+from panel_radar.schema import Confidence, PanelRecord, PanelSpec
 
 
 def rec(key, conf="B", fs=datetime(2026, 3, 1, 4, tzinfo=timezone.utc), **spec):

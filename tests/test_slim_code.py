@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from display_intel import innovation, jsonstore, submission, web, web_charts, xlsx_safe
+from panel_radar import innovation, jsonstore, submission, web, web_charts, xlsx_safe
 
 SRC = Path(web.__file__).parent
 APP_JS = SRC / "web_static" / "app.js"
@@ -59,10 +59,10 @@ def test_web_charts_split_keeps_names():
 
 
 def test_dead_code_gone():
-    from display_intel import analytics, ihv, report
+    from panel_radar import analytics, ihv, report
     assert not hasattr(report, "SPEC_COLS") and not hasattr(ihv, "badge_line")
     assert not hasattr(analytics, "trend_models") and not hasattr(innovation, "FIELDS")
-    from display_intel import analytics as a
+    from panel_radar import analytics as a
     assert a._low is ihv._low and a._low(["OLED", 2]) == "oled 2" and a._low(None) == ""
 
 

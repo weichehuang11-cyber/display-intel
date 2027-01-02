@@ -6,12 +6,12 @@ import json
 
 import pytest
 
-from display_intel import derive, verify
-from display_intel.collect import canonical_url, classify, html_to_text
-from display_intel.db import DB
-from display_intel.extract import extract_all, make_batches
-from display_intel.llm import BudgetExceeded, parse_json
-from display_intel.schema import Confidence, Extraction, PanelSpec, RawArticle
+from panel_radar import derive, verify
+from panel_radar.collect import canonical_url, classify, html_to_text
+from panel_radar.db import DB
+from panel_radar.extract import extract_all, make_batches
+from panel_radar.llm import BudgetExceeded, parse_json
+from panel_radar.schema import Confidence, Extraction, PanelSpec, RawArticle
 
 KEYWORDS = {
     "device": ["laptop", "筆電"], "display": ["oled", "display", "螢幕"],
@@ -171,7 +171,7 @@ def test_dedupe_articles(db):
 
 
 def test_ingest_and_report(db, tmp_path):
-    from display_intel.report import build_report
+    from panel_radar.report import build_report
     a = art("Acme Foo 14 laptop", "Acme Foo 14 has a 14-inch OLED panel.", source_type="official")
     ex = Extraction(relevant=True, panels=[PanelSpec(brand="Acme", model="Foo 14", size_inch=14, panel_tech="OLED")])
     stats = verify.ingest(db, [(a, ex, [])])
@@ -188,7 +188,7 @@ def test_ingest_and_report(db, tmp_path):
 
 def test_gemini_request_and_429(monkeypatch):
     import httpx
-    from display_intel.llm import LLM
+    from panel_radar.llm import LLM
 
     monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setattr("time.sleep", lambda s: None)
@@ -210,7 +210,7 @@ def test_gemini_request_and_429(monkeypatch):
 
 def test_budget_limit(monkeypatch):
     import httpx
-    from display_intel.llm import LLM
+    from panel_radar.llm import LLM
 
     monkeypatch.setenv("GEMINI_API_KEY", "fake")
     llm = LLM("gemini", "m", max_calls=1)
@@ -222,7 +222,7 @@ def test_budget_limit(monkeypatch):
 
 
 def test_extract_splits_batch_on_truncation():
-    from display_intel.llm import OutputTruncated
+    from panel_radar.llm import OutputTruncated
     arts = [art(f"Acme Foo {i} laptop OLED", f"Acme Foo {i} has a 14-inch OLED panel.") for i in range(2)]
     ok = {"results": [{"article_id": 1, "relevant": True, "panels": [
         {"brand": "Acme", "model": "Foo", "panel_tech": "OLED", "evidence": {"panel_tech": "OLED panel"}}]}]}
@@ -234,8 +234,8 @@ def test_extract_splits_batch_on_truncation():
 
 
 def test_working_llm_falls_back(monkeypatch):
-    from display_intel import __main__ as main
-    from display_intel.llm import LLM
+    from panel_radar import __main__ as main
+    from panel_radar.llm import LLM
     monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setattr(LLM, "probe", lambda self: "ok" if self.model == "good" else "HTTPStatusError：404 unknown model")
     stats = {}
@@ -246,7 +246,7 @@ def test_working_llm_falls_back(monkeypatch):
 
 def test_non_json_body_gives_clear_error(monkeypatch):
     import httpx
-    from display_intel.llm import LLM
+    from panel_radar.llm import LLM
     monkeypatch.setenv("GEMINI_API_KEY", "fake")
     llm = LLM("gemini", "m", max_calls=3)
     llm._http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<html>retired</html>")))
@@ -255,13 +255,13 @@ def test_non_json_body_gives_clear_error(monkeypatch):
 
 
 def test_github_models_retired_message():
-    from display_intel.llm import LLM
+    from panel_radar.llm import LLM
     with pytest.raises(RuntimeError, match="gemini"):
         LLM("github_models", "x")
 
 
 def test_unidentifiable_panels_dropped():
-    from display_intel.extract import is_identifiable, postprocess
+    from panel_radar.extract import is_identifiable, postprocess
     assert is_identifiable(PanelSpec(brand="HP", model="OmniBook 5"))
     assert not is_identifiable(PanelSpec(brand=None, model="Laptop"))
     assert not is_identifiable(PanelSpec(brand="MSI", model=None))
@@ -275,7 +275,7 @@ def test_unidentifiable_panels_dropped():
 def test_tavily_request(monkeypatch):
     import json as _json
     import httpx
-    from display_intel.collect import _tavily
+    from panel_radar.collect import _tavily
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-fake")
     seen = []
 
@@ -293,21 +293,21 @@ def test_tavily_request(monkeypatch):
 
 
 def test_weekly_cadence(db, tmp_path):
-    from display_intel.collect import google_news_urls
-    from display_intel.report import build_report
+    from panel_radar.collect import google_news_urls
+    from panel_radar.report import build_report
     cfg = {"schedule": {"cadence": "weekly", "timezone": "Asia/Taipei"},
            "sources": {"google_news": {"locales": [{"hl": "en-US", "gl": "US", "ceid": "US:en", "lang": "en"}],
                                        "queries": {"en": ["laptop OLED"]}}},
            "report": {"output_dir": str(tmp_path), "subject_prefix": "[週報]"}}
     assert "when%3A7d" in google_news_urls(cfg)[0]["url"]
     ctx, html, xlsx, ids = build_report(db, cfg)
-    assert ctx["title"] == "筆電顯示器情報週報" and "過去 7 天" in html and "本週重點" in html
+    assert ctx["title"] == "筆電面板雷達週報" and "過去 7 天" in html and "本週重點" in html
 
 
 # ---------- 面板型號解碼與合併 ----------
 
 def test_panel_decode():
-    from display_intel.panel_decode import canonical_maker, decode
+    from panel_radar.panel_decode import canonical_maker, decode
     assert decode("NE160QDM-NY1") == {"maker": "BOE", "size_inch": 16.0, "res": None}
     assert decode("ATNA56YX03") == {"maker": "Samsung Display", "size_inch": 15.6, "res": None}
     assert decode("B140HAN06.8") == {"maker": "AUO", "size_inch": 14.0, "res": None}
@@ -334,8 +334,8 @@ def test_inferred_maker_and_merge(db):
 
 
 def test_consolidate_existing_duplicates(db):
-    from display_intel.db import utcnow
-    from display_intel.schema import PanelRecord
+    from panel_radar.db import utcnow
+    from panel_radar.schema import PanelRecord
     now = utcnow()
     for key, spec in [("k1", PanelSpec(brand="HP", model="OMEN 16", res_w=2560, res_h=1600)),
                       ("k2", PanelSpec(brand="HP", model="HP OMEN 16 (16-xd0000)", refresh_hz=240))]:
@@ -347,7 +347,7 @@ def test_consolidate_existing_duplicates(db):
 
 
 def test_fix_panel_source():
-    from display_intel.extract import fix_panel_source
+    from panel_radar.extract import fix_panel_source
     s, flags = fix_panel_source(PanelSpec(brand="ASUS", model="ProArt P16", panel_maker="ASUS", panel_model="Lumina Pro OLED"))
     assert s.panel_maker is None and s.panel_model is None and len(flags) == 2
     s, _ = fix_panel_source(PanelSpec(brand="HP", model="X", panel_maker="京东方", panel_model="NE160QDM-NY1"))
@@ -360,8 +360,8 @@ def test_fix_panel_source():
 
 def _rec(key, days_ago, conf=Confidence.C, **spec):
     from datetime import timedelta
-    from display_intel.db import utcnow
-    from display_intel.schema import PanelRecord
+    from panel_radar.db import utcnow
+    from panel_radar.schema import PanelRecord
     t = utcnow() - timedelta(days=days_ago)
     r = PanelRecord(key=key, spec=PanelSpec(**spec), confidence=conf, source_url="u", source_name="s", first_seen=t, last_updated=t)
     return verify._derived(r)
@@ -369,8 +369,8 @@ def _rec(key, days_ago, conf=Confidence.C, **spec):
 
 def test_analytics_blocks():
     from datetime import timedelta
-    from display_intel import analytics
-    from display_intel.db import utcnow
+    from panel_radar import analytics
+    from panel_radar.db import utcnow
     start = utcnow() - timedelta(days=7)
     recs = [
         _rec("a", 1, brand="ASUS", model="A", panel_tech="Tandem OLED", refresh_hz=120, res_w=2880, res_h=1800, size_inch=14, panel_maker="Samsung Display"),
@@ -397,8 +397,8 @@ def test_analytics_blocks():
 
 def test_completeness_and_candidates(db):
     from datetime import timedelta
-    from display_intel import analytics, enrich
-    from display_intel.db import utcnow
+    from panel_radar import analytics, enrich
+    from panel_radar.db import utcnow
     sparse = _rec("s", 2, brand="HP", model="OmniBook 5", panel_tech="OLED")
     rich = _rec("r", 2, brand="ASUS", model="ProArt P16", panel_tech="OLED", size_inch=16, res_w=3840, res_h=2400,
                 refresh_hz=120, sdr_nits=500, dci_p3_pct=100, panel_maker="Samsung Display", panel_model="ATNA60",
@@ -418,8 +418,8 @@ def test_completeness_and_candidates(db):
 
 
 def test_tavily_budget_cap(db):
-    from display_intel.enrich import TavilyBudget, _tavily
-    from display_intel.llm import BudgetExceeded
+    from panel_radar.enrich import TavilyBudget, _tavily
+    from panel_radar.llm import BudgetExceeded
     db.add_usage("tavily", 850)
     with pytest.raises(BudgetExceeded):
         _tavily(None, TavilyBudget(db, 850), "q")
@@ -428,7 +428,7 @@ def test_tavily_budget_cap(db):
 
 def test_enrich_end_to_end(db, monkeypatch):
     import httpx
-    from display_intel import enrich as enr
+    from panel_radar import enrich as enr
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-fake")
     rec = _rec("x", 1, brand="HP", model="OmniBook 5", panel_tech="OLED")
     db.put_panel(rec)
@@ -465,7 +465,7 @@ def test_enrich_end_to_end(db, monkeypatch):
 def test_profiles_schedule():
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from display_intel.config import apply_profile, load_config
+    from panel_radar.config import apply_profile, load_config
     cfg = load_config()
     tz = ZoneInfo("Asia/Taipei")
     apply_profile(cfg, datetime(2026, 10, 14, 19, 17, tzinfo=tz))  # 週三
@@ -479,14 +479,14 @@ def test_profiles_schedule():
 
 
 def test_identity_and_grouping(db, tmp_path):
-    from display_intel.extract import normalize_identity
+    from panel_radar.extract import normalize_identity
     s = normalize_identity(PanelSpec(brand="Asus", model="ASUS Zenbook 14"))
     assert (s.brand, s.model) == ("ASUS", "Zenbook 14")
     s = normalize_identity(PanelSpec(brand="Framework", model="Framework Laptop 12"))
     assert s.model == "Laptop 12"
     s2 = normalize_identity(PanelSpec(brand="dell alienware", model="x"))
     assert (s2.brand, s2.model) == ("Dell", "Alienware x")  # Alienware 歸到 Dell
-    from display_intel.report import build_report
+    from panel_radar.report import build_report
     a = art("OMEN", "HP OMEN 15 has a 15.6-inch 1920x1080 panel and a 2560x1440 panel option.", source_type="official")
     ex = Extraction(relevant=True, panels=[
         PanelSpec(brand="HP", model="OMEN 15", size_inch=15.6, res_w=1920, res_h=1080),
@@ -502,7 +502,7 @@ def test_identity_and_grouping(db, tmp_path):
 
 def test_panel_lookup_fills_blanks(db, monkeypatch):
     import httpx
-    from display_intel import enrich as enr
+    from panel_radar import enrich as enr
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-fake")
     rec = _rec("p", 1, brand="HP", model="OMEN 16", panel_model="NE160QDM-NY1", sdr_nits=500)
     db.put_panel(rec)
@@ -525,8 +525,8 @@ def test_panel_lookup_fills_blanks(db, monkeypatch):
 
 
 def test_mature_completeness():
-    from display_intel import analytics
-    from display_intel.db import utcnow
+    from panel_radar import analytics
+    from panel_radar.db import utcnow
     recs = [_rec("a", 40, brand="HP", model="A", panel_tech="OLED", refresh_hz=120, size_inch=14),
             _rec("b", 40, brand="HP", model="A", panel_tech="OLED", refresh_hz=120, size_inch=14, sdr_nits=400),
             _rec("c", 5, brand="HP", model="New", panel_tech="OLED")]
@@ -537,20 +537,20 @@ def test_mature_completeness():
 
 
 def test_touch_display(tmp_path, db):
-    from display_intel.report import panel_card
+    from panel_radar.report import panel_card
     yes = panel_card(_rec("t1", 1, brand="HP", model="A", touch=True, stylus="MPP 2.0"))
     no = panel_card(_rec("t2", 1, brand="HP", model="B", touch=False))
     unknown = panel_card(_rec("t3", 1, brand="HP", model="C"))
     assert yes["touch"] == "支援觸控・觸控筆 MPP 2.0" and no["touch"] == "不支援觸控" and unknown["touch"] == ""
     # 「不支援觸控」也算已知，計入完整度
-    from display_intel import analytics
+    from panel_radar import analytics
     assert "觸控" not in analytics.missing_fields(no["rec"]) and "觸控" in analytics.missing_fields(unknown["rec"])
 
 
 # ---------- 平台適配 ----------
 
 def test_ihv_evaluate():
-    from display_intel import ihv
+    from panel_radar import ihv
     s = PanelSpec(brand="ASUS", model="ROG", cpu_platform="Intel Core Ultra 9 275HX", gpu="NVIDIA GeForce RTX 5080 Laptop",
                   gpu_switching="MUX Switch", vrr_tech=["G-SYNC"], refresh_hz=240, certifications=["DisplayHDR True Black 600"])
     assert ihv.cpu_vendor(s) == "Intel" and ihv.gpu_vendor(s) == "NVIDIA"
@@ -573,9 +573,9 @@ def test_ihv_evaluate():
 
 
 def test_platform_matrix_and_card(db, tmp_path):
-    from display_intel import ihv
-    from display_intel.db import utcnow
-    from display_intel.report import build_report
+    from panel_radar import ihv
+    from panel_radar.db import utcnow
+    from panel_radar.report import build_report
     recs = [_rec("i1", 3, brand="HP", model="A", cpu_platform="Intel Core Ultra 7", panel_tech="OLED", refresh_hz=120),
             _rec("a1", 3, brand="ASUS", model="B", cpu_platform="AMD Ryzen AI 9", gpu="NVIDIA RTX 5070", panel_tech="IPS LCD",
                  refresh_hz=240, vrr_tech=["G-SYNC"])]
@@ -594,7 +594,7 @@ def test_platform_matrix_and_card(db, tmp_path):
 
 
 def test_display_power_tech():
-    from display_intel import ihv
+    from panel_radar import ihv
     assert ihv.normalize_power_tech(["Intel Low Refresh Rate 2.0", "LRR 1.0", "DPST 8.0", "Panel Self Refresh 2",
                                      "panel replay", "UBRR", "OLED Power Saving Technology"]) == \
         ["LRR 2.0", "LRR 1.0", "DPST 8.0", "PSR2", "Panel Replay", "UBRR", "OPST"]
@@ -603,13 +603,13 @@ def test_display_power_tech():
     bad = PanelSpec(cpu_platform="AMD Ryzen AI 9", display_power_tech=["DPST"])
     item = {i["name"]: i for i in ihv.evaluate(bad)}["節能搭配"]
     assert item["status"] == "✗" and "DPST" in item["note"]
-    from display_intel.extract import fix_panel_source
+    from panel_radar.extract import fix_panel_source
     s, _ = fix_panel_source(PanelSpec(brand="HP", model="X", display_power_tech=["Intel DPST 7.0"]))
     assert s.display_power_tech == ["DPST 7.0"]
 
 
 def test_platform_name_cleanup():
-    from display_intel.extract import normalize_identity
+    from panel_radar.extract import normalize_identity
     s = normalize_identity(PanelSpec(brand="ASUS", model="X", cpu_platform="Intel® Core™ Ultra 9 Processor 386H",
                                      gpu="NVIDIA® GeForce RTX™ 5070 Laptop GPU"))
     assert s.cpu_platform == "Intel Core Ultra 9 386H" and s.gpu == "NVIDIA GeForce RTX 5070 Laptop GPU"
@@ -619,9 +619,9 @@ def test_platform_name_cleanup():
 
 def test_watch_matching_and_due(db):
     from datetime import timedelta
-    from display_intel import enrich as enr
-    from display_intel.db import utcnow
-    from display_intel.extract import normalize_identity
+    from panel_radar import enrich as enr
+    from panel_radar.db import utcnow
+    from panel_radar.extract import normalize_identity
     cfg = {"watchlist": [{"brand": "LG", "model": "gram 17"},
                          {"brand": "Mechrevo", "model": "蛟龙", "aliases": ["蛟龍", "Jiaolong"], "lang": "zh"},
                          {"brand": "bad"}], "collection": {"watch_refresh_days": 30}}
@@ -641,7 +641,7 @@ def test_watch_matching_and_due(db):
 
 def test_seed_watchlist(db, monkeypatch):
     import httpx
-    from display_intel import enrich as enr
+    from panel_radar import enrich as enr
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-fake")
     page = "LG gram 17 review: the gram 17 has a 17-inch 2560x1600 IPS display with 350 nits and is not a touchscreen. " * 3
 
@@ -671,7 +671,7 @@ def test_seed_watchlist(db, monkeypatch):
 
 
 def test_watch_report_section(db, tmp_path):
-    from display_intel.report import build_report
+    from panel_radar.report import build_report
     a = art("LG gram 17", "LG gram 17 has a 17-inch 2560x1600 IPS display.", source_type="official")
     ex = Extraction(relevant=True, panels=[PanelSpec(brand="LG", model="gram 17", size_inch=17, res_w=2560, res_h=1600,
                                                      evidence={"size_inch": "17-inch", "res_w": "2560x1600", "res_h": "2560x1600"})])
@@ -692,8 +692,8 @@ def test_watch_report_section(db, tmp_path):
 
 
 def test_panel_source_strict():
-    from display_intel.extract import fix_panel_source
-    from display_intel.panel_decode import decode
+    from panel_radar.extract import fix_panel_source
+    from panel_radar.panel_decode import decode
     s, f = fix_panel_source(PanelSpec(brand="ASUS", model="ProArt P16", panel_maker="ASUS Lumina Pro OLED",
                                       panel_model="Lumina Pro OLED"))
     assert s.panel_maker is None and s.panel_model is None and s.display_marketing_name == "ASUS Lumina Pro OLED"
@@ -711,13 +711,13 @@ def test_panel_source_strict():
 
 
 def test_surface_code_and_card_lines():
-    from display_intel.derive import surface_code
+    from panel_radar.derive import surface_code
     assert surface_code("anti-glare") == "AG" and surface_code("霧面") == "AG"
     assert surface_code("Anti-Glare Low Reflection") == "AGLR" and surface_code("AGLR") == "AGLR"
     assert surface_code("glossy") == "BV" and surface_code("HP BrightView") == "BV"
     assert surface_code("glossy with anti-reflection coating") == "BV+AR" and surface_code("AR") == "AR"
     assert surface_code("low reflection") == "AR" and surface_code("something else") is None
-    from display_intel.report import panel_card
+    from panel_radar.report import panel_card
     c = panel_card(_rec("s1", 1, brand="HP", model="X", surface="anti-glare low reflection", response_ms=3,
                         dci_p3_pct=100, adobe_rgb_pct=95, ntsc_pct=72, srgb_pct=133))
     assert c["surface"] == "AGLR（抗眩光低反射）" and "反應時間 3ms" in c["screen"]
@@ -727,7 +727,7 @@ def test_surface_code_and_card_lines():
 
 def test_quarterly_trends(tmp_path, db):
     from datetime import datetime, timezone
-    from display_intel import analytics
+    from panel_radar import analytics
     def r(key, q_month, **spec):
         x = _rec(key, 1, **spec)
         x.announced = datetime(2026, q_month, 15, tzinfo=timezone.utc)
@@ -746,7 +746,7 @@ def test_quarterly_trends(tmp_path, db):
     assert size["shift"]["16 吋級"] == 60 and size["shift"]["14 吋級"] == -60
     tech = next(d for d in t["dims"] if d["name"] == "面板技術")
     assert tech["shift"]["OLED"] == 40
-    from display_intel.report import build_report
+    from panel_radar.report import build_report
     for z in recs:
         db.put_panel(z)
         # 季度趨勢只計入回溯找到的機型：模擬回溯建檔事件（已寄出過，不會出現在本期卡片）
@@ -760,8 +760,8 @@ def test_quarterly_trends(tmp_path, db):
 
 
 def test_surface_code_and_card():
-    from display_intel import derive
-    from display_intel.report import panel_card
+    from panel_radar import derive
+    from panel_radar.report import panel_card
     cases = {"Anti-glare": "AG", "matte": "AG", "AGLR": "AGLR", "anti-glare, low reflection": "AGLR",
              "Glossy": "BV", "HP BrightView": "BV", "glossy with anti-reflection coating": "BV+AR",
              "anti-reflective": "AR", "霧面": "AG", "亮面": "BV", "AG+AR": "AG+AR", "touch glass": None}
@@ -774,8 +774,8 @@ def test_surface_code_and_card():
 
 
 def test_advanced_fields_card():
-    from display_intel import derive
-    from display_intel.report import panel_card
+    from panel_radar import derive
+    from panel_radar.report import panel_card
     c = panel_card(_rec("adv", 1, brand="Dell", model="XPS 14", reflectance_pct=1.5, haze_pct=25, viewing_angle="178°",
                         backplane="LTPO", color_depth_desc="10-bit", touch_structure="On-cell", bezel="側 3.5mm",
                         screen_to_body_pct=92, panel_thickness_mm=1.2, camera_cutout="上邊框", edp_version="eDP 1.5",
@@ -792,7 +792,7 @@ def test_advanced_fields_card():
 
 def test_backfill_units_and_window():
     from datetime import date
-    from display_intel import backfill
+    from panel_radar import backfill
     assert backfill.quarter_window("2026 Q1") == (date(2026, 1, 1), date(2026, 3, 31))
     assert backfill.quarter_window("2025 Q4") == (date(2025, 10, 1), date(2025, 12, 31))
     cfg = {"backfill": {"enabled": True, "auto_recent": False, "start_on": "2026-11-01", "quarters": ["2026 Q1", "2025 Q4"], "events": {1: "CES"},
@@ -806,7 +806,7 @@ def test_backfill_units_and_window():
 
 def test_backfill_run(db, monkeypatch, tmp_path):
     import httpx
-    from display_intel import backfill
+    from panel_radar import backfill
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-fake")
     body = "The Acme Nova 14 laptop has a 14-inch OLED display with 120Hz refresh rate and anti-glare coating. " * 3
     seen = []
@@ -832,19 +832,19 @@ def test_backfill_run(db, monkeypatch, tmp_path):
     assert seen[0]["start_date"] == "2026-01-01" and seen[0]["end_date"] == "2026-03-31"
     assert st["tavily"] == 1 and st["ingest"]["panel_new"] == 1 and st["progress"]["done"] == 2
     rec = db.all_panels()[0]
-    from display_intel import analytics
+    from panel_radar import analytics
     assert analytics.quarter_of(rec) == "2026 Q1"
     assert db.usage("tavily_backfill") == 1
     assert backfill.run(db, cfg, FakeLLM([]), force=True)["stopped"] == "回溯已全部完成"
     # 回溯資料不會出現在本期新機卡片
-    from display_intel.report import build_report
+    from panel_radar.report import build_report
     ctx, html, _, _ = build_report(db, {**cfg, "schedule": {"timezone": "Asia/Taipei"}, "report": {"output_dir": str(tmp_path)}})
     assert ctx["new_panels"] == [] and ctx["backfill"]["added"] == 1
 
 
 
 def test_comparison_segments_and_best():
-    from display_intel.report import comparison, group_by_model, panel_card
+    from panel_radar.report import comparison, group_by_model, panel_card
     cards = [panel_card(_rec("c1", 1, brand="HP", model="A", size_inch=14, refresh_hz=120, sdr_nits=400, dci_p3_pct=100)),
              panel_card(_rec("c2", 1, brand="HP", model="A", size_inch=14, refresh_hz=60, sdr_nits=300)),
              panel_card(_rec("c3", 1, brand="ASUS", model="B", size_inch=14, refresh_hz=120, sdr_nits=500, response_ms=0.2)),
@@ -862,7 +862,7 @@ def test_comparison_segments_and_best():
 
 def test_excel_compare_sheet(tmp_path):
     import openpyxl
-    from display_intel.report import comparison, group_by_model, panel_card, write_compare_sheet
+    from panel_radar.report import comparison, group_by_model, panel_card, write_compare_sheet
     cards = [panel_card(_rec("x1", 1, brand="HP", model="A", size_inch=14, refresh_hz=120, sdr_nits=400, surface="anti-glare")),
              panel_card(_rec("x2", 1, brand="ASUS", model="B", size_inch=14, refresh_hz=144, sdr_nits=500, response_ms=0.2))]
     ctx = {"period_label": "本週", "compare_new": comparison(group_by_model(cards)), "watch_cmp": {"rows": [], "pending": [{"name": "LG gram 17", "status": "排隊建檔中"}]}}
@@ -881,8 +881,8 @@ def test_excel_compare_sheet(tmp_path):
 
 def test_health_consistency_and_corroboration(tmp_path):
     from datetime import datetime, timezone
-    from display_intel import health
-    from display_intel.db import DB
+    from panel_radar import health
+    from panel_radar.db import DB
     r = _rec("h1", 1, brand="HP", model="X", panel_tech="OLED", mini_led_zones=512, refresh_hz=120,
              vrr_range="48-165Hz", certifications=["VESA DisplayHDR True Black 600"], hdr_peak_nits=400,
              panel_model="NE160QDM-NZ1", size_inch=14)
@@ -909,7 +909,7 @@ def test_health_consistency_and_corroboration(tmp_path):
 
 
 def test_health_filters_false_alarms():
-    from display_intel import health
+    from panel_radar import health
     a = _rec("d1", 1, brand="ASUS", model="ProArt P14")
     b = _rec("d2", 1, brand="ASUS", model="ProArt P16")
     c = _rec("d3", 1, brand="ASUS", model="Vivobook S16 M3607GA")
@@ -926,7 +926,7 @@ def test_health_filters_false_alarms():
 
 def test_llm_switches_model_when_quota_exhausted(monkeypatch):
     import httpx
-    from display_intel import llm as llm_mod
+    from panel_radar import llm as llm_mod
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     m = llm_mod.LLM("gemini", "model-a", max_calls=10)
     m.fallbacks = ["model-b"]
@@ -945,8 +945,8 @@ def test_llm_switches_model_when_quota_exhausted(monkeypatch):
 
 
 def test_field_level_sources(tmp_path):
-    from display_intel.db import DB
-    from display_intel.report import compare_row, provenance
+    from panel_radar.db import DB
+    from panel_radar.report import compare_row, provenance
     db = DB(tmp_path / "f.sqlite")
     ev = lambda **kw: {k: str(v) for k, v in kw.items()}
     # 官方發表：刷新率 120（A）
@@ -981,9 +981,9 @@ def test_field_level_sources(tmp_path):
 
 
 def test_manual_corrections(tmp_path):
-    from display_intel import corrections, health
-    from display_intel.db import DB
-    from display_intel.report import provenance
+    from panel_radar import corrections, health
+    from panel_radar.db import DB
+    from panel_radar.report import provenance
     db = DB(tmp_path / "m.sqlite")
     ev = lambda **kw: {k: str(v) for k, v in kw.items()}
     for res in (2560, 1920):
@@ -1019,8 +1019,8 @@ def test_manual_corrections(tmp_path):
 
 def test_correction_that_changes_its_match_field_still_matches(tmp_path):
     """12/20 週報：比對 13 吋、改成 13.6 吋的更正，套用後第二次套用不能變成「找不到機型」（6 筆誤報）。"""
-    from display_intel import corrections, health
-    from display_intel.db import DB
+    from panel_radar import corrections, health
+    from panel_radar.db import DB
     db = DB(tmp_path / "c.sqlite")
     for size in (13, 15):
         verify.merge_panel(db, PanelSpec(brand="Apple", model="MacBook Air M5", size_inch=size, evidence={"size_inch": str(size)}),
@@ -1045,9 +1045,9 @@ def test_correction_that_changes_its_match_field_still_matches(tmp_path):
 
 
 def test_panel_ids_from_page_text(tmp_path):
-    from display_intel.db import DB
-    from display_intel.enrich import assign_panel_ids
-    from display_intel.panel_decode import find_panel_ids
+    from panel_radar.db import DB
+    from panel_radar.enrich import assign_panel_ids
+    from panel_radar.panel_decode import find_panel_ids
     ids = find_panel_ids("Display: BOE NE160QDM-NZ1, IPS, 2560 x 1600. CPU Intel N100, B650 chipset, LPDDR5X. ID BOE0B8E, BOEABCD")
     assert [i["id"] for i in ids] == ["BOE0B8E", "NE160QDM-NZ1"] and ids[1]["size_inch"] == 16.0
     db = DB(tmp_path / "p.sqlite")
@@ -1067,7 +1067,7 @@ def test_panel_ids_from_page_text(tmp_path):
 
 def test_trend_bars_and_excel_chart(tmp_path):
     import openpyxl
-    from display_intel.report import trend_bars, write_trend_charts
+    from panel_radar.report import trend_bars, write_trend_charts
     qt = {"dims": [{"name": "面板技術", "buckets": ["OLED", "LCD"], "shift": {},
                     "rows": [{"quarter": "2026 Q3", "n": 10, "share": {"OLED": 0.4, "LCD": 0.5}},
                              {"quarter": "2026 Q4", "n": 20, "share": {"OLED": 0.6, "LCD": 0.4}}]}]}
@@ -1082,8 +1082,8 @@ def test_trend_bars_and_excel_chart(tmp_path):
 
 
 def test_price_fields_and_bands():
-    from display_intel import analytics
-    from display_intel.report import price_text
+    from panel_radar import analytics
+    from panel_radar.report import price_text
     text = "The HP ZBook is available now starting at $1,299. 台灣售價 NT$45,900 起。"
     s, flags = derive.clean_spec(PanelSpec(brand="HP", model="ZBook", price=1299, price_currency="usd",
                                            evidence={"price": "starting at $1,299"}), text)
@@ -1110,9 +1110,9 @@ def test_price_fields_and_bands():
 
 
 def test_actual_size_and_res_codes():
-    from display_intel import panel_decode
-    from display_intel.panel_decode import configure_res_codes, decode
-    from display_intel.report import compare_row
+    from panel_radar import panel_decode
+    from panel_radar.panel_decode import configure_res_codes, decode
+    from panel_radar.report import compare_row
     # 解析度代碼：WU = 1920×1200、WQ = 2560×1600；config 可增加（含指定面板廠）
     configure_res_codes({})
     assert decode("NV140WUM-N4N")["res"] == (1920, 1200) and decode("LP160WQ1-SPA1")["res"] == (2560, 1600)
@@ -1127,7 +1127,7 @@ def test_actual_size_and_res_codes():
     assert gram.size_corrected is None and compare_row(gram)["size"] == '17"'
     assert p.size_corrected == 16.1
     assert q.res_inferred == "2560×1600" and compare_row(q)["res"] == "2560×1600*"
-    from display_intel import health
+    from panel_radar import health
     bad = _rec("s5", 1, brand="X", model="W", size_inch=16, res_w=1920, res_h=1080, panel_model="LP160WQ1-SPA1")
     assert any("寬度為 2560" in i for i in health.consistency_issues(bad))
     configure_res_codes({})
@@ -1161,7 +1161,7 @@ def test_numbers_must_appear_in_evidence():
 
 
 def test_aligned_comparison_table():
-    from display_intel.report import comparison, group_by_model, panel_card, spec_cells, DESKTOP_COLS, MOBILE_GRID, TEMPLATES
+    from panel_radar.report import comparison, group_by_model, panel_card, spec_cells, DESKTOP_COLS, MOBILE_GRID, TEMPLATES
     r = _rec("m1", 1, brand="HP", model="OMEN 17", size_inch=17, res_w=1920, res_h=1080, refresh_hz=144, surface="anti-glare",
              panel_tech="IPS LCD", srgb_pct=100, ntsc_pct=72, panel_maker="Samsung Display")
     c = spec_cells(r)
@@ -1178,7 +1178,7 @@ def test_aligned_comparison_table():
     assert "srgb" in rows["HP OMEN 17"]["best"] and "p3" not in rows["HP OMEN 17"]["best"]
     src = (TEMPLATES / "report.html.j2").read_text()
     # DI-106（12-29）：信裡電腦、手機同一份比較表（MAIL_GRID 兩排 × 6 格），電腦版 11 項規格都在
-    from display_intel.report import MAIL_GRID
+    from panel_radar.report import MAIL_GRID
     keys = {k for row in MAIL_GRID for k, *_ in row}
     assert all(k in keys or k in ("size", "tech") for k, *_ in DESKTOP_COLS) and "sizetech" in keys
     assert "mail_grid" in src and "table-layout:fixed" in src and "m-only" not in src
@@ -1186,8 +1186,8 @@ def test_aligned_comparison_table():
 
 def test_corrections_from_excel(tmp_path):
     import openpyxl
-    from display_intel import corrections, health
-    from display_intel.db import DB
+    from panel_radar import corrections, health
+    from panel_radar.db import DB
     d = tmp_path / "corrections"
     d.mkdir()
     wb = openpyxl.Workbook()
@@ -1232,9 +1232,9 @@ def test_corrections_from_excel(tmp_path):
 
 def test_week1_review_fixes(tmp_path):
     from datetime import datetime, timedelta, timezone
-    from display_intel import health
-    from display_intel.db import DB
-    from display_intel.extract import fix_panel_source
+    from panel_radar import health
+    from panel_radar.db import DB
+    from panel_radar.extract import fix_panel_source
     # 筆電料號誤填成面板型號 → 移除（新資料與舊資料都會處理）
     s, flags = fix_panel_source(PanelSpec(brand="LG", model="gram 14", panel_model="14Z90U-VZ85J", evidence={"panel_model": "14Z90U-VZ85J"}))
     assert s.panel_model is None and any("筆電料號" in f for f in flags)
@@ -1265,9 +1265,9 @@ def test_week1_review_fixes(tmp_path):
 
 def test_week1_data_errors():
     from datetime import datetime, timedelta, timezone
-    from display_intel.collect import _too_old
-    from display_intel.extract import postprocess
-    from display_intel.schema import Extraction
+    from panel_radar.collect import _too_old
+    from panel_radar.extract import postprocess
+    from panel_radar.schema import Extraction
     # 幣別：原文寫 USD 就是 USD（AI 判斷成 INR 也一樣）
     s, _ = derive.clean_spec(PanelSpec(brand="Lenovo", model="Yoga 9n", price=2999.99, price_currency="INR",
                                        evidence={"price": "USD 2,999.99"}), "Lenovo Yoga 9n USD 2,999.99")
@@ -1300,8 +1300,8 @@ def test_week1_data_errors():
 
 
 def test_exclude_models_and_sources(tmp_path):
-    from display_intel import corrections
-    from display_intel.db import DB
+    from panel_radar import corrections
+    from panel_radar.db import DB
     db = DB(tmp_path / "e.sqlite")
     for model, url in (("Yoga 11", "https://abcnews.com/old"), ("Katana GF66", "https://www.pcmag.com/deals/walmart-cyber-monday-laptop-deals"),
                        ("Yoga Slim 7x", "https://lenovo.com/x")):
@@ -1319,7 +1319,7 @@ def test_exclude_models_and_sources(tmp_path):
 
 
 def test_brand_repeats_model():
-    from display_intel.extract import normalize_identity
+    from panel_radar.extract import normalize_identity
     s = normalize_identity(PanelSpec(brand="Dell XPS 13", model="XPS 13"))
     assert (s.brand, s.model) == ("Dell", "XPS 13")
     s = normalize_identity(PanelSpec(brand="Chuwi UniBook", model="UniBook"))
@@ -1331,11 +1331,11 @@ def test_brand_repeats_model():
 def test_week2_schedule_and_fixes(tmp_path):
     from datetime import datetime, timedelta, timezone
     from zoneinfo import ZoneInfo
-    from display_intel import health
-    from display_intel.config import apply_profile, load_config, slot_date
-    from display_intel.db import DB
-    from display_intel.extract import normalize_identity
-    from display_intel.__main__ import _already_collected
+    from panel_radar import health
+    from panel_radar.config import apply_profile, load_config, slot_date
+    from panel_radar.db import DB
+    from panel_radar.extract import normalize_identity
+    from panel_radar.__main__ import _already_collected
     cfg = load_config()
     tw = ZoneInfo("Asia/Taipei")
     # 延遲到隔天凌晨的執行仍算原本那天、照原本的模式
@@ -1372,7 +1372,7 @@ def test_week2_schedule_and_fixes(tmp_path):
 
 
 def test_options_with_different_refresh_stay_separate(tmp_path):
-    from display_intel.db import DB
+    from panel_radar.db import DB
     db = DB(tmp_path / "o.sqlite")
     ev = lambda **kw: {k: str(v) for k, v in kw.items()}
     a = art(url="https://ultrabookreview.com/zenbook14")
@@ -1402,9 +1402,9 @@ def test_portable_monitor_excluded():
 def test_report_skip_if_already_sent_and_doctor(tmp_path, capsys):
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
-    from display_intel.config import load_config
-    from display_intel.db import DB
-    from display_intel.__main__ import _already_reported, cmd_doctor
+    from panel_radar.config import load_config
+    from panel_radar.db import DB
+    from panel_radar.__main__ import _already_reported, cmd_doctor
     from zoneinfo import ZoneInfo
     cfg = load_config()
     cfg["schedule"]["cadence"] = "weekly"
@@ -1442,11 +1442,11 @@ def test_report_skip_if_already_sent_and_doctor(tmp_path, capsys):
 def test_week4_fixes():
     from datetime import date, datetime
     from zoneinfo import ZoneInfo
-    from display_intel import analytics, health
-    from display_intel.backfill import completed_quarters, quarter_list
-    from display_intel.config import load_config, slot_date
-    from display_intel.enrich import old_page
-    from display_intel.report import _generation
+    from panel_radar import analytics, health
+    from panel_radar.backfill import completed_quarters, quarter_list
+    from panel_radar.config import load_config, slot_date
+    from panel_radar.enrich import old_page
+    from panel_radar.report import _generation
     cfg = load_config()
     tw = ZoneInfo("Asia/Taipei")
     # 延遲 11 小時（週一 19:17 的備援拖到週二 06:31）仍算週一
@@ -1475,8 +1475,8 @@ def test_report_window_multiple_sunday_crons(tmp_path, monkeypatch):
     from datetime import datetime, timedelta
     from types import SimpleNamespace
     from zoneinfo import ZoneInfo
-    from display_intel import __main__ as m
-    from display_intel.config import load_config
+    from panel_radar import __main__ as m
+    from panel_radar.config import load_config
     tw = ZoneInfo("Asia/Taipei")
     cfg = load_config()
     cfg["report"]["database"] = str(tmp_path / "w.sqlite")
@@ -1487,7 +1487,7 @@ def test_report_window_multiple_sunday_crons(tmp_path, monkeypatch):
         def now(cls, tz=None):
             return cls.now_value.astimezone(tz) if tz else cls.now_value
     monkeypatch.setattr(m, "datetime", FakeDT)
-    import display_intel.config as c
+    import panel_radar.config as c
     monkeypatch.setattr(c, "datetime", FakeDT, raising=False)
     assert m._send_at_for_slot(cfg) == datetime(2026, 11, 22, 22, 0, tzinfo=tw)
     # 等待窗口改為 2 小時：22:00 前進窗起點是 20:00
@@ -1511,8 +1511,8 @@ def test_report_window_multiple_sunday_crons(tmp_path, monkeypatch):
 
 # ---------- 11/27 稽核 ----------
 def test_monitor_labeled_aio_is_excluded():
-    from display_intel import derive
-    from display_intel.schema import PanelSpec
+    from panel_radar import derive
+    from panel_radar.schema import PanelSpec
     for brand, model, size in [("Samsung", "Odyssey G80HF", 27), ("Acer", "Predator X27U W1", 27),
                                ("Dell", "Alienware AW3426DW", 34), ("LG", "34-inch 1440p ultrawide USB-C", 34)]:
         assert derive.non_laptop_reason(PanelSpec(brand=brand, model=model, product_type="aio", size_inch=size))
@@ -1521,7 +1521,7 @@ def test_monitor_labeled_aio_is_excluded():
 
 
 def test_surface_code_japanese_and_glare():
-    from display_intel import derive
+    from panel_radar import derive
     assert derive.surface_code("非光沢") == "AG"
     assert derive.surface_code("アンチグレア") == "AG"
     assert derive.surface_code("光沢") == "BV"
@@ -1530,22 +1530,22 @@ def test_surface_code_japanese_and_glare():
 
 
 def test_alienware_chinese_brand():
-    from display_intel.extract import normalize_identity
-    from display_intel.schema import PanelSpec
+    from panel_radar.extract import normalize_identity
+    from panel_radar.schema import PanelSpec
     s = normalize_identity(PanelSpec(brand="外星人", model="星刃15"))
     assert (s.brand, s.model) == ("Dell", "Alienware 星刃15")
 
 
 def test_rog_and_japan_hp_brand():
-    from display_intel.extract import normalize_identity
-    from display_intel.schema import PanelSpec
+    from panel_radar.extract import normalize_identity
+    from panel_radar.schema import PanelSpec
     assert (lambda s: (s.brand, s.model))(normalize_identity(PanelSpec(brand="ROG", model="Zephyrus G14"))) == ("ASUS", "ROG Zephyrus G14")
     assert normalize_identity(PanelSpec(brand="日本HP", model="OmniBook 5")).brand == "HP"
 
 
 def test_old_text_detects_old_generation_pages():
     from datetime import datetime, timezone
-    from display_intel.enrich import old_text
+    from panel_radar.enrich import old_text
     now = datetime(2026, 11, 28, tzinfo=timezone.utc)
     legion2020 = ("Lenovo Legion 7 (15) review – tackling the new Super graphics cards. Published June 5, 2020. "
                   "With an RTX 2080 Super and a 15.6-inch 144Hz IPS panel...")
@@ -1564,8 +1564,8 @@ def test_old_text_detects_old_generation_pages():
 from datetime import datetime as _dt, timezone as _tz
 NOW = _dt(2026, 11, 30, tzinfo=_tz.utc)
 def test_cross_tables_and_brand_bucket():
-    from display_intel import analytics
-    from display_intel.schema import PanelRecord, PanelSpec
+    from panel_radar import analytics
+    from panel_radar.schema import PanelRecord, PanelSpec
     recs = []
     for i in range(12):
         oled = i < 8
@@ -1592,8 +1592,8 @@ def test_cross_tables_and_brand_bucket():
 
 def test_summary_and_cross_sheets_render():
     from openpyxl import Workbook
-    from display_intel import report, xlsx_views
-    from display_intel.schema import PanelRecord, PanelSpec
+    from panel_radar import report, xlsx_views
+    from panel_radar.schema import PanelRecord, PanelSpec
     rec = PanelRecord(key="a", spec=PanelSpec(brand="ASUS", model="Zenbook 14", size_inch=14.0, panel_tech="OLED", refresh_hz=120,
                                              res_w=2880, res_h=1800, sdr_nits=500.0),
                       confidence="B", source_url="https://x.test/a", source_name="x", first_seen=NOW, last_updated=NOW)
@@ -1656,19 +1656,19 @@ class FakeIMAP:
 
 
 def test_email_corrections(tmp_path, monkeypatch):
-    from display_intel import corrections, mailin
+    from panel_radar import corrections, mailin
     monkeypatch.setenv("SMTP_USER", "bot@example.com")
     monkeypatch.setenv("SMTP_PASSWORD", "x")
     monkeypatch.setenv("REPORT_RECIPIENTS", "me@example.com")
     csv_ok = "品牌,機型,刷新率（Hz）,來源說明\nASUS,Zenbook 14,120,官網\nASUS,Zenbook 15,,\n".encode("utf-8-sig")
     csv_bad = "品牌,機型,解析度（例 2560x1600）\nHP,OmniBook,abc\n".encode("utf-8")
     fake = FakeIMAP([
-        _mail("Me <me@example.com>", "Re: [顯示器情報週報] 2026-11-30", "人工更正.csv", csv_ok),
-        _mail("evil@spam.test", "Re: [顯示器情報週報]", "x.csv", csv_ok),                     # 不在名單
-        _mail("me@example.com", "Re: [顯示器情報週報]", "x.csv", csv_ok, auth="spf=fail dkim=fail"),  # 偽造
+        _mail("Me <me@example.com>", "Re: [面板雷達週報] 2026-11-30", "人工更正.csv", csv_ok),
+        _mail("evil@spam.test", "Re: [面板雷達週報]", "x.csv", csv_ok),                     # 不在名單
+        _mail("me@example.com", "Re: [面板雷達週報]", "x.csv", csv_ok, auth="spf=fail dkim=fail"),  # 偽造
         _mail("me@example.com", "午餐", "menu.csv", csv_ok),                                    # 不是更正信
         _mail("me@example.com", "更正", "y.csv", csv_bad),
-        _mail("bot@example.com", "[顯示器情報週報] 2026-11-30｜新機 23", "display-intel.csv", csv_ok),  # 系統自己寄出的週報副本
+        _mail("bot@example.com", "[面板雷達週報] 2026-11-30｜新機 23", "panel-radar.csv", csv_ok),  # 系統自己寄出的週報副本
     ])
     sent = []
     cfg = {"corrections_dir": str(tmp_path)}
@@ -1684,7 +1684,7 @@ def test_email_corrections(tmp_path, monkeypatch):
 
 # ---------- 2026-12-01：IC／材料關鍵字擴充與 email log 脫敏 ----------
 def test_mask_email_hides_local_part():
-    from display_intel.mailin import mask_email
+    from panel_radar.mailin import mask_email
     assert mask_email("someone@example.com") == "s***@example.com"
     assert mask_email("me@example.com") == "m***@example.com"
     assert mask_email("a@b.co") == "a***@b.co"
@@ -1694,16 +1694,16 @@ def test_mask_email_hides_local_part():
 
 def test_email_corrections_log_masks_sender(tmp_path, monkeypatch, caplog):
     import logging
-    from display_intel import mailin
+    from panel_radar import mailin
     monkeypatch.setenv("SMTP_USER", "bot@example.com")
     monkeypatch.setenv("SMTP_PASSWORD", "x")
     monkeypatch.setenv("REPORT_RECIPIENTS", "me@example.com")
     csv_ok = "品牌,機型,刷新率（Hz）,來源說明\nASUS,Zenbook 14,120,官網\n".encode("utf-8-sig")
     fake = FakeIMAP([
-        _mail("evil@spam.test", "Re: [顯示器情報週報]", "x.csv", csv_ok),
-        _mail("me@example.com", "Re: [顯示器情報週報]", "x.csv", csv_ok, auth="spf=fail dkim=fail"),
+        _mail("evil@spam.test", "Re: [面板雷達週報]", "x.csv", csv_ok),
+        _mail("me@example.com", "Re: [面板雷達週報]", "x.csv", csv_ok, auth="spf=fail dkim=fail"),
     ])
-    with caplog.at_level(logging.WARNING, logger="display_intel.mailin"):
+    with caplog.at_level(logging.WARNING, logger="panel_radar.mailin"):
         st = mailin.fetch_corrections({"corrections_dir": str(tmp_path)}, imap_factory=fake, send=lambda *a: None)
     assert st["ignored"] == 2
     assert "evil@spam.test" not in caplog.text
@@ -1715,8 +1715,8 @@ def test_email_corrections_log_masks_sender(tmp_path, monkeypatch, caplog):
 def test_config_loads_ic_keywords_and_keeps_schedule():
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from display_intel.collect import classify
-    from display_intel.config import apply_profile, load_config
+    from panel_radar.collect import classify
+    from panel_radar.config import apply_profile, load_config
     cfg = load_config()
     sch = cfg["schedule"]
     assert sch["cadence"] == "weekly" and sch["send_at"] == "22:00" and sch["timezone"] == "Asia/Taipei"
@@ -1746,7 +1746,7 @@ def test_config_loads_ic_keywords_and_keeps_schedule():
 
 # ---------- 12/5 稽核 ----------
 def test_audit_1205_panel_maker_needs_evidence():
-    from display_intel.panel_decode import maker_supported
+    from panel_radar.panel_decode import maker_supported
     # Notebookcheck 只寫型號（推算是 CSOT），AI 填 BOE → 不支持
     assert not maker_supported("BOE", 'MNG007DA6-1, IPS, 2560x1600, 16", 240 Hz')
     assert maker_supported("CSOT", 'MNG007DA6-1, IPS, 2560x1600, 16", 240 Hz')
@@ -1768,7 +1768,7 @@ def test_audit_1205_panel_maker_needs_evidence():
     r = verify._derived(r)
     assert r.spec.panel_maker is None and r.panel_maker_inferred == "CSOT"
     # 人工更正不受影響
-    from display_intel.schema import FieldSource
+    from panel_radar.schema import FieldSource
     r2 = _rec("k2", 40, **spec.model_dump())
     r2.field_sources["panel_maker"] = FieldSource(source="人工", conf=Confidence.A, kind="manual")
     verify.recheck_values(r2)
@@ -1776,8 +1776,8 @@ def test_audit_1205_panel_maker_needs_evidence():
 
 
 def test_audit_1205_lenovo_edid_name_not_panel_model():
-    from display_intel.extract import fix_panel_source
-    from display_intel.panel_decode import laptop_vendor_panel_name
+    from panel_radar.extract import fix_panel_source
+    from panel_radar.panel_decode import laptop_vendor_panel_name
     assert laptop_vendor_panel_name("LEN140WQ+") and laptop_vendor_panel_name("LEN89BB")
     assert not laptop_vendor_panel_name("NE160QDM-NZB") and not laptop_vendor_panel_name("LP160WQ1")
     s, fl = fix_panel_source(PanelSpec(brand="Lenovo", model="Yoga 9", panel_model="LEN140WQ+", evidence={"panel_model": "LEN140WQ+"}))
@@ -1798,7 +1798,7 @@ def test_audit_1205_deal_pages_and_scope():
                "https://www.asus.com/laptops/zenbook-14-oled/techspec/"]:
         assert not derive.deal_page(ok), ok
     # 舊資料：促銷文章來的價格在 rederive 時移除
-    from display_intel.schema import FieldSource
+    from panel_radar.schema import FieldSource
     r = _rec("k", 10, brand="MSI", model="Crosshair 16", price=1249.0, price_currency="USD", evidence={"price": "$1,249"})
     r.field_sources["price"] = FieldSource(url="https://www.tomshardware.com/x/walmart-slashes-usd750-off-this-msi", conf=Confidence.B)
     assert verify.recheck_product(r) and r.spec.price is None and "price" not in r.field_sources
@@ -1814,7 +1814,7 @@ def test_audit_1205_deal_pages_and_scope():
 
 
 def test_audit_1205_brand_names():
-    from display_intel.extract import normalize_identity
+    from panel_radar.extract import normalize_identity
     s = normalize_identity(PanelSpec(brand="联想小新Pro 14 2025", model="小新Pro 14"))
     assert (s.brand, s.model) == ("Lenovo", "小新Pro 14")
     s = normalize_identity(PanelSpec(brand="機械革命星耀14星光白", model="星耀14"))
@@ -1832,12 +1832,12 @@ def test_audit_1205_monitor_deals_tagged_aio():
     assert derive.non_laptop_reason(PanelSpec(brand="Apple", model="iMac M6", product_type="aio"), "https://www.engadget.com/apple-imac-m6-review") is None
     assert derive.non_laptop_reason(PanelSpec(brand="HP", model="OmniStudio X", product_type="aio"), "https://x.com/hp-aio-vs-monitor") is None
     assert derive.non_laptop_reason(PanelSpec(brand="Lenovo", model="IdeaCentre AIO 27", product_type="aio"), "https://x.com/best-monitor-deals") is None
-    from display_intel.extract import normalize_identity
+    from panel_radar.extract import normalize_identity
     assert normalize_identity(PanelSpec(brand="華硕", model="天选7Pro")).brand == "ASUS"
 
 
 def test_audit_1205_find_panel_id_with_underscore():
-    from display_intel.panel_decode import find_panel_ids
+    from panel_radar.panel_decode import find_panel_ids
     ids = find_panel_ids('16.00 inch 16:10, 2880 x 1800 pixel, Samsung SDC ATNA60CL10_0, OLED, glossy: yes, 120 Hz')
     assert [i["id"] for i in ids] == ["ATNA60CL10_0"] and ids[0]["maker"] == "Samsung Display"
     assert [i["id"] for i in find_panel_ids("BOE NE160QDM-NZB, IPS")] == ["NE160QDM-NZB"]
@@ -1859,7 +1859,7 @@ def _auth_msg(frm, *results, received=None, arc=None):
 
 
 def test_correction_mail_trusts_only_top_aligned_results(monkeypatch):
-    from display_intel import mailin
+    from panel_radar import mailin
     assert mailin.TRUSTED_AUTHSERV_ID == "mx.google.com" and "@" not in mailin.TRUSTED_AUTHSERV_ID
     srv = mailin.TRUSTED_AUTHSERV_ID
     ok = mailin.authenticated
@@ -1936,8 +1936,8 @@ def test_correction_mail_trusts_only_top_aligned_results(monkeypatch):
 def test_excel_formula_strings_are_quoted():
     from datetime import date, datetime
     from openpyxl import Workbook
-    from display_intel import report, xlsx_views
-    from display_intel.schema import PanelRecord, PanelSpec
+    from panel_radar import report, xlsx_views
+    from panel_radar.schema import PanelRecord, PanelSpec
     formula = '=HYPERLINK("http://example.com")'
     assert xlsx_views._excel_safe(formula) == "'" + formula
     assert xlsx_views._excel_safe("+1+1") == "'+1+1"
@@ -2001,8 +2001,8 @@ def _cells_with(ws, needle):
 
 def test_weekly_sheet_formula_model_is_text(tmp_path):
     import openpyxl
-    from display_intel.db import DB
-    from display_intel.report import panel_card, write_excel
+    from panel_radar.db import DB
+    from panel_radar.report import panel_card, write_excel
     card = panel_card(_rec("z", 1, brand="Example", model="=zzzq", size_inch=14))
     ctx = {"period_label": "本週", "date": "2026-12-07", "new_panels": [card], "updates": [], "confirmed": [],
            "rumor_panels": [], "compare_new": [], "watch_cmp": {"rows": [], "pending": []},
@@ -2017,7 +2017,7 @@ def test_weekly_sheet_formula_model_is_text(tmp_path):
 def test_trend_sheet_formula_label_is_text(tmp_path):
     import openpyxl
     from openpyxl import Workbook
-    from display_intel.report import write_trend_charts
+    from panel_radar.report import write_trend_charts
     qt = {"dims": [{"name": "=zzzq", "buckets": ["OLED"], "shift": {},
                     "rows": [{"quarter": "2026 Q4", "n": 4, "segments": [{"name": "OLED", "pct": 12.5}]}]}]}
     wb = Workbook()
@@ -2033,7 +2033,7 @@ def test_trend_sheet_formula_label_is_text(tmp_path):
 def test_correction_template_formula_model_is_text(tmp_path):
     import openpyxl
     from openpyxl import Workbook
-    from display_intel import corrections
+    from panel_radar import corrections
     wb = Workbook()
     corrections.write_template(wb.active, [{"brand": "Example", "model": "=zzzq", "match_size": "14"}])
     path = tmp_path / "corr.xlsx"
@@ -2046,7 +2046,7 @@ def test_correction_template_formula_model_is_text(tmp_path):
 
 def test_compare_sheet_formula_model_is_text(tmp_path):
     import openpyxl
-    from display_intel.report import comparison, group_by_model, panel_card, write_compare_sheet
+    from panel_radar.report import comparison, group_by_model, panel_card, write_compare_sheet
     # 機型欄是「品牌 機型」。品牌也用同一個虛構字，儲存格才會以 = 開頭。
     cards = [panel_card(_rec("z", 1, brand="=zzzq", model="=zzzq", size_inch=14, refresh_hz=120))]
     ctx = {"period_label": "本週", "compare_new": comparison(group_by_model(cards)), "watch_cmp": {"rows": [], "pending": []}}
@@ -2066,9 +2066,9 @@ def test_skipped_collect_does_not_write_run(tmp_path):
     import hashlib
     from datetime import datetime, timezone
     from types import SimpleNamespace
-    from display_intel.config import load_config
-    from display_intel.db import DB
-    from display_intel import __main__ as m
+    from panel_radar.config import load_config
+    from panel_radar.db import DB
+    from panel_radar import __main__ as m
     cfg = load_config()
     path = tmp_path / "c.sqlite"
     cfg["report"]["database"] = str(path)
@@ -2096,7 +2096,7 @@ def test_skipped_collect_does_not_write_run(tmp_path):
 # ---------- 週報網頁存檔（只在本機，不公開） ----------
 
 def test_archive_issues_search_and_privacy(db, tmp_path):
-    from display_intel.archive import build_archive, safe_url
+    from panel_radar.archive import build_archive, safe_url
     a = art("Acme Foo 14 laptop", "Acme Foo 14 has a 14-inch OLED panel.", source_type="official")
     ex = Extraction(relevant=True, panels=[PanelSpec(brand="Acme", model="Foo 14 <script>", size_inch=14, panel_tech="OLED")])
     verify.ingest(db, [(a, ex, [])])
@@ -2137,7 +2137,7 @@ def test_archive_issues_search_and_privacy(db, tmp_path):
 
 
 def test_archive_cli_writes_only_to_output(tmp_path, monkeypatch):
-    from display_intel import __main__ as m
+    from panel_radar import __main__ as m
     cfg = {"report": {"output_dir": str(tmp_path / "output"), "database": str(tmp_path / "x.sqlite")}}
     monkeypatch.setattr(m, "load_config", lambda path: cfg)
     assert m.main(["archive"]) == 0
@@ -2180,7 +2180,7 @@ def test_not_new_reason_from_1206_audit():
 
 def test_report_skips_not_new(tmp_path):
     """DI-016：建立紀錄的文章是零件頁的「新機」不進本期新機，也不算進主旨的新機數；真正新機照列。"""
-    from display_intel import report
+    from panel_radar import report
     db = DB(tmp_path / "n.sqlite")
     ev = lambda **kw: {k: str(v) for k, v in kw.items()}
     good = art(title="Brand A launches Fresh 14", url="https://news.example.com/fresh-14")
@@ -2204,8 +2204,8 @@ def test_report_skips_not_new(tmp_path):
 
 def test_correction_already_applied_values_count_as_match():
     """12-22：更正要寫的值紀錄裡已經都是了（之後被合併、重建，manual 標記不見），比對欄位改過也算對到，不再報「找不到機型」。"""
-    from display_intel import corrections
-    from display_intel.schema import PanelRecord, PanelSpec, Confidence
+    from panel_radar import corrections
+    from panel_radar.schema import PanelRecord, PanelSpec, Confidence
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     rec = PanelRecord(key="huawei|matebookfold|18|?|?", spec=PanelSpec(brand="Huawei", model="MateBook Fold", size_inch=18), confidence=Confidence.B,
@@ -2219,8 +2219,8 @@ def test_correction_already_applied_values_count_as_match():
 # ---------- 12-22 資料正確（DI-017、DI-019、DI-021） ----------
 
 def test_parts_pages_and_portable_screens_are_not_laptops():
-    from display_intel.derive import non_laptop_reason
-    from display_intel.schema import PanelSpec
+    from panel_radar.derive import non_laptop_reason
+    from panel_radar.schema import PanelSpec
     sp = PanelSpec(brand="Dell", model="XPS 17 9700", size_inch=17.3)
     assert "零件" in non_laptop_reason(sp, "https://www.ebay.com/b/Dell-Laptop-Screens-LCD-Panels-17-3-in-Screen/31569")
     assert "零件" in non_laptop_reason(sp, "msi-thin-15-lcd-screen-complete-assembly")
@@ -2231,8 +2231,8 @@ def test_parts_pages_and_portable_screens_are_not_laptops():
 
 
 def test_price_weight_conversion_and_price_cut_dropped():
-    from display_intel.derive import clean_price, price_quote_problem
-    from display_intel.schema import PanelSpec
+    from panel_radar.derive import clean_price, price_quote_problem
+    from panel_radar.schema import PanelSpec
     def sp(p, cur, q):
         return PanelSpec(brand="X", model="Y", price=p, price_currency=cur, evidence={"price": q})
     assert price_quote_problem(1399, "weighs just 1,399 g") == "那個數字是重量"
@@ -2246,8 +2246,8 @@ def test_price_weight_conversion_and_price_cut_dropped():
 
 
 def test_sdr_hdr_mixups():
-    from display_intel.derive import clean_brightness
-    from display_intel.schema import PanelSpec
+    from panel_radar.derive import clean_brightness
+    from panel_radar.schema import PanelSpec
     s, fl, mv = clean_brightness(PanelSpec(brand="HP", model="OmniBook Ultra 16", sdr_nits=1100,
                                            evidence={"sdr_nits": "1,100 nits peak brightness"}))
     assert s.sdr_nits is None and s.hdr_peak_nits == 1100 and mv == {"sdr_nits": "hdr_peak_nits"}
@@ -2264,8 +2264,8 @@ def test_sdr_hdr_mixups():
 
 
 def test_recheck_brightness_moves_field_source(tmp_path):
-    from display_intel import verify
-    from display_intel.schema import FieldSource, PanelRecord, PanelSpec, Confidence
+    from panel_radar import verify
+    from panel_radar.schema import FieldSource, PanelRecord, PanelSpec, Confidence
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     fs = FieldSource(url="https://a.example/x", source="A", conf=Confidence.C, at=now)
@@ -2280,8 +2280,8 @@ def test_recheck_brightness_moves_field_source(tmp_path):
 # ---------- 12-22 同款重複合併（DI-027） ----------
 
 def test_model_core_and_compatible_merge_sku_paren_korean():
-    from display_intel.verify import compatible, model_core
-    from display_intel.schema import PanelSpec
+    from panel_radar.verify import compatible, model_core
+    from panel_radar.schema import PanelSpec
     P = lambda b, m, **k: PanelSpec(brand=b, model=m, **k)
     assert compatible(P("Acer", "EXO14-72-N56U", size_inch=14, res_w=1920, res_h=1200),
                       P("Acer", "EXO14-72-N76U", size_inch=14, res_w=1920, res_h=1200))
@@ -2300,7 +2300,7 @@ def test_model_core_and_compatible_merge_sku_paren_korean():
 # ---------- DI-018：面板料號配錯（12-23）----------
 
 def test_di018_part_tech_and_page_identity():
-    from display_intel.panel_decode import is_edid_code, page_about, review_domain, tech_conflict, tech_of_part
+    from panel_radar.panel_decode import is_edid_code, page_about, review_domain, tech_conflict, tech_of_part
     assert tech_of_part("ATNA60HS03-0") == "oled" and tech_of_part("NE160QDM-NZB") == "lcd"
     assert tech_of_part("B140HAN06.8") == "lcd" and tech_of_part("N140HCA-EAC") == "lcd" and tech_of_part("CMN1380") == "lcd"
     assert tech_of_part("LP160WQ1-SPA1") is None and tech_of_part("SDC4148") is None  # 看不出的不猜
@@ -2317,8 +2317,8 @@ def test_di018_part_tech_and_page_identity():
 
 
 def test_di018_assign_skips_other_model_page_conflict_and_edid(tmp_path):
-    from display_intel.db import DB
-    from display_intel.enrich import assign_panel_ids
+    from panel_radar.db import DB
+    from panel_radar.enrich import assign_panel_ids
     db = DB(tmp_path / "p.sqlite")
     verify.merge_panel(db, PanelSpec(brand="HP", model="17-inch Laptop", size_inch=17.3, evidence={"size_inch": "17.3"}),
                        Confidence.C, art(url="https://n.com/hp17"), [])
@@ -2339,8 +2339,8 @@ def test_di018_assign_skips_other_model_page_conflict_and_edid(tmp_path):
 
 
 def test_di018_old_records_and_datasheet(db):
-    from display_intel import enrich as enr
-    from display_intel.schema import FieldSource
+    from panel_radar import enrich as enr
+    from panel_radar.schema import FieldSource
     r = _rec("a", 1, brand="Lenovo", model="Legion Pro 5 (16\", Gen 10)", panel_tech="IPS LCD", panel_model="ATNA60HS03-0",
              touch_structure="On-cell", evidence={"panel_model": "ATNA60HS03-0", "panel_tech": "IPS LCD"})
     r.panel_spec_fields = ["touch_structure"]
@@ -2371,7 +2371,7 @@ def test_di018_old_records_and_datasheet(db):
 
 
 def test_di018_new_extraction_drops_conflicting_part():
-    from display_intel.extract import fix_panel_source
+    from panel_radar.extract import fix_panel_source
     s, fl = fix_panel_source(PanelSpec(brand="ASUS", model="ExpertBook B9 OLED", panel_tech="OLED", panel_model="B140HAN06.8",
                                        evidence={"panel_model": "B140HAN06.8"}))
     assert s.panel_model is None and "panel_model" not in s.evidence and any("面板技術" in f for f in fl)
@@ -2485,7 +2485,7 @@ def test_di022_report_and_archive_use_cleaned_fab(db):
     db.add_event("fab", "mass_production", {"maker": "TCL CSOT", "fab_site": "武汉", "generation": "8.6", "summary": "8.6代t8产线启动设备搬入",
                                            "evidence": {"maker": "TCL华星", "fab_site": "武汉", "status": "计划2027年四季度量产"}},
                  "C", "https://n.example/t8", "n.example", "k1")
-    from display_intel import archive
+    from panel_radar import archive
     evs = db.unreported_events()
     iss = archive.build_issue(db, evs)
     assert iss["fab"][0]["site"] == "廣州 t8" and iss["fab"][0]["status"] == "規劃"
@@ -2494,7 +2494,7 @@ def test_di022_report_and_archive_use_cleaned_fab(db):
 # ---------- 新聞標題／摘要台灣繁體 ----------
 
 def test_zh_opencc_simplified_to_traditional():
-    from display_intel.zh import to_zh_tw
+    from panel_radar.zh import to_zh_tw
     assert to_zh_tw("华硕预告新一代灵耀双屏笔记本，1月5日CES揭幕 - DoNews") == "華碩預告新一代靈耀雙屏筆記本，1月5日CES揭幕 - DoNews"
     assert "韓國廠商YAS" in to_zh_tw("韩国厂商YAS即将获得中国BOE约300亿韩元的OLED设备订单。")
     assert to_zh_tw("야스, 中 BOE OLED 장비 300억 수주 눈앞 - 디일렉") == "야스, 中 BOE OLED 장비 300억 수주 눈앞 - 디일렉"
@@ -2504,7 +2504,7 @@ def test_zh_opencc_simplified_to_traditional():
 def test_zh_opencc_fallback_when_missing(monkeypatch):
     import builtins
     import sys
-    from display_intel import zh
+    from panel_radar import zh
     zh.reset()
     saved = {k: sys.modules.pop(k) for k in list(sys.modules) if k == "opencc" or k.startswith("opencc.")}
     real = builtins.__import__
@@ -2525,8 +2525,8 @@ def test_zh_opencc_fallback_when_missing(monkeypatch):
 
 
 def test_title_zh_shown_original_preserved(db):
-    from display_intel import archive, report, signals
-    from display_intel.zh import to_zh_tw
+    from panel_radar import archive, report, signals
+    from panel_radar.zh import to_zh_tw
     ko = "야스, 中 BOE OLED 장비 300억 수주 눈앞 - 디일렉"
     zh_title = to_zh_tw("YAS 即將取得中國 BOE 約 300 億韓元 OLED 設備訂單 - 디일렉")
     a = art(ko, "YAS OLED equipment order from BOE.", url="https://thelec.example/yas")
@@ -2557,7 +2557,7 @@ def test_title_zh_shown_original_preserved(db):
 
 
 def test_old_simplified_title_converted_on_display(db):
-    from display_intel import signals
+    from panel_radar import signals
     db.add_event("industry", "note",
                  {"title": "华硕预告新一代灵耀双屏笔记本，1月5日CES揭幕 - DoNews",
                   "note": "华硕預告新一代灵耀双屏笔记本将于1月5日CES揭幕"},
@@ -2569,8 +2569,8 @@ def test_old_simplified_title_converted_on_display(db):
 
 
 def test_old_korean_title_backfill_shows_zh_keeps_original(db):
-    from display_intel import signals
-    from display_intel.zh import backfill_title_zh, to_zh_tw
+    from panel_radar import signals
+    from panel_radar.zh import backfill_title_zh, to_zh_tw
     ko = "노트북도 OLED 시대…K디스플레이 새 먹거리로 부상 - 이데일리"
     db.add_event("industry", "note", {"title": ko, "note": "笔电正全面迈向OLED时代，成为韩国显示器产业的新增长动力。"},
                  "C", "https://edaily.example/oled", "이데일리")
@@ -2605,8 +2605,8 @@ class _TitleLLM:
 
 
 def test_backfill_title_zh_korean_gets_zh_and_keeps_original(db):
-    from display_intel import signals
-    from display_intel.zh import backfill_title_zh, to_zh_tw
+    from panel_radar import signals
+    from panel_radar.zh import backfill_title_zh, to_zh_tw
     ko = "노트북도 OLED 시대…K디스플레이 새 먹거리로 부상 - 이데일리"
     zh_raw = "笔电也进入OLED时代…成为韩国显示器新增长动力 - 이데일리"
     db.add_event("industry", "note", {"title": ko, "note": "n"}, "C", "https://edaily.example/oled", "이데일리")
@@ -2629,7 +2629,7 @@ def test_backfill_title_zh_korean_gets_zh_and_keeps_original(db):
 
 
 def test_backfill_title_zh_skips_chinese_and_is_idempotent(db):
-    from display_intel.zh import backfill_title_zh
+    from panel_radar.zh import backfill_title_zh
     db.add_event("industry", "note",
                  {"title": "华硕预告新一代灵耀双屏笔记本，1月5日CES揭幕 - DoNews", "note": "n"},
                  "C", "https://donews.example/asus", "DoNews")
@@ -2646,7 +2646,7 @@ def test_backfill_title_zh_skips_chinese_and_is_idempotent(db):
 
 
 def test_backfill_title_zh_second_run_makes_no_calls(db):
-    from display_intel.zh import backfill_title_zh
+    from panel_radar.zh import backfill_title_zh
     ko = "야스, 中 BOE OLED 장비 300억 수주 눈앞 - 디일렉"
     db.add_event("industry", "note", {"title": ko, "note": "n"}, "C", "https://thelec.example/yas", "디일렉")
     eid = db.unreported_events()[0]["id"]
@@ -2659,7 +2659,7 @@ def test_backfill_title_zh_second_run_makes_no_calls(db):
 
 
 def test_backfill_title_zh_llm_failure_leaves_rows(db):
-    from display_intel.zh import backfill_title_zh
+    from panel_radar.zh import backfill_title_zh
     ko = "노트북도 OLED 시대…K디스플레이 새 먹거리로 부상 - 이데일리"
     db.add_event("industry", "note", {"title": ko, "note": "原文摘要"}, "C", "https://edaily.example/oled", "이데일리")
     before = db.unreported_events()[0]["payload"]
@@ -2682,8 +2682,8 @@ def test_set_event_title_zh_only_touches_that_field(db):
 
 
 def test_extract_schema_and_prompt_require_zh_tw_title():
-    from display_intel.extract import FIELD_GUIDE, SYSTEM_PROMPT, _salvage
-    from display_intel.schema import Extraction
+    from panel_radar.extract import FIELD_GUIDE, SYSTEM_PROMPT, _salvage
+    from panel_radar.schema import Extraction
     assert "title_zh" in Extraction.model_fields
     assert "台灣繁體中文" in SYSTEM_PROMPT and "title_zh" in SYSTEM_PROMPT
     assert "軟體" in SYSTEM_PROMPT and "型號維持原文" in SYSTEM_PROMPT

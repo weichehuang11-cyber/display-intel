@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from display_intel import analytics, derive, verify
-from display_intel.db import DB
-from display_intel.schema import PanelSpec, RawArticle
+from panel_radar import analytics, derive, verify
+from panel_radar.db import DB
+from panel_radar.schema import PanelSpec, RawArticle
 
 
 @pytest.mark.parametrize("url", ["https://www.accio.com/plp/x", "https://preisvergleich.heise.de/x", "https://geizhals.de/x",

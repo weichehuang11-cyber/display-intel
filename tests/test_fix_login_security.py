@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from display_intel import web
+from panel_radar import web
 
 PW = "a-fake-password-for-tests"
 FUNNEL = {"Tailscale-Funnel-Request": "?1"}

@@ -1,13 +1,14 @@
-"""每週稽核用的量測（只讀資料庫，不修改）。用法：PYTHONPATH=src python audit/measure.py [data/intel.sqlite]
+"""每週稽核用的量測（只讀資料庫，不修改）。用法：PYTHONPATH=src python audit/measure.py [data/panel-radar.sqlite]
 輸出 JSON，欄位說明見 AUDIT.md「量測指標」。"""
 import collections, json, re, sqlite3, sys
 from datetime import datetime, timedelta, timezone
 
-from display_intel import analytics, derive
-from display_intel.extract import BRAND_CANON
-from display_intel.schema import PanelRecord
+from panel_radar import analytics, derive
+from panel_radar.extract import BRAND_CANON
+from panel_radar.schema import PanelRecord
 
-path = sys.argv[1] if len(sys.argv) > 1 else "data/intel.sqlite"
+from panel_radar.config import resolve_database
+path = sys.argv[1] if len(sys.argv) > 1 else str(resolve_database("data/panel-radar.sqlite"))
 c = sqlite3.connect(path)
 recs = [PanelRecord.model_validate_json(d) for (d,) in c.execute("select data from panels")]
 live = [r for r in recs if r.confidence.value != "E"]

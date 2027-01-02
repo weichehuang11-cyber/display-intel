@@ -1,5 +1,5 @@
 """Wave 6A（171、I30、I31、I33、I24）：一句話查詢、品牌／料號提示、料號容錯、欄寬調整。
-只用虛構的合成資料，不讀 data/intel.sqlite。前端邏輯用 node 直接跑 app.js 抽出的純函式。"""
+只用虛構的合成資料，不讀 data/panel-radar.sqlite。前端邏輯用 node 直接跑 app.js 抽出的純函式。"""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from display_intel import web
+from panel_radar import web
 
 STATIC = Path(web.__file__).parent / "web_static"
 APP_JS = STATIC / "app.js"
