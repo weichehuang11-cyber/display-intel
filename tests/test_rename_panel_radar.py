@@ -114,13 +114,53 @@ def test_mailin_accepts_old_weekly_subject(tmp_path, monkeypatch):
     assert sent and "面板雷達" in sent[0][0]
 
 
+def test_entry_falls_back_to_display_intel_when_panel_radar_missing(tmp_path):
+    repo, state, bindir = tmp_path / "repo", tmp_path / "state", tmp_path / "bin"
+    (repo / "src" / "display_intel").mkdir(parents=True)
+    (repo / "src" / "display_intel" / "__main__.py").write_text("# old\n", encoding="utf-8")
+    (repo / "requirements.txt").write_text("", encoding="utf-8")
+    state.mkdir()
+    (state / "pydeps").mkdir()
+    import hashlib
+    (state / "pydeps" / ".hash").write_text(hashlib.sha256(b"").hexdigest() + "\n", encoding="utf-8")
+    bindir.mkdir()
+    log = tmp_path / "python.log"
+    (bindir / "python").write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexit 0\n', encoding="utf-8")
+    (bindir / "pip").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    for f in ("python", "pip"):
+        (bindir / f).chmod(0o755)
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", DI_REPO_DIR=str(repo), DI_STATE_DIR=str(state),
+               HOME=str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    r = subprocess.run(["sh", str(ROOT / "nas" / "web" / "entry.sh")], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "-m display_intel web" in log.read_text(encoding="utf-8")
+    (repo / "src" / "panel_radar").mkdir()
+    (repo / "src" / "panel_radar" / "__main__.py").write_text("# new\n", encoding="utf-8")
+    log.write_text("", encoding="utf-8")
+    r = subprocess.run(["sh", str(ROOT / "nas" / "web" / "entry.sh")], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "-m panel_radar web" in log.read_text(encoding="utf-8")
+
+
 def test_nas_paths_and_container_stay_for_now():
     compose = (ROOT / "nas" / "web" / "docker-compose.yml").read_text(encoding="utf-8")
     setup = (ROOT / "nas" / "web" / "setup.sh").read_text(encoding="utf-8")
+    entry = (ROOT / "nas" / "web" / "entry.sh").read_text(encoding="utf-8")
+    root_compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert "container_name: display-intel-web" in compose
     assert "env_file: ../../../web-secrets/.env" in compose
     assert "/volume1/homes/display-intel" in setup
     assert "/volume1/homes/panel-radar" in setup
+    assert "src/panel_radar/__main__.py" in entry
+    assert "python -m panel_radar web" in entry and "python -m display_intel web" in entry
+    assert "/volume1/homes/display-intel/repo" in root_compose
+    assert "/volume1/homes/panel-radar/repo" in root_compose
+    assert "/volume1/docker/panel-radar" not in root_compose
     docs = (ROOT / "docs" / "NAS網頁版安裝.md").read_text(encoding="utf-8")
     assert "一次搬家" in docs
     assert "8447" in docs
+    step8 = docs.split("### 搬家 8.", 1)[1].split("### 搬家 9.", 1)[0]
+    assert "/volume1/homes/nas-ops/config.json" in step8
+    assert "services.display-intel-web.folder" in step8
+    assert "remove-service" not in step8 or "不要用" in step8

@@ -317,20 +317,44 @@ sudo docker exec display-intel-web id -u
 - 資料夾：`/volume1/homes/display-intel`（搬家後要改成 `/volume1/homes/panel-radar`）
 - Tailscale 埠：`8447`（不必改）
 
-請依 nas-logs 自己的說明，把「周報網頁版」的資料夾改成 `/volume1/homes/panel-radar`。若維運頁是用下面這個指令登記服務，先拿掉再加回去（服務名稱維持 `display-intel-web`）：
+不要用 `remove-service` 再 `add-service`。拿掉再加回去會從範本重填，資料夾會變回舊路徑。
+
+請直接改維運頁的設定檔。檔案是：
+
+`/volume1/homes/nas-ops/config.json`
+
+要改的欄位是服務代號 `display-intel-web` 底下的 `folder`：從 `/volume1/homes/display-intel` 改成 `/volume1/homes/panel-radar`。服務代號、容器名稱、8447 都不要改。
+
+先看現在寫什麼：
 
 ```
-sudo python3 /volume1/homes/nas-ops/nasops.py remove-service display-intel-web
+sudo python3 /volume1/homes/nas-ops/nasops.py check
 ```
 
 ```
-sudo python3 /volume1/homes/nas-ops/nasops.py add-service display-intel-web
+sudo grep -n '"folder"' /volume1/homes/nas-ops/config.json
 ```
 
-若 `add-service` 會記住資料夾路徑，加回去之前要先確認它指向 `/volume1/homes/panel-radar`。不確定就停下來問 Claude，不要猜。
+- ✅ 清單裡有一行是 `"/volume1/homes/display-intel"`。若已經是 `panel-radar`，這一步不用做。
+- ⚠️ 找不到這個檔：停下來回報，不要自己新建。
 
-- ✅ 維運頁「服務」裡周報網頁版是綠燈。
-- ✅ 「部署版本 vs GitHub」看的是新資料夾裡的 repo。
+改這一個欄位（舊檔會自動留一份 `config.json.bak`）：
+
+```
+sudo python3 /volume1/homes/nas-ops/nasops.py set services.display-intel-web.folder /volume1/homes/panel-radar
+```
+
+- ✅ 畫面出現類似 `✅ set：... → "/volume1/homes/panel-radar"`。
+- ↩ 若改錯：`sudo python3 /volume1/homes/nas-ops/nasops.py set services.display-intel-web.folder /volume1/homes/display-intel`
+
+再確認一次：
+
+```
+sudo grep -n '"folder"' /volume1/homes/nas-ops/config.json
+```
+
+- ✅ 周報那一列變成 `"/volume1/homes/panel-radar"`。其他服務的 folder 沒變。
+- ✅ 等幾秒後打開維運頁，「服務」裡周報網頁版是綠燈；「專案資料夾」看的是 `/volume1/homes/panel-radar`。
 
 ### 搬家 9. 最後看一次
 

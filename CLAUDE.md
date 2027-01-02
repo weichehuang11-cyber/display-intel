@@ -280,3 +280,4 @@ python -m panel_radar demo # 產生 output/report-日期.html
 - 資料庫改為 `data/panel-radar.sqlite`（`git mv` 保留歷史）。啟動時若新檔不在、舊檔 `data/intel.sqlite` 還在，會改名或沿用舊檔（`config.resolve_database`）。
 - 畫面與信件改稱「面板雷達」；回覆舊主旨「顯示器情報」的更正信仍收一個版本。公司名 Intel、品牌 HP 不改。
 - NAS 資料夾目前仍是 `/volume1/homes/display-intel`，容器仍叫 `display-intel-web`，compose 的 `env_file: ../../../web-secrets/.env` 不變。`setup.sh` 同時接受之後的 `/volume1/homes/panel-radar`。GitHub repo 改名與 NAS 資料夾搬家見 `docs/NAS網頁版安裝.md`「一次搬家」。測試 `tests/test_rename_panel_radar.py`。
+- `nas/web/entry.sh` 啟動時：repo 裡有 `src/panel_radar/__main__.py` 就跑 `panel_radar`，否則跑 `display_intel`。自動退回改名前的 commit 時，已載入的新 entry.sh 仍叫得動舊套件。

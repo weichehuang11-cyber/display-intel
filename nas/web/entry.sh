@@ -51,7 +51,13 @@ main() {
     fi
   fi
   export PYTHONPATH="$R/src:$S/pydeps"
-  exec python -m panel_radar web
+  # 改名過渡期：這支腳本已讀進記憶體後若自動退回改名前的 commit，舊版只有 display_intel。
+  # 有 panel_radar 就用新名稱，沒有就用舊名稱（新版的 display_intel 是轉接）。
+  if [ -f "$R/src/panel_radar/__main__.py" ]; then
+    exec python -m panel_radar web
+  else
+    exec python -m display_intel web
+  fi
 }
 main "$@"
 exit
